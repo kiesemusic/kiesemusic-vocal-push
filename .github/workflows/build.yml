@@ -1,0 +1,50 @@
+# Baut KieseMusic Vocal Push automatisch für Windows und macOS.
+# Ergebnis: unter "Actions" -> letzter Lauf -> "Artifacts" als ZIP herunterladen.
+name: Build Plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+          - os: macos-latest
+            name: macOS
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Collect (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p out
+          cp -r "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
+          cp "build/KMVocalPush_artefacts/Release/Standalone/KieseMusic Vocal Push.exe" out/ || true
+
+      - name: Collect + Ad-hoc-Signatur (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          cp -R "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
+          cp -R "build/KMVocalPush_artefacts/Release/AU/KieseMusic Vocal Push.component" out/
+          cp -R "build/KMVocalPush_artefacts/Release/Standalone/KieseMusic Vocal Push.app" out/ || true
+          for f in out/*; do codesign --force --deep -s - "$f"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KieseMusic-Vocal-Push-${{ matrix.name }}
+          path: out
