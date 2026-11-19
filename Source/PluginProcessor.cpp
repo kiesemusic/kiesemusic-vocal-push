@@ -81,6 +81,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Whisper Double", "Stadium Chant", "Monster Gang",
                              "Growl Layer", "Ghost Echo", "Rhythmic Gate", "Telephone Throw", "Reverse Delay" };
     for (int i = 0; i < km::cfCount; ++i) fl (pid::creative[i], cNames[i], 0, 100, 0, pct);
+    for (int i = 0; i < km::cfCount; ++i) bl (pid::creative[i] + "Solo", String (cNames[i]) + " Solo", false);
     ch (pid::cRevDiv,  "Reverse Delay Length", choices::revDiv, 1);
     ch (pid::cRevMode, "Reverse Delay Mode", choices::revMode, 0);
     ch (pid::cGateDiv, "Rhythmic Gate Rate", choices::gateDiv, 1);
@@ -148,7 +149,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.dlyWidth = get (pid::dlyWidth) / 50.0f;
     p.revOn = get (pid::revOn) > 0.5f; p.revType = (int) get (pid::revType); p.revSize = get (pid::revSize) / 100.0f;
     p.revMix = get (pid::revMix) / 100.0f; p.revDuck = get (pid::revDuck) / 100.0f;
-    for (int i = 0; i < km::cfCount; ++i) p.creative.level[(size_t) i] = get (pid::creative[i]) / 100.0f;
+    for (int i = 0; i < km::cfCount; ++i) { p.creative.level[(size_t) i] = get (pid::creative[i]) / 100.0f; p.creative.solo[(size_t) i] = get (pid::creative[i] + "Solo") > 0.5f; }
     p.creative.reverseDiv = (int) get (pid::cRevDiv); p.creative.reversePre = (int) get (pid::cRevMode) == 1;
     p.creative.gateDiv = (int) get (pid::cGateDiv); p.creative.bpm = bpm; p.creative.ppq = ppq;
     p.bpm = bpm;

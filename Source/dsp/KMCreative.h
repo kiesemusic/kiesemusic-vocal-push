@@ -608,6 +608,7 @@ enum CreativeFx { cfOctave = 0, cfDouble, cfChoir, cfWhisper, cfStadium, cfMonst
 struct CreativeParams
 {
     std::array<float, cfCount> level {};
+    std::array<bool, cfCount> solo {};   // Solo: Originalstimme stumm, nur gesolote Effekte hörbar
     int reverseDiv = 1, gateDiv = 1;
     bool reversePre = false;
     double bpm = 120, ppq = 0;       // ppq: Position am Blockanfang (Viertelnoten)
@@ -727,34 +728,41 @@ public:
         if (pitch) tracker.push (hist.at ((double) hist.now() - 1.0 - std::max (0.0, L - 0.021 * fs)));   // Tonhöhe dort messen, wo gelesen wird
         ++t;
 
-        if (! any) { l = dl; if (numCh > 1) r = dr; return; }
+        bool anySolo = false;
+        for (bool sv : prm.solo) anySolo = anySolo || sv;
+        if (! any) { l = anySolo ? 0.0 : dl; if (numCh > 1) r = anySolo ? 0.0 : dr; return; }
 
-        auto gain = [] (double v) { return 2.0 * v * v; };
-        double addL = 0, addR = 0, a, b;
+        auto gainF = [] (double v) { return 2.0 * v * v; };
+        double addL = 0, addR = 0, soloL = 0, soloR = 0, a, b;
+        int cur = 0;
+        auto gain = [&] (double v) { return gainF (v); };
+        auto acc = [&] (int i, double x, double y) { addL += x; addR += y; if (prm.solo[(size_t) i]) { soloL += x; soloR += y; } };
+        (void) cur;
         const double base = (double) L;
-        if (on (cfOctave))  { octave.process (hist, tracker, base, a, b);  addL += a * gain (lv[cfOctave]);  addR += b * gain (lv[cfOctave]); }
-        if (on (cfDouble))  { doubles.process (hist, tracker, base, a, b); addL += a * gain (lv[cfDouble]);  addR += b * gain (lv[cfDouble]); }
-        if (on (cfChoir))   { choir.process (hist, tracker, base, a, b);   addL += a * gain (lv[cfChoir]);   addR += b * gain (lv[cfChoir]); }
-        if (on (cfStadium)) { stadium.process (hist, tracker, base, a, b); addL += a * gain (lv[cfStadium]); addR += b * gain (lv[cfStadium]); }
-        if (on (cfMonster)) { monster.process (hist, tracker, base, a, b); addL += a * gain (lv[cfMonster]); addR += b * gain (lv[cfMonster]); }
+        if (on (cfOctave))  { octave.process (hist, tracker, base, a, b);  acc (cfOctave, a * gain (lv[cfOctave]), b * gain (lv[cfOctave])); }
+        if (on (cfDouble))  { doubles.process (hist, tracker, base, a, b); acc (cfDouble, a * gain (lv[cfDouble]), b * gain (lv[cfDouble])); }
+        if (on (cfChoir))   { choir.process (hist, tracker, base, a, b);   acc (cfChoir, a * gain (lv[cfChoir]), b * gain (lv[cfChoir])); }
+        if (on (cfStadium)) { stadium.process (hist, tracker, base, a, b); acc (cfStadium, a * gain (lv[cfStadium]), b * gain (lv[cfStadium])); }
+        if (on (cfMonster)) { monster.process (hist, tracker, base, a, b); acc (cfMonster, a * gain (lv[cfMonster]), b * gain (lv[cfMonster])); }
         if (on (cfGrowl))
         {
             growl.process (hist, tracker, base, a, b);
             a = growlPk.process (growlLP.process (growlHP.process (std::tanh (a * 6.0) * 0.35, 0), 0), 0);
             b = growlPk.process (growlLP.process (growlHP.process (std::tanh (b * 6.0) * 0.35, 1), 1), 1);
-            addL += a * gain (lv[cfGrowl]); addR += b * gain (lv[cfGrowl]);
+            acc (cfGrowl, a * gain (lv[cfGrowl]), b * gain (lv[cfGrowl]));
         }
-        if (on (cfWhisper)) { whisper.process (dMono, a, b);                      addL += a * gain (lv[cfWhisper]); addR += b * gain (lv[cfWhisper]); }
-        if (on (cfGhost))   { ghostEcho.process (dMono, prm.bpm, a, b);           addL += a * gain (lv[cfGhost]);   addR += b * gain (lv[cfGhost]); }
-        if (on (cfGate))    { gate.process (dl, dr, ppq, prm.gateDiv, a, b);      addL += a * gain (lv[cfGate]);    addR += b * gain (lv[cfGate]); }
-        if (on (cfThrow))   { tthrow.process (dMono, prm.bpm, a, b);              addL += a * gain (lv[cfThrow]);   addR += b * gain (lv[cfThrow]); }
+        if (on (cfWhisper)) { whisper.process (dMono, a, b);                      acc (cfWhisper, a * gain (lv[cfWhisper]), b * gain (lv[cfWhisper])); }
+        if (on (cfGhost))   { ghostEcho.process (dMono, prm.bpm, a, b);           acc (cfGhost, a * gain (lv[cfGhost]), b * gain (lv[cfGhost])); }
+        if (on (cfGate))    { gate.process (dl, dr, ppq, prm.gateDiv, a, b);      acc (cfGate, a * gain (lv[cfGate]), b * gain (lv[cfGate])); }
+        if (on (cfThrow))   { tthrow.process (dMono, prm.bpm, a, b);              acc (cfThrow, a * gain (lv[cfThrow]), b * gain (lv[cfThrow])); }
         if (on (cfReverse))
         {
             if (prm.reversePre) reverse.processPre (t, xMono, L, prm.reverseDiv, prm.bpm, a, b);
             else                reverse.processPost (dMono, prm.reverseDiv, prm.bpm, a, b);
-            addL += a * gain (lv[cfReverse]); addR += b * gain (lv[cfReverse]);
+            acc (cfReverse, a * gain (lv[cfReverse]), b * gain (lv[cfReverse]));
         }
 
+        if (anySolo) { l = soloL; if (numCh > 1) r = soloR; else l += soloR; return; }
         l = dl + addL;
         if (numCh > 1) r = dr + addR; else l += addR;
     }

@@ -428,7 +428,9 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.title = titles[i]; c.text = texts[i];
         c.screen = std::make_unique<VisualScreen> ("");
         c.fader = std::make_unique<Fader> (p.apvts, pid::creative[i], "LEVEL");
-        addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader);
+        c.solo = std::make_unique<Toggle> (p.apvts, pid::creative[i] + "Solo", "S");
+        c.solo->setTooltip ("Solo: Originalstimme stumm, nur dieser Effekt");
+        addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo);
     }
     addAndMakeVisible (revDiv); addAndMakeVisible (revMode); addAndMakeVisible (gateDiv);
 
@@ -579,7 +581,7 @@ void CreativePage::renderStatic (Graphics& g)
         auto& c = cards[(size_t) i];
         drawGlassCard (g, c.bounds.toFloat(), String (i + 1).paddedLeft ('0', 2), "", 18.0f);
         g.setColour (t.text); g.setFont (font (11.0f));
-        g.drawFittedText (c.title, Rectangle<int> (c.bounds.getX() + 44, c.bounds.getY() + 12, c.bounds.getWidth() - 52, 18), Justification::centredLeft, 1, 0.7f);
+        g.drawFittedText (c.title, Rectangle<int> (c.bounds.getX() + 44, c.bounds.getY() + 12, c.bounds.getWidth() - 84, 18), Justification::centredLeft, 1, 0.7f);
         g.setColour (t.dim); g.setFont (font (9.5f, false));
         g.drawFittedText (c.text, Rectangle<int> (c.bounds.getX() + 98, c.bounds.getY() + 124, c.bounds.getWidth() - 108, 64), Justification::topLeft, 5, 0.9f);
     }
@@ -624,6 +626,7 @@ void CreativePage::resized()
         c.bounds = b;
         c.screen->setBounds (b.getX() + 10, b.getY() + 36, w - 20, 80);
         c.fader->setBounds (b.getX() + 8, b.getY() + 122, 84, h - 128);
+        c.solo->setBounds (b.getRight() - 36, b.getY() + 10, 26, 20);
     }
     const auto& rv = cards[km::cfReverse].bounds;
     revDiv.setBounds (rv.getX() + 96, rv.getBottom() - 94, rv.getWidth() - 104, 22);

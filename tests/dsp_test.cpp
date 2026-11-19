@@ -203,6 +203,15 @@ int main()
         char msg[96]; std::snprintf (msg, sizeof msg, "Creative %d stabil und hörbar", i);
         check (finite (b) && diff > 1.0 && peakOf (b.L) < 4.0, msg);
     }
+    {   // Solo: Originalstimme stumm
+        ChainParams p = fx (cfMonster, 1); p.creative.solo[cfMonster] = true;
+        auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 220 * i / fsPost); }, nP);
+        const size_t a0 = (size_t) (1.5 * fsPost);
+        const double orig = dft (b.L, a0, 16384, 220, fsPost) + dft (b.R, a0, 16384, 220, fsPost);
+        const double eff = dft (b.L, a0, 16384, 220 * std::pow (2.0, -3 / 12.0), fsPost);
+        std::printf ("       Solo: Effekt %.1f dB über Original\n", gainToDb (eff / (orig + 1e-9)));
+        check (eff > orig * 10.0, "Solo schaltet die Originalstimme stumm");
+    }
     {   // Rhythmic Gate: L/R abwechselnd zerhackt
         ChainParams p = fx (cfGate, 1); p.creative.gateDiv = 1; p.creative.bpm = 120;
         auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 220 * i / fsPost); }, nP);

@@ -81,6 +81,7 @@ private:
         juce::String title, text;
         std::unique_ptr<kmui::VisualScreen> screen;
         std::unique_ptr<kmui::Fader> fader;
+        std::unique_ptr<kmui::Toggle> solo;
         juce::Rectangle<int> bounds;
     };
     std::array<Card, km::cfCount> cards;
