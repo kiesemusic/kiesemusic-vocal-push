@@ -730,7 +730,6 @@ struct CreativeParams
     bool octaveWide = true, enabled = true;
     double choirLimitHz = 440.0;                 // ab dieser Tonhöhe der Hauptstimme singt der Kinderchor eine Oktave tiefer
     bool pitchOn = false, pitchDub = false; int pitchTime = 2; double pitchDepth = 5.0, pitchLevel = 0.7;
-    bool burpOn = false; double burpAmount = 0.3;      // NICHT DRÜCKEN
     double bpm = 120, ppq = 0;       // ppq: Position am Blockanfang (Viertelnoten)
 };
 
@@ -748,7 +747,7 @@ public:
         tracker.prepare (fs);
         psolaBase = tracker.lookaheadSamples() + (int) (0.011 * fs);
         for (auto& l : look) l.prepare ((int) (5.0 * fs));
-        gate.prepare (fs); tthrow.prepare (fs); reverse.prepare (fs); vinyl.prepare (fs); pitch.prepare (fs); burp.prepare (fs);
+        gate.prepare (fs); tthrow.prepare (fs); reverse.prepare (fs); vinyl.prepare (fs); pitch.prepare (fs);
         octHP.highPass (fs, 70); octLP.lowPass (fs, 6000); octPk.peak (fs, 850, 1.0, 5.0);
         Noise r (777u);
 
@@ -811,7 +810,7 @@ public:
     {
         hist.reset(); tracker.reset(); for (auto& l : look) l.reset();
         octMono.reset(); octWide.reset(); doubles.reset(); choirHi.reset(); choirLo.reset(); stadium.reset(); monster.reset();
-        gate.reset(); tthrow.reset(); reverse.reset(); vinyl.reset(); pitch.reset(); burp.reset();
+        gate.reset(); tthrow.reset(); reverse.reset(); vinyl.reset(); pitch.reset();
         octHP.reset(); octLP.reset(); octPk.reset();
         lv.fill (0.0); L = 0; t = 0; ppq = 0; lastBlockPpq = -1; choirX = 0; choirLow = false; wideX = 1; enK = 1;
     }
@@ -833,11 +832,9 @@ public:
     {
         int need = pitchLayersOn() ? psolaBase : 0;
         if (prm.enabled && prm.level[cfReverse] > 0.005f) need = std::max (need, ReverseFx::preLookahead (fs, prm.reverseDiv, prm.bpm));
-        if (prm.burpOn && burpBank != nullptr && ! burpBank->empty()) need = std::max (need, burp.lookaheadSamples());
         return need;
     }
     int currentLookahead() const { return L; }
-    void setBurpBank (const BurpBank* b) { burpBank = b; burp.setBank (b); }
 
     inline void process (double& l, double& r, int numCh)
     {
@@ -849,11 +846,6 @@ public:
         double dl = L > 0 ? look[0].readInt (L) : l, dr = L > 0 ? look[1].readInt (L) : r;
         ppq += prm.bpm / 60.0 / fs;
         enK = std::clamp (enK + (prm.enabled ? 1.0 : -1.0) / (0.02 * fs), 0.0, 1.0);
-
-        // NICHT DRÜCKEN: Silben durch Rülpser ersetzen (wirkt auf die Hauptstimme)
-        double bvg = 1.0;
-        const double by = burp.process (t, xMono, L, prm.burpOn, prm.burpAmount, bvg);
-        dl = dl * bvg + by; dr = dr * bvg + by;
 
         // PITCHDOWN (MAIN wirkt auf die Hauptstimme selbst)
         double pdL = 0, pdR = 0;
@@ -958,8 +950,7 @@ private:
     PitchTracker tracker;
     std::array<DelayLine, 2> look;
     VoiceLayer octMono, octWide, doubles, choirHi, choirLo, stadium, monster;
-    RhythmicGate gate; TelephoneThrow tthrow; ReverseFx reverse; VinylGhost vinyl; PitchDrift pitch; BurpReplacer burp;
-    const BurpBank* burpBank = nullptr;
+    RhythmicGate gate; TelephoneThrow tthrow; ReverseFx reverse; VinylGhost vinyl; PitchDrift pitch;
     Biquad octHP, octLP, octPk;
     std::array<double, cfCount> lv {};
 };

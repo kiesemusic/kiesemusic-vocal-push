@@ -80,7 +80,7 @@ public:
         fAtt = timeCoef (1.0, fs); fRel = timeCoef (30.0, fs); sRel = timeCoef (300.0, fs); dRel = timeCoef (12.0, fs);
         endHold = (int) (0.03 * fs); minLen = (int) (0.06 * fs); maxSegN = (int) (kMaxSeg * fs);
         grain = (int) (0.06 * fs); ghop = grain / 4;
-        xfOut = 0.008 * fs; xfIn = 0.015 * fs;
+        xfOut = 0.008 * fs; xfIn = 0.025 * fs;
         reset();
     }
     void reset()
@@ -123,13 +123,15 @@ public:
             if (s.state == Ready && rel >= -(long long) xfOut) s.state = Playing;
             if (s.state != Playing) continue;
             // Stimme raus (8 ms vor Silbenbeginn), am Silbenende wieder rein (15 ms)
+            // Rülpser kürzer als die Silbe: direkt danach singt die Originalstimme weiter (Rest der Silbe)
+            const double back = std::max (0.0, s.outLen - 0.4 * xfIn);
             double vgS = 1.0;
             if (rel < 0) vgS = 0.5 + 0.5 * std::cos (kPi * (rel + xfOut) / xfOut);
-            else if (rel < s.segLen) vgS = 0.0;
-            else vgS = 0.5 - 0.5 * std::cos (kPi * std::min (1.0, (rel - s.segLen) / xfIn));
+            else if (rel < back) vgS = 0.0;
+            else vgS = 0.5 - 0.5 * std::cos (kPi * std::min (1.0, (rel - back) / xfIn));
             g = std::min (g, vgS);
             if (rel >= 0 && rel < s.outLen) y += s.buf[(size_t) rel] * s.gain;
-            if (rel >= std::max<long long> (s.outLen, (long long) (s.segLen + xfIn))) s.state = Free;
+            if (rel >= (long long) (back + xfIn) && rel >= s.outLen) s.state = Free;
         }
         vg = g; voiceGain = g;
         level += 0.001 * (std::abs (y) - level);
@@ -384,3 +386,46 @@ private:
     Noise rng { 4242u };
 };
 
+
+//==============================================================================
+// Eigene Stufe GANZ VORNE in der Kette: die Rülpser laufen danach durch Kompressor, Color, Creative, Delay und Hall
+class BurpStage
+{
+public:
+    void setBank (const BurpBank* b) { bank = b; rep.setBank (b); }
+    void prepare (double sampleRate)
+    {
+        fs = sampleRate; rep.prepare (fs);
+        need = rep.lookaheadSamples();
+        for (auto& l : look) l.prepare (need + 16);
+        reset();
+    }
+    void reset() { rep.reset(); for (auto& l : look) l.reset(); t = 0; L = 0; }
+    int latencySamples() const { return L; }
+    double level() const { return rep.level; }
+
+    void process (float* const* ch, int numCh, int n, bool on, double amount)
+    {
+        const bool active = on && bank != nullptr && ! bank->empty();
+        const int want = active ? need : 0;
+        if (want != L) { L = want; for (auto& l : look) l.reset(); rep.reset(); }
+        if (L == 0) return;
+        for (int i = 0; i < n; ++i)
+        {
+            const double l = ch[0][i], r = numCh > 1 ? ch[1][i] : l;
+            look[0].push (l); look[1].push (r);
+            double vg = 1.0;
+            const double y = rep.process (t, numCh > 1 ? 0.5 * (l + r) : l, L, true, amount, vg);
+            ch[0][i] = (float) (look[0].readInt (L) * vg + y);
+            if (numCh > 1) ch[1][i] = (float) (look[1].readInt (L) * vg + y);
+            ++t;
+        }
+    }
+private:
+    double fs = 48000;
+    int need = 0, L = 0;
+    long long t = 0;
+    const BurpBank* bank = nullptr;
+    BurpReplacer rep;
+    std::array<DelayLine, 2> look;
+};

@@ -277,10 +277,9 @@ int main()
                                      return ph < 0.3 ? 0.25 * std::sin (2 * kPi * 196 * t) * std::sin (kPi * ph / 0.3) : 0.0; };
             auto run = [&] (double amt, bool on)
             {
-                CreativeRack r; r.prepare (fsPost); r.setBurpBank (&bank);
-                CreativeParams cp; cp.burpOn = on; cp.burpAmount = amt; cp.bpm = 120; r.setParams (cp);
+                BurpStage r; r.setBank (&bank); r.prepare (fsPost);
                 const int n = (int) (6 * fsPost); std::vector<double> o ((size_t) n); int L = 0;
-                for (int i = 0; i < n; ++i) { double l = syll (i), rr = l; r.process (l, rr, 2); o[(size_t) i] = l; L = r.currentLookahead(); }
+                for (int i = 0; i < n; ++i) { float l = (float) syll (i), rr = l; float* ch[2] = { &l, &rr }; r.process (ch, 2, 1, on, amt); o[(size_t) i] = l; L = r.latencySamples(); }
                 double diff = 0, ref = 0;
                 for (int i = (int) (2 * fsPost); i < n; ++i) { const double x = syll (i - L); diff += std::pow (o[(size_t) i] - x, 2); ref += x * x; }
                 return std::sqrt (diff / ref);

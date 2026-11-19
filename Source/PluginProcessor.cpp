@@ -126,7 +126,7 @@ bool KMVocalPushProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
 int KMVocalPushProcessor::totalLatency() const
 {
     const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
-    return roundToInt (os + core.latencySamples() / 2.0) + postLatency.load();
+    return roundToInt (os + core.latencySamples() / 2.0) + postLatency.load() + preLatency.load();
 }
 
 void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -138,7 +138,9 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     core.prepare (sampleRate * 2.0);
     post.prepare (sampleRate);
     burpBank.prepare (sampleRate);
-    post.setBurpBank (&burpBank);
+    burpStage.setBank (&burpBank);
+    burpStage.prepare (sampleRate);
+    preLatency = burpStage.latencySamples();
     postLatency = post.latencySamples();
     setLatencySamples (totalLatency());
 }
@@ -186,7 +188,6 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.creative.reverseDiv = (int) get (pid::cRevDiv);
     p.creative.gateDiv = (int) get (pid::cGateDiv); p.creative.throwDiv = (int) get (pid::cThrowDiv); p.creative.bpm = bpm; p.creative.ppq = ppq;
     p.creative.enabled = get (pid::creativeOn) > 0.5f;
-    p.creative.burpOn = get (pid::burpOn) > 0.5f; p.creative.burpAmount = get (pid::burpAmt) / 100.0f;
     p.creative.octaveWide = (int) get (pid::cOctMode) == 1;
     p.creative.choirLimitHz = choices::midiToHz (choices::choirFirstMidi + get (pid::cChoirNote));
     p.creative.pitchOn = get (pid::cPitchOn) > 0.5f; p.creative.pitchDub = (int) get (pid::cPitchMode) == 1;
@@ -194,6 +195,14 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.bpm = bpm;
     core.setParams (p);
     post.setParams (p);
+
+    // NICHT DRÜCKEN: Rülpser vor der gesamten Effektkette einstreuen
+    {
+        float* pre[2] = { buffer.getWritePointer (0), buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr };
+        burpStage.process (pre, jmin (buffer.getNumChannels(), 2), buffer.getNumSamples(), get (pid::burpOn) > 0.5f, get (pid::burpAmt) / 100.0f);
+        const int bl = burpStage.latencySamples();
+        if (bl != preLatency.load()) { preLatency = bl; triggerAsyncUpdate(); }
+    }
 
     // CORE mit 2x Oversampling
     dsp::AudioBlock<float> block (buffer);

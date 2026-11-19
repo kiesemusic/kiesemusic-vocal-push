@@ -117,6 +117,8 @@ private:
     km::CoreChain core;
     km::PostChain post;
     km::BurpBank burpBank;
+    km::BurpStage burpStage;            // NICHT DRÜCKEN – ganz vorne, vor allen Effekten
+    std::atomic<int> preLatency { 0 };
     km::ChainMeters chainMeters;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     double baseRate = 48000.0, blockPpq = 0.0;
