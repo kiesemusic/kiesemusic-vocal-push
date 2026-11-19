@@ -11,19 +11,22 @@ namespace pid
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
         revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck",
         cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn", satOn = "satOn", lofiOn = "lofiOn", dblOn = "dblOn",
-        cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cWhisper = "cWhisper", cHum = "cHum", cStadium = "cStadium",
-        cPad = "cPad", cShimmer = "cShimmer", cRevDelay = "cRevDelay", cRevDiv = "cRevDiv";
-    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cWhisper, cHum, cStadium, cPad, cShimmer, cRevDelay };
+        cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cWhisper = "cWhisper", cStadium = "cStadium", cMonster = "cMonster",
+        cGrowl = "cGrowl", cGhost = "cGhost", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
+        cRevDiv = "cRevDiv", cRevMode = "cRevMode", cGateDiv = "cGateDiv";
+    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cWhisper, cStadium, cMonster, cGrowl, cGhost, cGate, cThrow, cRevDelay };
 }
 
 namespace choices
 {
     inline const juce::StringArray sat    { "TAPE", "TUBE", "CONSOLE", "CRUNCH", "POP EDGE" };
-    inline const juce::StringArray lofi   { "PHONE", "RADIO", "HAUNTED RADIO", "DISTANT VOID", "COMMS" };
+    inline const juce::StringArray lofi   { "PHONE", "RADIO", "DISTANT VOID", "COMMS" };
     inline const juce::StringArray dly    { "STEREO", "PING-PONG", "WIDE", "DUB", "TAPE", "SLAPBACK" };
     inline const juce::StringArray div    { "1/1", "1/2", "1/2 D", "1/4", "1/4 D", "1/4 T", "1/8", "1/8 D", "1/8 T", "1/16" };
-    inline const juce::StringArray rev    { "ROOM", "PLATE", "HALL", "CHAMBER", "CATHEDRAL" };
-    inline const juce::StringArray revDiv { "1/2", "1/4", "1/8" };
+    inline const juce::StringArray rev    { "HALL", "PLATE", "ROOM", "CHAMBER", "CATHEDRAL" };
+    inline const juce::StringArray revDiv  { "1 BAR", "1/2", "1/4", "1/8" };
+    inline const juce::StringArray revMode { "POST", "PRE" };
+    inline const juce::StringArray gateDiv { "1/8", "1/16", "1/32" };
 }
 
 // Messwerte für die GUI (lock-frei)
@@ -94,7 +97,7 @@ private:
     km::PostChain post;
     km::ChainMeters chainMeters;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
-    double baseRate = 48000.0;
+    double baseRate = 48000.0, blockPpq = 0.0;
     std::atomic<int> postLatency { 0 };
     int currentProgram = 0;
 

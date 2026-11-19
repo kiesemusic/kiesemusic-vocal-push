@@ -140,11 +140,11 @@ private:
 
 //==============================================================================
 // LOFI: 5 Algorithmen, AMOUNT regelt die Intensität, klickfreies Umschalten
-//   PHONE · RADIO · HAUNTED RADIO · DISTANT VOID · COMMS (Funk mit Squelch am Phrasenende)
+//   PHONE · RADIO · DISTANT VOID · COMMS (Funk mit Squelch am Phrasenende)
 class Lofi
 {
 public:
-    enum Type { Off = 0, Phone, Radio, Haunted, Void, Comms, NumTypes };
+    enum Type { Off = 0, Phone, Radio, Void, Comms, NumTypes };
 
     void prepare (double sampleRate)
     {
@@ -188,13 +188,12 @@ public:
         wl *= agc[0].gain (dl, wl);
         if (numCh > 1) wr *= agc[1].gain (dr, wr);
 
-        if (active == Haunted || active == Void)
+        if (active == Void)
         {
             double rl = 0, rr = 0;
             room.process (wl, wr, numCh, rl, rr, 1.0, 0.0);
-            const double wet = (active == Haunted) ? 0.5 + 0.6 * amount : 1.2 + 0.8 * amount;
-            const double dryK = (active == Haunted) ? 1.0 : 0.55;
-            wl = wl * dryK + rl * wet; wr = wr * dryK + rr * wet;
+            const double wet = 1.2 + 0.8 * amount;
+            wl = wl * 0.55 + rl * wet; wr = wr * 0.55 + rr * wet;
         }
         if (active == Comms) addSquelch (m, wl, wr, amount);
 
@@ -211,8 +210,6 @@ private:
         {
             case Phone:   hp1.highPass (fs, 450); hp2.highPass (fs, 450); lp1.lowPass (fs, 3000); lp2.lowPass (fs, 3000); pk.peak (fs, 1500, 1.0, 2.0); break;
             case Radio:   hp1.highPass (fs, 300); hp2.highPass (fs, 300); lp1.lowPass (fs, 4500); lp2.lowPass (fs, 5000); pk.peak (fs, 1500, 1.2, 6.0); break;
-            case Haunted: hp1.highPass (fs, 350); hp2.highPass (fs, 350); lp1.lowPass (fs, 3800); lp2.lowPass (fs, 4200); pk.peak (fs, 1300, 1.0, 5.0);
-                          room.configureCustom (0.9, 1.9, 2800.0, 12.0, 0.65); break;
             case Void:    hp1.highPass (fs, 500); hp2.highPass (fs, 500); lp1.lowPass (fs, 2200); lp2.lowPass (fs, 2400); pk.peak (fs, 1000, 0.8, 2.0);
                           room.configureCustom (1.6, 4.5, 2200.0, 40.0, 0.7); break;
             case Comms:   hp1.highPass (fs, 650, 1.0); hp2.highPass (fs, 650); lp1.lowPass (fs, 2600, 1.0); lp2.lowPass (fs, 2600); pk.peak (fs, 1800, 1.4, 6.0);
@@ -229,13 +226,6 @@ private:
         {
             case Phone:   return std::tanh (band (x, ch) * (1.0 + 4.0 * a));
             case Radio:   return std::tanh (band (x, ch) * (1.0 + 3.0 * a));
-            case Haunted:
-            {
-                if (ch == 0) { phase1 += 0.15 / fs; phase2 += 4.7 / fs; phase1 -= std::floor (phase1); phase2 -= std::floor (phase2); }
-                const double d = (0.006 + 0.0009 * a * std::sin (2 * kPi * phase1) + 0.00012 * std::sin (2 * kPi * phase2)) * fs;
-                wowLine[(size_t) ch].push (x);
-                return std::tanh (band (wowLine[(size_t) ch].read (d), ch) * (1.2 + 2.5 * a));
-            }
             case Void:    return std::tanh (band (x, ch) * (1.0 + 1.5 * a));
             case Comms:   return Saturator::shape (Saturator::Crunch, band (x, ch) * (3.0 + 10.0 * a)) * 0.7;
             default:      return x;

@@ -42,7 +42,8 @@ private:
     kmui::Knob deess, deharsh, dereverb;
     // COLOR
     kmui::PowerButton satPower, lofiPower, dblPower;
-    kmui::CarouselScreen satScreen, lofiScreen;
+    kmui::VisualScreen satScreen { "" }, lofiScreen { "" };
+    kmui::TileSelector satTypes, lofiTypes;
     kmui::Knob satAmt, lofiAmt, width;
     // SPACE
     kmui::PowerButton spacePower;
@@ -83,8 +84,10 @@ private:
         juce::Rectangle<int> bounds;
     };
     std::array<Card, km::cfCount> cards;
-    kmui::Segments revDiv;
+    kmui::Segments revDiv, revMode, gateDiv;
     std::array<float, km::cfCount> lv {};
+    juce::Rectangle<int> monitorBox;
+    float pitchV = 0; int latMs = 0;
     float ph = 0;
 };
 

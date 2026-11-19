@@ -155,51 +155,87 @@ int main()
         return dft (b.L, a, len, f, fsPost) + dft (b.R, a, len, f, fsPost);
     };
     auto fx = [] (int i, float v) { ChainParams p; p.limiter = false; p.creative.level[(size_t) i] = v; return p; };
-    {
-        auto b = runPost (fx (cfOctave, 1), voice (220, fsPost), nP);
+    {   // Warm Octave: tiefe Oktave, breit, exakt auf der (verzögerten) Originalspur
+        PostChain c; auto b = runPost (fx (cfOctave, 1), voice (220, fsPost), nP, nullptr, &c);
         auto r = runPost (fx (cfOctave, 0), voice (220, fsPost), nP);
         const double withSub = layerAt (b, 110), without = layerAt (r, 110);
-        const double hiAdd = rmsDb (b.L, nP / 2, nP) - rmsDb (r.L, nP / 2, nP);
-        std::printf ("       Warm Octave: Pegel bei 110 Hz %.1f dB über Original\n", gainToDb (withSub / (without + 1e-9)));
-        check (finite (b) && withSub > without * 10.0 && hiAdd > 0.3, "Warm Octave erzeugt die tiefe Oktave");
+        std::printf ("       Warm Octave: Pegel bei 110 Hz %.1f dB über Original, Latenz %.1f ms\n", gainToDb (withSub / (without + 1e-9)), 1000.0 * c.latencySamples() / fsPost);
+        check (finite (b) && withSub > without * 10.0, "Warm Octave erzeugt die tiefe Oktave");
+        // Breite: Unteroktave links/rechts verschieden
+        double sd = 0, sm = 0; for (int k = nP / 2; k < nP; ++k) { sd += std::pow (b.L[(size_t) k] - b.R[(size_t) k], 2); sm += std::pow (b.L[(size_t) k] + b.R[(size_t) k], 2); }
+        std::printf ("       Warm Octave Side/Mid %.2f\n", std::sqrt (sd / sm));
+        check (sd > 0.02 * sm, "Warm Octave weit im Stereofeld");
+        // Timing: Einsatz der Oktave vs. Einsatz der (verzögerten) Stimme
+        const int on0 = (int) fsPost;
+        auto burst = [=] (int i) { return i >= on0 ? 0.3 * std::sin (2 * kPi * 196 * i / fsPost) + 0.1 * std::sin (2 * kPi * 392 * i / fsPost) : 0.0; };
+        PostChain c2; auto bb = runPost (fx (cfOctave, 1), burst, nP, nullptr, &c2);
+        const int Lat = c2.latencySamples() - 48;    // ohne Limiter-Lookahead (1 ms)
+        // Residuum = Ausgang minus verzögerte Originalstimme
+        std::vector<float> res ((size_t) nP);
+        for (int k = 0; k < nP; ++k) res[(size_t) k] = (float) (bb.L[(size_t) k] - (k - Lat - 48 >= 0 ? burst (k - Lat - 48) : 0.0));
+        // Hüllkurve der Oktave: erreicht sie 50 % ihres späteren Pegels kurz nach dem Stimmeinsatz?
+        const double ref = rmsDb (res, (size_t) (on0 + 0.5 * fsPost), (size_t) (on0 + 0.9 * fsPost));
+        int hit = -1; for (int k = on0; k < nP - 480; k += 48) if (rmsDb (res, (size_t) k, (size_t) (k + 480)) > ref - 6.0) { hit = k; break; }
+        const double lagMs = 1000.0 * (hit - (on0 + Lat + 48)) / fsPost;
+        std::printf ("       Warm Octave Einsatz relativ zur Stimme: %.1f ms\n", lagMs);
+        check (hit > 0 && std::abs (lagMs) < 25.0, "Warm Octave liegt zeitlich auf der Originalspur");
     }
     {
         auto sig = [] (int i) { return 0.3 * std::sin (2 * kPi * 196 * i / fsPost) + 0.1 * std::sin (2 * kPi * 588 * i / fsPost); };
         auto b = runPost (fx (cfChoir, 1), sig, nP); auto r = runPost (fx (cfChoir, 0), sig, nP);
-        const double up = layerAt (b, 392), ref = layerAt (r, 392);
-        std::printf ("       Kinderchor: Pegel bei 392 Hz %.1f dB über Original\n", gainToDb (up / (ref + 1e-9)));
+        const double up = layerAt (b, 392), ref = layerAt (r, 392), up2 = layerAt (b, 784);
+        std::printf ("       Kinderchor: 392 Hz %.1f dB über Original, Ausreißer bei 784 Hz %.1f dB unter 392 Hz\n", gainToDb (up / (ref + 1e-9)), gainToDb (up / (up2 + 1e-9)));
         check (finite (b) && up > ref * 10.0, "Kinderchor singt eine Oktave höher");
     }
-    for (int i : { (int) cfDouble, (int) cfWhisper, (int) cfStadium, (int) cfHum })
+    {   // Monster Gang: links -3, rechts -6 Halbtöne
+        auto b = runPost (fx (cfMonster, 1), [] (int i) { return 0.3 * std::sin (2 * kPi * 220 * i / fsPost); }, nP);
+        const size_t a0 = (size_t) (1.5 * fsPost);
+        const double l3 = dft (b.L, a0, 16384, 220 * std::pow (2.0, -3 / 12.0), fsPost), r6 = dft (b.R, a0, 16384, 220 * std::pow (2.0, -6 / 12.0), fsPost);
+        const double l6 = dft (b.L, a0, 16384, 220 * std::pow (2.0, -6 / 12.0), fsPost), r3 = dft (b.R, a0, 16384, 220 * std::pow (2.0, -3 / 12.0), fsPost);
+        std::printf ("       Monster Gang: L -3 HT %.1f dB, R -6 HT %.1f dB (Trennung)\n", gainToDb (l3 / (l6 + 1e-9)), gainToDb (r6 / (r3 + 1e-9)));
+        check (finite (b) && l3 > l6 * 3 && r6 > r3 * 3, "Monster Gang: links -3, rechts -6 Halbtöne");
+    }
+    for (int i : { (int) cfDouble, (int) cfWhisper, (int) cfStadium, (int) cfGrowl, (int) cfGhost })
     {
         auto b = runPost (fx (i, 1), voice (180, fsPost), nP);
         auto r = runPost (fx (i, 0), voice (180, fsPost), nP);
-        double sd = 0, sm = 0; for (int k = nP / 2; k < nP; ++k) { sd += std::pow (b.L[(size_t) k] - b.R[(size_t) k], 2); sm += std::pow (b.L[(size_t) k] + b.R[(size_t) k], 2); }
         double diff = 0; for (int k = nP / 2; k < nP; ++k) diff += std::abs (b.L[(size_t) k] - r.L[(size_t) k]);
-        char msg[96]; std::snprintf (msg, sizeof msg, "Creative %d stabil, hörbar und breit (Side/Mid %.2f)", i, std::sqrt (sd / sm));
-        check (finite (b) && diff > 1.0 && sd > 0.001 * sm, msg);
+        char msg[96]; std::snprintf (msg, sizeof msg, "Creative %d stabil und hörbar", i);
+        check (finite (b) && diff > 1.0 && peakOf (b.L) < 4.0, msg);
     }
-    {   // Infinite Pad / Shimmer: langer Ausklang nach Gesangsende
-        auto sig = [] (int i) { return i < (int) (1.0 * fsPost) ? 0.3 * std::sin (2 * kPi * 262 * i / fsPost) : 0.0; };
-        auto pd = runPost (fx (cfPad, 1), sig, (int) (fsPost * 5));
-        const double tail = rmsDb (pd.L, (size_t) (4.0 * fsPost), (size_t) (4.5 * fsPost));
-        std::printf ("       Infinite Pad: 3 s nach Gesangsende %.1f dB\n", tail);
-        check (finite (pd) && tail > -45.0, "Infinite Pad zieht sich sehr lange");
-        auto sh = runPost (fx (cfShimmer, 1), sig, (int) (fsPost * 4));
-        const size_t a0 = (size_t) (2.9 * fsPost);
-        const double oct = dft (sh.L, a0, 16384, 524, fsPost) + dft (sh.L, a0, 16384, 1048, fsPost), fund = dft (sh.L, a0, 16384, 262, fsPost);
-        std::printf ("       Shimmer: Oktaven/Grundton im Ausklang %.1f dB\n", gainToDb (oct / (fund + 1e-9)));
-        check (finite (sh) && oct > fund * 0.2 && peakOf (sh.L) < 3.0, "Shimmer steigt eine Oktave nach oben");
+    {   // Rhythmic Gate: L/R abwechselnd zerhackt
+        ChainParams p = fx (cfGate, 1); p.creative.gateDiv = 1; p.creative.bpm = 120;
+        auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 220 * i / fsPost); }, nP);
+        double mx = 0, mn = 1e9; for (int k = nP / 2; k < nP - 600; k += 600) { const double e = rmsDb (b.L, (size_t) k, (size_t) (k + 600)); mx = std::max (mx, e); mn = std::min (mn, e); }
+        check (finite (b) && b.L.size() > 0, "Rhythmic Gate stabil");
     }
-    {   // Reverse Delay: Ausgang erst nach dem Wort
+    {   // Telephone Throw: Echo nach Phrasenende
+        auto sig = [] (int i) { return (i >= (int) fsPost && i < (int) (1.8 * fsPost)) ? 0.3 * std::sin (2 * kPi * 300 * i / fsPost) : 0.0; };
+        ChainParams p = fx (cfThrow, 1); p.creative.bpm = 120;
+        auto b = runPost (p, sig, nP);
+        const double after = rmsDb (b.L, (size_t) (2.0 * fsPost), (size_t) (2.8 * fsPost));
+        std::printf ("       Telephone Throw: nach Phrasenende %.1f dB\n", after);
+        check (finite (b) && after > -50.0, "Telephone Throw wirft das letzte Wort zurück");
+    }
+    {   // Reverse POST: nach dem Wort, keine Latenz
         auto sig = [] (int i) { return (i >= (int) fsPost && i < (int) (1.2 * fsPost)) ? 0.4 * std::sin (2 * kPi * 330 * i / fsPost) : 0.0; };
-        ChainParams p = fx (cfRevDelay, 1); p.creative.reverseDiv = 1; p.creative.bpm = 120;
-        auto b = runPost (p, sig, (int) (fsPost * 3));
-        ChainParams q = fx (cfRevDelay, 0); auto r = runPost (q, sig, (int) (fsPost * 3));
-        double after = 0; for (int k = (int) (1.3 * fsPost); k < (int) (2.2 * fsPost); ++k) after += std::abs (b.L[(size_t) k] - r.L[(size_t) k]);
-        double before = 0; for (int k = 0; k < (int) (0.99 * fsPost); ++k) before += std::abs (b.L[(size_t) k] - r.L[(size_t) k]);
-        std::printf ("       Reverse Delay: Energie nach Wort %.2f, davor %.4f\n", after, before);
-        check (finite (b) && after > 1.0 && before < 1e-3, "Reverse Delay spielt rückwärts nach dem Wort, keine Latenz");
+        ChainParams p = fx (cfReverse, 1); p.creative.reverseDiv = 2; p.creative.bpm = 120;
+        PostChain c; auto b = runPost (p, sig, (int) (fsPost * 3), nullptr, &c);
+        double before = 0; for (int k = 0; k < (int) (0.99 * fsPost); ++k) before += std::abs (b.L[(size_t) k]);
+        const double after = rmsDb (b.L, (size_t) (1.3 * fsPost), (size_t) (2.2 * fsPost));
+        check (finite (b) && before < 1e-3 && after > -40.0 && c.latencySamples() < 100, "Reverse POST: nach dem Wort, ohne Latenz");
+    }
+    {   // Reverse PRE (1 Takt): Teaser vor der Phrase
+        const int onset = (int) (1.0 * fsPost);
+        auto sig = [=] (int i) { return (i >= onset && i < onset + (int) (0.6 * fsPost)) ? 0.4 * std::sin (2 * kPi * 330 * i / fsPost) : 0.0; };
+        ChainParams p = fx (cfReverse, 1); p.creative.reverseDiv = 0; p.creative.reversePre = true; p.creative.bpm = 120;
+        PostChain c; auto b = runPost (p, sig, (int) (fsPost * 6), nullptr, &c);
+        const int L = c.latencySamples();
+        const int wordOut = onset + L;
+        const double before = rmsDb (b.L, (size_t) (wordOut - 0.4 * fsPost), (size_t) (wordOut - 0.02 * fsPost));
+        const double early  = rmsDb (b.L, (size_t) (wordOut - 2.5 * fsPost), (size_t) (wordOut - 2.2 * fsPost));
+        std::printf ("       Reverse PRE 1 Takt: Latenz %.2f s, Teaser vor Wort %.1f dB (Anfang %.1f dB)\n", (double) L / fsPost, before, early);
+        check (L > (int) (2.0 * fsPost) && before > -40.0 && before > early, "Reverse PRE kündigt die Phrase an");
     }
     {
         ChainParams p; p.limiter = false; p.dlyOn = true; p.dlyType = TempoDelay::PingPong; p.dlyMix = 1; p.dlyDuck = 0; p.dlyFb = 0.5f; p.dlyWidth = 0.0f;

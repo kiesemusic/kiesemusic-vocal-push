@@ -136,7 +136,7 @@ private:
 class FdnReverb
 {
 public:
-    enum Type { Room = 0, Plate, Hall, Chamber, Cathedral, NumTypes };
+    enum Type { Hall = 0, Plate, Room, Chamber, Cathedral, NumTypes };
     static constexpr int N = 8;
 
     void prepare (double sampleRate)
@@ -163,11 +163,11 @@ public:
         t = std::clamp (t, 0, (int) NumTypes - 1);
         if (t == type && std::abs (sizeKnob - applied) < 0.002) return;
         type = t; applied = sizeKnob;
-        //                         Room  Plate Hall  Chamber Cathedral
-        static const double size[] = { 0.45, 0.65, 1.0,  0.8,  1.6  };
-        static const double rt60[] = { 0.6,  1.8,  2.8,  1.4,  5.5  };
-        static const double dmpF[] = { 6000, 9000, 5000, 7000, 4000 };
-        static const double preM[] = { 5,    0,    25,   12,   40   };
+        //                         Hall  Plate Room  Chamber Cathedral
+        static const double size[] = { 1.0,  0.65, 0.45, 0.8,  1.6  };
+        static const double rt60[] = { 2.8,  1.8,  0.6,  1.4,  5.5  };
+        static const double dmpF[] = { 5000, 9000, 6000, 7000, 4000 };
+        static const double preM[] = { 25,   0,    5,    12,   40   };
         configureCustom (size[t], rt60[t] * (0.35 + 1.3 * sizeKnob), dmpF[t], preM[t], t == Plate ? 0.7 : 0.6, t == Room ? 0.6 : 1.0);
     }
 

@@ -109,7 +109,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
       lift (p.apvts, pid::lift, "LIFT QUIET\nSYLLABLES"), tame (p.apvts, pid::tame, "TAME LOUD\nSYLLABLES"),
       deess (p.apvts, pid::deess, "DE-ESSER"), deharsh (p.apvts, pid::deharsh, "DE-HARSH"), dereverb (p.apvts, pid::dereverb, "DE-REVERB"),
       satPower (p.apvts, pid::satOn), lofiPower (p.apvts, pid::lofiOn), dblPower (p.apvts, pid::dblOn),
-      satScreen (p.apvts, pid::satType, choices::sat), lofiScreen (p.apvts, pid::lofiType, choices::lofi),
+      satTypes (p.apvts, pid::satType, choices::sat, 1), lofiTypes (p.apvts, pid::lofiType, choices::lofi, 1),
       satAmt (p.apvts, pid::satAmt, "DRIVE"), lofiAmt (p.apvts, pid::lofiAmt, "AMOUNT"), width (p.apvts, pid::width, "WIDTH"),
       spacePower (p.apvts, pid::spaceOn), dlyOn (p.apvts, pid::dlyOn, "ON"), revOn (p.apvts, pid::revOn, "ON"),
       dlyTypes (p.apvts, pid::dlyType, choices::dly, 3), revTypes (p.apvts, pid::revType, choices::rev, 3),
@@ -119,7 +119,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
 {
     for (auto* c : std::initializer_list<Component*> { &push, &gain, &tone, &body, &mix, &limiter, &meters,
                                                        &cleanPower, &riderScreen, &deessScreen, &harshScreen, &dereverbScreen, &lift, &tame, &deess, &deharsh, &dereverb,
-                                                       &satPower, &lofiPower, &dblPower, &satScreen, &lofiScreen, &satAmt, &lofiAmt, &width,
+                                                       &satPower, &lofiPower, &dblPower, &satScreen, &lofiScreen, &satTypes, &lofiTypes, &satAmt, &lofiAmt, &width,
                                                        &spacePower, &dlyOn, &revOn, &dlyScreen, &revScreen, &dlyTypes, &revTypes, &dlyDiv,
                                                        &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &revSize, &revMix, &revDuck })
         addAndMakeVisible (c);
@@ -189,8 +189,9 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
         g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::red, r.getRight(), r.getBottom(), false)); g.fillPath (pr);
         screenText (g, r, "-" + String (dereverbV, 1) + " dB", Justification::topRight);
     };
-    satScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r, int type)
+    satScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
+        const int type = (int) param (proc, pid::satType);
         const float amt = param (proc, pid::satAmt) / 100.0f;
         auto box = r.withSizeKeepingCentre (jmin (r.getWidth(), r.getHeight() * 1.6f), r.getHeight());
         g.setColour (Colours::white.withAlpha (0.08f));
@@ -208,10 +209,10 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
         g.setColour (brand (amt).withAlpha (0.35f + 0.65f * jlimit (0.0f, 1.0f, satV * 12.0f + amt * 0.4f)));
         g.strokePath (p, PathStrokeType (2.0f));
     };
-    lofiScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r, int type)
+    lofiScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        static const float lo[] = { 0.18f, 0.12f, 0.15f, 0.25f, 0.30f }, hi[] = { 0.55f, 0.68f, 0.6f, 0.45f, 0.5f };
-        type = jlimit (0, 4, type);
+        static const float lo[] = { 0.18f, 0.12f, 0.25f, 0.30f }, hi[] = { 0.55f, 0.68f, 0.45f, 0.5f };
+        const int type = jlimit (0, 3, (int) param (proc, pid::lofiType));
         Path p; p.startNewSubPath (r.getX(), r.getBottom());
         for (int i = 0; i <= 60; ++i)
         {
@@ -329,21 +330,24 @@ void ChainPage::resized()
     // COLOR: drei eigene Kästchen mit An/Aus
     { const int x = cardColor.getX() + 10, w = cardColor.getWidth() - 20;
       boxSat  = { x, cardColor.getY() + 12, w, 222 };
-      boxLofi = { x, boxSat.getBottom() + 8, w, 222 };
+      boxLofi = { x, boxSat.getBottom() + 8, w, 196 };
       boxDbl  = { x, boxLofi.getBottom() + 8, w, cardColor.getBottom() - boxLofi.getBottom() - 20 };
-      auto place = [] (Rectangle<int> b, Component& power, Component* screen, Component& knob)
+      auto place = [] (Rectangle<int> b, Component& power, Component* tiles, Component* screen, Component& knob)
       {
           power.setBounds (b.getX() + 8, b.getY() + 6, 24, 24);
-          if (screen != nullptr)
+          if (tiles != nullptr)
           {
-              screen->setBounds (b.getX() + 8, b.getY() + 36, b.getWidth() - 16, 90);
-              knob.setBounds (b.getX() + (b.getWidth() - 100) / 2, b.getY() + 130, 100, b.getHeight() - 134);
+              auto inner = b.withTrimmedTop (34).reduced (6, 6);
+              tiles->setBounds (inner.removeFromLeft (inner.getWidth() * 46 / 100));
+              inner.removeFromLeft (4);
+              screen->setBounds (inner.removeFromTop (54));
+              knob.setBounds (inner.withTrimmedTop (2));
           }
           else knob.setBounds (b.getX() + (b.getWidth() - 100) / 2, b.getY() + 30, 100, b.getHeight() - 34);
       };
-      place (boxSat, satPower, &satScreen, satAmt);
-      place (boxLofi, lofiPower, &lofiScreen, lofiAmt);
-      place (boxDbl, dblPower, nullptr, width); }
+      place (boxSat, satPower, &satTypes, &satScreen, satAmt);
+      place (boxLofi, lofiPower, &lofiTypes, &lofiScreen, lofiAmt);
+      place (boxDbl, dblPower, nullptr, nullptr, width); }
     // DELAY
     { auto c = cardDly.reduced (12, 0); int y = cardDly.getY() + 42;
       dlyOn.setBounds (cardDly.getRight() - 58, cardDly.getY() + 12, 46, 22);
@@ -383,15 +387,15 @@ void ChainPage::tick (float)
     if (changed (pHarsh, hs, 0.05f)) harshScreen.repaint();
     if (changed (pDeess, deessV, 0.05f)) deessScreen.repaint();
     if (changed (pDerev, dereverbV + param (proc, pid::dereverb), 0.05f)) dereverbScreen.repaint();
-    if (changed (pSat, satV * 100 + param (proc, pid::satAmt), 0.05f)) satScreen.repaint();
-    if (changed (pLofi, lofiV * 100, 0.05f)) lofiScreen.repaint();
+    if (changed (pSat, satV * 100 + param (proc, pid::satAmt) + param (proc, pid::satType) * 1000, 0.05f)) satScreen.repaint();
+    if (changed (pLofi, lofiV * 100 + param (proc, pid::lofiType) * 1000, 0.05f)) lofiScreen.repaint();
     if (changed (pDly, dlyV * 1000 + dlyDuckV + param (proc, pid::dlyFb) + param (proc, pid::dlyType) * 1000, 0.1f)) dlyScreen.repaint();
     if (changed (pRev, revV * 1000 + revDuckV + param (proc, pid::revSize) + param (proc, pid::revType) * 1000, 0.1f)) revScreen.repaint();
 
     const bool cOn = param (proc, pid::cleanOn) > 0.5f, sOn = param (proc, pid::spaceOn) > 0.5f;
     dim ({ &riderScreen, &deessScreen, &harshScreen, &dereverbScreen, &lift, &tame, &deess, &deharsh, &dereverb }, cOn);
-    dim ({ &satScreen, &satAmt }, param (proc, pid::satOn) > 0.5f);
-    dim ({ &lofiScreen, &lofiAmt }, param (proc, pid::lofiOn) > 0.5f);
+    dim ({ &satScreen, &satTypes, &satAmt }, param (proc, pid::satOn) > 0.5f);
+    dim ({ &lofiScreen, &lofiTypes, &lofiAmt }, param (proc, pid::lofiOn) > 0.5f);
     dim ({ &width }, param (proc, pid::dblOn) > 0.5f);
     dim ({ &dlyScreen, &dlyTypes, &dlyDiv, &dlyFb, &dlyMix, &dlyDuck, &dlyWidth }, sOn && param (proc, pid::dlyOn) > 0.5f);
     dim ({ &revScreen, &revTypes, &revSize, &revMix, &revDuck }, sOn && param (proc, pid::revOn) > 0.5f);
@@ -401,20 +405,22 @@ void ChainPage::tick (float)
 
 //==============================================================================
 CreativePage::CreativePage (KMVocalPushProcessor& p)
-    : proc (p), revDiv (p.apvts, pid::cRevDiv, choices::revDiv)
+    : proc (p), revDiv (p.apvts, pid::cRevDiv, choices::revDiv), revMode (p.apvts, pid::cRevMode, choices::revMode), gateDiv (p.apvts, pid::cGateDiv, choices::gateDiv)
 {
-    const String titles[km::cfCount] = { "WARM OCTAVE", "DOUBLE TRACKS", "KINDERCHOR", "WHISPER DOUBLE", "HUM PAD",
-                                         "STADIUM CHANT", "INFINITE PAD", "SHIMMER REVERB", "REVERSE DELAY" };
+    const String titles[km::cfCount] = { "WARM OCTAVE", "DOUBLE TRACKS", "KINDERCHOR", "WHISPER DOUBLE", "STADIUM CHANT", "MONSTER GANG",
+                                         "GROWL LAYER", "GHOST ECHO", "RHYTHMIC GATE", "TELEPHONE THROW", "REVERSE DELAY" };
     const String texts[km::cfCount] = {
-        String::fromUTF8 ("Warme Unteroktave wie ein eingesungener Layer, weich und breit."),
-        String::fromUTF8 ("Drei echte zweite Takes: eigenes Timing, Tonhöhe und Timbre."),
-        String::fromUTF8 ("Sechs Kinderstimmen eine Oktave höher, eng im Timing, verschiedene Farben."),
-        String::fromUTF8 ("Gehauchte, luftige Kopie der Stimme, breit verteilt."),
-        String::fromUTF8 ("Gesummter Pad, der der Melodie folgt und sanft anschwillt."),
-        String::fromUTF8 ("Ein ganzes Stadion singt mit, humanisiert, großer Raum."),
-        String::fromUTF8 ("Die ganze Stimme in einem endlos schwebenden Klangteppich."),
-        String::fromUTF8 ("Hall, der beim Ausklingen Oktaven nach oben steigt."),
-        String::fromUTF8 ("Rückwärts laufende Echos nach jedem Wort, synchron zum Tempo.") };
+        String::fromUTF8 ("Warme Unteroktave, weit links/rechts, exakt auf der Spur."),
+        String::fromUTF8 ("Drei echte zweite Takes mit eigenem Timing und Timbre."),
+        String::fromUTF8 ("Acht Kinderstimmen eine Oktave höher, breit verteilt."),
+        String::fromUTF8 ("Geflüsterte Kopie der Stimme mit gleicher Artikulation."),
+        String::fromUTF8 ("Ein ganzes Stadion singt mit, dezent auch eine Oktave höher."),
+        String::fromUTF8 ("Links -3, rechts -6 Halbtöne: eine bedrohliche Gang."),
+        String::fromUTF8 ("Rauer, tiefer Unterton für Shouts."),
+        String::fromUTF8 ("Tiefe, gefilterte Echos wie ein Schatten im Raum."),
+        String::fromUTF8 ("Tempo-synchron zerhackter Layer, links/rechts im Wechsel."),
+        String::fromUTF8 ("Das letzte Wort jeder Phrase als Telefon-Echo."),
+        String::fromUTF8 ("Rückwärts mit Geisterhall. PRE kündigt die Phrase an (Latenz).") };
 
     for (int i = 0; i < km::cfCount; ++i)
     {
@@ -424,73 +430,62 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.fader = std::make_unique<Fader> (p.apvts, pid::creative[i], "LEVEL");
         addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader);
     }
-    addAndMakeVisible (revDiv);
+    addAndMakeVisible (revDiv); addAndMakeVisible (revMode); addAndMakeVisible (gateDiv);
 
     auto act = [this] (int i, float k) { return 0.25f + 0.75f * jlimit (0.0f, 1.0f, lv[(size_t) i] * k); };
-    cards[0].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    auto wave = [] (Graphics& g, Rectangle<float> r, float yOff, float amp, float freq, float phase, Colour c, float th, float xFrom = 0.0f, float xTo = 1.0f)
     {
-        const float a = act (0, 6.0f);
-        for (int k = 0; k < 2; ++k)
+        Path p;
+        for (int i = 0; i <= 60; ++i)
         {
-            Path p; const float side = k == 0 ? -1.0f : 1.0f;
-            for (int i = 0; i <= 60; ++i)
-            { const float x = i / 60.0f; const Point<float> pt (r.getCentreX() + side * x * r.getWidth() * 0.48f, r.getCentreY() + std::sin (x * 6.28f + ph * 0.15f * side) * a * 0.3f * r.getHeight());
-              if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt); }
-            g.setColour (brand (0.15f + 0.3f * k)); g.strokePath (p, PathStrokeType (3.0f));
+            const float x = xFrom + (xTo - xFrom) * i / 60.0f;
+            const Point<float> pt (r.getX() + x * r.getWidth(), r.getCentreY() + yOff + std::sin (x * freq + phase) * amp);
+            if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
         }
-        screenText (g, r, "-12", Justification::topLeft, 9.5f, col::sText);
+        g.setColour (c); g.strokePath (p, PathStrokeType (th));
     };
-    cards[1].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfOctave].screen->drawVisual = [this, act, wave] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (1, 8.0f);
-        for (int k = 0; k < 3; ++k)
-        {
-            Path p;
-            for (int i = 0; i <= 60; ++i)
-            { const float x = i / 60.0f; const Point<float> pt (r.getX() + x * r.getWidth(), r.getCentreY() + (k - 1) * 9.0f + std::sin (x * 14.0f + ph * 0.2f + k * 0.7f) * 8.0f * a);
-              if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt); }
-            g.setColour (brand (k / 3.0f).withAlpha (0.4f + 0.5f * a)); g.strokePath (p, PathStrokeType (1.6f));
-        }
+        const float a = act (km::cfOctave, 6.0f);
+        wave (g, r, 0, r.getHeight() * 0.12f, 18.0f, ph * 0.3f, Colours::white.withAlpha (0.35f), 1.2f);
+        wave (g, r, 0, r.getHeight() * 0.32f * a, 9.0f, ph * 0.15f, col::gold, 3.0f, 0.0f, 0.42f);
+        wave (g, r, 0, r.getHeight() * 0.32f * a, 9.0f, ph * 0.15f, col::orange, 3.0f, 0.58f, 1.0f);
+        screenText (g, r, "L  -12", Justification::topLeft, 9.0f, col::sText); screenText (g, r, "-12  R", Justification::topRight, 9.0f, col::sText);
     };
-    cards[2].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfDouble].screen->drawVisual = [this, act, wave] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (2, 6.0f);
-        for (int i = 0; i < 6; ++i)
+        const float a = act (km::cfDouble, 8.0f);
+        for (int k = 0; k < 3; ++k) wave (g, r, (k - 1) * 9.0f, 7.0f * a, 14.0f, ph * 0.2f + k * 0.7f, brand (k / 3.0f).withAlpha (0.4f + 0.5f * a), 1.6f);
+    };
+    cards[km::cfChoir].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    {
+        const float a = act (km::cfChoir, 6.0f);
+        for (int i = 0; i < 8; ++i)
         {
-            const float x = r.getX() + r.getWidth() * (0.1f + 0.16f * i);
-            const float y = r.getCentreY() + (i % 2 ? 6.0f : -6.0f) + std::sin (ph * 0.2f + i * 1.3f) * 3.0f * a;
-            const float s = 9.0f + 2.0f * a;
-            g.setColour (brand (i / 6.0f).withAlpha (0.3f + 0.7f * a)); g.fillEllipse (x - s * 0.5f, y - s, s, s);
-            g.fillRoundedRectangle (x - s * 0.6f, y + 1, s * 1.2f, s * 1.1f, 4.0f);
+            const float x = r.getX() + r.getWidth() * (0.07f + 0.124f * i);
+            const float y = r.getCentreY() + (i % 2 ? 7.0f : -5.0f) + std::sin (ph * 0.2f + i * 1.3f) * 3.0f * a;
+            const float sz = 8.0f + 2.0f * a;
+            g.setColour (brand (i / 8.0f).withAlpha (0.3f + 0.7f * a)); g.fillEllipse (x - sz * 0.5f, y - sz, sz, sz);
+            g.fillRoundedRectangle (x - sz * 0.6f, y + 1, sz * 1.2f, sz * 1.1f, 4.0f);
         }
         screenText (g, r, "+12", Justification::topLeft, 9.5f, col::sText);
     };
-    cards[3].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfWhisper].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (3, 25.0f);
+        const float a = act (km::cfWhisper, 25.0f);
         Random rnd (3);
-        for (int i = 0; i < 50; ++i)
+        for (int i = 0; i < 60; ++i)
         {
             const float tpos = std::fmod (rnd.nextFloat() + ph * 0.01f * (0.3f + rnd.nextFloat()), 1.0f);
             const float side = (i % 2) ? 1.0f : -1.0f;
-            g.setColour (col::gold.withAlpha ((1.0f - tpos) * a));
-            g.fillEllipse (r.getCentreX() + side * tpos * r.getWidth() * 0.5f, r.getCentreY() + (rnd.nextFloat() - 0.5f) * r.getHeight() * (0.3f + 0.6f * tpos), 2.5f, 2.5f);
+            g.setColour (Colours::white.withAlpha ((1.0f - tpos) * a * 0.8f));
+            g.fillEllipse (r.getCentreX() + side * tpos * r.getWidth() * 0.5f, r.getCentreY() + (rnd.nextFloat() - 0.5f) * r.getHeight() * (0.3f + 0.6f * tpos), 2.0f, 2.0f);
         }
+        screenText (g, r, "shhh", Justification::centred, 11.0f, col::sText.withAlpha (0.5f));
     };
-    cards[4].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfStadium].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (4, 8.0f);
-        for (int k = 3; k >= 0; --k)
-        {
-            const float rr = (0.2f + 0.12f * k + 0.03f * std::sin (ph * 0.08f + k)) * r.getHeight() * 1.4f;
-            g.setColour (brand (k / 4.0f).withAlpha (0.12f * a + 0.04f));
-            g.fillEllipse (Rectangle<float> (rr * 2, rr).withCentre (r.getCentre()));
-        }
-        screenText (g, r, "mmm", Justification::centred, 11.0f, col::sText.withAlpha (0.6f));
-    };
-    cards[5].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
-    {
-        const float a = act (5, 5.0f);
+        const float a = act (km::cfStadium, 5.0f);
         Random rnd (5);
         for (int row = 0; row < 4; ++row)
             for (int i = 0; i < 12; ++i)
@@ -501,40 +496,75 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
                 g.fillEllipse (x - 2.5f, y - 2.5f, 5.0f, 5.0f);
             }
     };
-    cards[6].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfMonster].screen->drawVisual = [this, act, wave] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (6, 10.0f);
+        const float a = act (km::cfMonster, 6.0f);
+        wave (g, r, -8.0f, r.getHeight() * 0.18f * a, 11.0f, ph * 0.18f, col::orange, 2.5f, 0.0f, 0.48f);
+        wave (g, r, 8.0f, r.getHeight() * 0.22f * a, 8.0f, ph * 0.14f, col::red, 3.0f, 0.52f, 1.0f);
+        screenText (g, r, "L  -3", Justification::topLeft, 9.0f, col::sText); screenText (g, r, "-6  R", Justification::topRight, 9.0f, col::sText);
+    };
+    cards[km::cfGrowl].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    {
+        const float a = act (km::cfGrowl, 6.0f);
+        Path p; Random rnd ((int) ph / 2);
+        for (int i = 0; i <= 50; ++i)
+        {
+            const float x = i / 50.0f;
+            const float y = std::sin (x * 10.0f + ph * 0.2f) * 0.25f + (rnd.nextFloat() - 0.5f) * 0.35f * a;
+            const Point<float> pt (r.getX() + x * r.getWidth(), r.getCentreY() + y * r.getHeight());
+            if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
+        }
+        g.setColour (col::red.interpolatedWith (col::orange, 0.3f).withAlpha (0.4f + 0.6f * a)); g.strokePath (p, PathStrokeType (2.0f));
+    };
+    cards[km::cfGhost].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    {
+        const float a = act (km::cfGhost, 10.0f);
         for (int k = 0; k < 5; ++k)
         {
-            const float cx = r.getX() + r.getWidth() * (0.2f + 0.15f * k) + std::sin (ph * 0.02f + k * 2.0f) * 10.0f;
-            const float cy = r.getCentreY() + std::cos (ph * 0.015f + k) * 8.0f;
-            const float rr = r.getHeight() * (0.35f + 0.1f * (k % 2));
-            g.setGradientFill (ColourGradient (brand (k / 5.0f).withAlpha (0.28f * a), cx, cy, Colours::transparentBlack, cx + rr, cy, true));
-            g.fillEllipse (cx - rr, cy - rr, rr * 2, rr * 2);
+            const float x = r.getX() + r.getWidth() * (0.1f + 0.19f * k);
+            const float rr = r.getHeight() * (0.32f - 0.04f * k);
+            g.setGradientFill (ColourGradient (Colour (0xffb8c4ff).withAlpha (a * (0.55f - 0.1f * k)), x, r.getCentreY(), Colours::transparentBlack, x + rr, r.getCentreY(), true));
+            g.fillEllipse (x - rr, r.getCentreY() - rr, rr * 2, rr * 2);
         }
     };
-    cards[7].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfGate].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (7, 10.0f);
-        Random rnd (7);
-        for (int i = 0; i < 40; ++i)
+        const float a = act (km::cfGate, 8.0f);
+        const int n = 16; const float w = r.getWidth() / n;
+        const int cur = ((int) (ph * 0.5f)) % n;
+        for (int i = 0; i < n; ++i)
         {
-            const float tp = std::fmod (rnd.nextFloat() + ph * 0.006f * (0.5f + rnd.nextFloat()), 1.0f);
-            const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getBottom() - tp * r.getHeight();
-            g.setColour (col::gold.interpolatedWith (Colours::white, tp).withAlpha ((1.0f - tp) * a));
-            g.fillEllipse (x, y, 2.0f + 2.0f * tp, 2.0f + 2.0f * tp);
+            const bool top = i % 2 == 0;
+            auto cell = Rectangle<float> (r.getX() + i * w + 1, top ? r.getY() + 4 : r.getCentreY() + 2, w - 2, r.getHeight() * 0.42f);
+            g.setColour (brand ((float) i / n).withAlpha ((i == cur ? 1.0f : 0.35f) * a));
+            g.fillRoundedRectangle (cell, 2.0f);
         }
+        screenText (g, r, "L", Justification::topLeft, 9.0f, col::sText); screenText (g, r, "R", Justification::bottomLeft, 9.0f, col::sText);
     };
-    cards[8].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfThrow].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (8, 10.0f);
+        const float a = act (km::cfThrow, 12.0f);
         for (int k = 0; k < 4; ++k)
         {
-            const float x0 = r.getX() + r.getWidth() * (0.08f + 0.23f * k), w = r.getWidth() * 0.2f;
-            const float h = r.getHeight() * 0.8f * std::pow (0.7f, (float) k);
-            Path p; p.startNewSubPath (x0, r.getBottom()); p.lineTo (x0 + w, r.getBottom() - h); p.lineTo (x0 + w, r.getBottom()); p.closeSubPath();
-            g.setColour (brand (k / 4.0f).withAlpha (0.3f + 0.6f * a)); g.fillPath (p);
+            const float x = r.getX() + r.getWidth() * (0.12f + 0.22f * k);
+            const float hgt = r.getHeight() * 0.7f * std::pow (0.6f, (float) k);
+            g.setColour (brand (0.2f + 0.2f * k).withAlpha (0.3f + 0.7f * a));
+            g.fillRoundedRectangle (x, r.getCentreY() - hgt * 0.5f, r.getWidth() * 0.12f, hgt, 3.0f);
         }
+        screenText (g, r, "LAST WORD", Justification::topLeft, 9.0f, col::sText);
+    };
+    cards[km::cfReverse].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    {
+        const float a = act (km::cfReverse, 10.0f);
+        const bool pre = (int) param (proc, pid::cRevMode) == 1;
+        Path p; p.startNewSubPath (r.getX(), r.getBottom());
+        for (int i = 0; i <= 60; ++i) { const float tt = i / 60.0f; p.lineTo (r.getX() + tt * r.getWidth() * 0.78f, r.getBottom() - std::pow (tt, 2.5f) * r.getHeight() * 0.85f); }
+        p.lineTo (r.getX() + r.getWidth() * 0.78f, r.getBottom()); p.closeSubPath();
+        g.setGradientFill (ColourGradient (Colour (0xffb8c4ff).withAlpha (0.15f), r.getX(), r.getBottom(), col::gold.withAlpha (0.35f + 0.65f * a), r.getX() + r.getWidth() * 0.78f, r.getY(), false));
+        g.fillPath (p);
+        g.setColour (col::sText); g.fillRect (r.getX() + r.getWidth() * 0.78f, r.getY(), 2.0f, r.getHeight());
+        screenText (g, r.withLeft (r.getX() + r.getWidth() * 0.8f), pre ? "WORD" : "", Justification::centredLeft, 9.0f, col::sText);
+        screenText (g, r, pre ? "PRE  " + String (latMs) + " ms" : "POST", Justification::topLeft, 9.0f, col::sText);
     };
 }
 
@@ -549,32 +579,57 @@ void CreativePage::renderStatic (Graphics& g)
         auto& c = cards[(size_t) i];
         drawGlassCard (g, c.bounds.toFloat(), String (i + 1).paddedLeft ('0', 2), "", 18.0f);
         g.setColour (t.text); g.setFont (font (11.0f));
-        g.drawFittedText (c.title, Rectangle<int> (c.bounds.getX() + 8, c.bounds.getY() + 14, c.bounds.getWidth() - 16, 16), Justification::centred, 1, 0.7f);
+        g.drawFittedText (c.title, Rectangle<int> (c.bounds.getX() + 44, c.bounds.getY() + 12, c.bounds.getWidth() - 52, 18), Justification::centredLeft, 1, 0.7f);
         g.setColour (t.dim); g.setFont (font (9.5f, false));
-        g.drawFittedText (c.text, Rectangle<int> (c.bounds.getX() + 10, c.bounds.getY() + 168, c.bounds.getWidth() - 20, 60), Justification::centredTop, 5, 0.9f);
+        g.drawFittedText (c.text, Rectangle<int> (c.bounds.getX() + 98, c.bounds.getY() + 124, c.bounds.getWidth() - 108, 64), Justification::topLeft, 5, 0.9f);
     }
-    auto& r = cards[km::cfRevDelay].bounds;
+    drawGlassCard (g, monitorBox.toFloat(), "", "", 18.0f);
+    g.setColour (t.text); g.setFont (font (11.0f));
+    g.drawText ("MONITOR", monitorBox.getX() + 16, monitorBox.getY() + 12, 120, 18, Justification::centredLeft);
+    g.setColour (t.dim); g.setFont (font (9.5f, false));
+    g.drawFittedText (String::fromUTF8 ("Tonhöhen-Layer verzögern die Stimme um ca. 32 ms, damit alles exakt aufeinander liegt. Reverse PRE: Latenz = Länge des Teasers. Die DAW gleicht das automatisch aus."),
+                      monitorBox.reduced (16, 0).withTrimmedTop (120).withHeight (90), Justification::topLeft, 6, 0.9f);
+    auto& rv = cards[km::cfReverse].bounds;
     g.setColour (t.dim); g.setFont (font (9.0f));
-    g.drawText ("LENGTH", r.getX(), r.getBottom() - 62, r.getWidth(), 12, Justification::centred);
+    g.drawText ("LENGTH", rv.getX() + 98, rv.getBottom() - 108, rv.getWidth() - 108, 12, Justification::centredLeft);
+    g.drawText ("MODE", rv.getX() + 98, rv.getBottom() - 60, rv.getWidth() - 108, 12, Justification::centredLeft);
+    auto& gt = cards[km::cfGate].bounds;
+    g.drawText ("RATE", gt.getX() + 98, gt.getBottom() - 60, gt.getWidth() - 108, 12, Justification::centredLeft);
 }
 
-void CreativePage::paint (Graphics& g) { cache.draw (g, *this, [this] (Graphics& ig) { renderStatic (ig); }); }
+void CreativePage::paint (Graphics& g)
+{
+    cache.draw (g, *this, [this] (Graphics& ig) { renderStatic (ig); });
+    // Monitor-Werte (klein, live)
+    const auto& t = th();
+    g.setColour (t.text); g.setFont (font (20.0f));
+    const String note = pitchV > 0 ? String (pitchV, 0) + " Hz" : "--";
+    g.drawText (note, monitorBox.getX() + 16, monitorBox.getY() + 44, monitorBox.getWidth() - 32, 26, Justification::centredLeft);
+    g.setColour (t.dim); g.setFont (font (10.0f));
+    g.drawText ("PITCH", monitorBox.getX() + 16, monitorBox.getY() + 34, 100, 12, Justification::centredLeft);
+    g.drawText ("LATENCY  " + String (latMs) + " ms", monitorBox.getX() + 16, monitorBox.getY() + 84, monitorBox.getWidth() - 32, 14, Justification::centredLeft);
+}
 
 void CreativePage::resized()
 {
     cache.invalidate();
-    const int top = 100, h = getHeight() - top - 30, gap = 10;
-    const int w = (getWidth() - 32 - (km::cfCount - 1) * gap) / km::cfCount;
-    for (int i = 0; i < km::cfCount; ++i)
+    const int top = 96, gap = 10, cols = 6;
+    const int w = (getWidth() - 32 - (cols - 1) * gap) / cols;
+    const int h = (getHeight() - top - 30 - gap) / 2;
+    for (int i = 0; i < km::cfCount + 1; ++i)
     {
+        const Rectangle<int> b (16 + (i % cols) * (w + gap), top + (i / cols) * (h + gap), w, h);
+        if (i == km::cfCount) { monitorBox = b; continue; }
         auto& c = cards[(size_t) i];
-        c.bounds = { 16 + i * (w + gap), top, w, h };
-        c.screen->setBounds (c.bounds.getX() + 10, top + 40, w - 20, 120);
-        const int fb = (i == km::cfRevDelay) ? 70 : 18;
-        c.fader->setBounds (c.bounds.getX() + (w - 80) / 2, top + 236, 80, h - 236 - fb);
+        c.bounds = b;
+        c.screen->setBounds (b.getX() + 10, b.getY() + 36, w - 20, 80);
+        c.fader->setBounds (b.getX() + 8, b.getY() + 122, 84, h - 128);
     }
-    const auto& r = cards[km::cfRevDelay].bounds;
-    revDiv.setBounds (r.getX() + 10, r.getBottom() - 46, r.getWidth() - 20, 24);
+    const auto& rv = cards[km::cfReverse].bounds;
+    revDiv.setBounds (rv.getX() + 96, rv.getBottom() - 94, rv.getWidth() - 104, 22);
+    revMode.setBounds (rv.getX() + 96, rv.getBottom() - 46, rv.getWidth() - 104, 22);
+    const auto& gt = cards[km::cfGate].bounds;
+    gateDiv.setBounds (gt.getX() + 96, gt.getBottom() - 46, gt.getWidth() - 104, 22);
 }
 
 void CreativePage::tick (float phase)
@@ -586,8 +641,10 @@ void CreativePage::tick (float phase)
         auto& sc = *cards[(size_t) i].screen;
         const float a = param (proc, pid::creative[i]) > 0.5f ? 1.0f : 0.55f;
         if (std::abs (sc.getAlpha() - a) > 0.01f) sc.setAlpha (a);
-        sc.repaint();   // kleine animierte Flächen, sehr günstig (kein Schatten, Hintergrund gecacht)
+        sc.repaint();
     }
+    const float pv = proc.meters.pitch.load(); const int lm = proc.meters.latencyMs.load();
+    if (std::abs (pv - pitchV) > 0.5f || lm != latMs) { pitchV = pv; latMs = lm; repaint (monitorBox); }
 }
 
 //==============================================================================

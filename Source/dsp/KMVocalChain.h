@@ -45,7 +45,7 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        rider.prepare (fs); deEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs);
+        rider.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs);
         tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs);
         for (auto& d : dryDelay) d.prepare (comp.latencySamples() + 8);
         smoothC = timeCoef (20.0, fs);
@@ -55,7 +55,7 @@ public:
     }
     void reset()
     {
-        rider.reset(); deEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); tone.reset();
+        rider.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); tone.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
     }
@@ -106,6 +106,8 @@ public:
                 const float sa = p.satOn ? p.satAmt : 0.0f;
                 cl = sat.process (cl, 0, p.satType, sa);
                 if (numCh > 1) cr = sat.process (cr, 1, p.satType, sa);
+                // POP EDGE: eigener De-Esser, der mit der Effektintensität stärker wird
+                popDeEss.process (cl, cr, numCh, p.satType == Saturator::PopEdge ? std::min (1.0, 0.25 + 0.85 * sa) * (sa > 0.001f ? 1.0 : 0.0) : 0.0);
                 lofi.process (cl, cr, numCh, p.lofiAmt);
                 doubler.process (cl, cr, numCh, p.dblOn ? p.width : 0.0f);
                 l += colorK * (cl - l); r += colorK * (cr - r);
@@ -135,7 +137,7 @@ private:
     double fs = 48000, smoothC = 0.001, fadeStep = 0.001, push = 0.5, gainDb = 0, mix = 1, cleanK = 1, colorK = 1;
     bool snap = true;
     ChainParams target;
-    InputRider rider; DeEsser deEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp;
+    InputRider rider; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp;
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay;
 };
@@ -153,7 +155,8 @@ public:
     }
     void reset() { creative.reset(); delay.reset(); reverb.reset(); limiter.reset(); dlyFade = revFade = 0; }
 
-    int latencySamples() const { return limiter.latencySamples(); }
+    // Latenz = Limiter + Creative-Lookahead (nur wenn Tonhöhen-Layer oder Reverse PRE aktiv)
+    int latencySamples() const { return limiter.latencySamples() + creative.currentLookahead(); }
 
     void setParams (const ChainParams& p) { target = p; creative.setParams (p.creative); }
 
