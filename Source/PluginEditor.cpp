@@ -683,14 +683,20 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         const float a = act (km::cfDouble, 8.0f);
         for (int k = 0; k < 3; ++k) wave (g, r, (k - 1) * 9.0f, 7.0f * a, 14.0f, ph * 0.2f + k * 0.7f, brand (k / 3.0f).withAlpha (0.4f + 0.5f * a), 1.6f);
     };
-    cards[km::cfChoir].screen->drawVisual = [this] (Graphics& g, Rectangle<float> r)
+    cards[km::cfChoir].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
-        // Live-Ton der Hauptstimme + aktueller Modus (Notenansicht mit Grenzlinie über den Knopf darunter)
-        const int limitMidi = choices::choirFirstMidi + (int) param (proc, pid::cChoirNote);
-        if (pitchHz > 0) screenText (g, r, choices::noteName (roundToInt (69.0 + 12.0 * std::log2 (pitchHz / 440.0))), Justification::topLeft, 12.0f, col::sText);
-        else screenText (g, r, "--", Justification::topLeft, 12.0f, col::sDim);
-        screenText (g, r, choirLowNow ? "UNISONO" : "+12", Justification::topRight, 9.5f, choirLowNow ? col::orange : col::gold);
-        screenText (g, r, "GRENZE " + choices::noteName (limitMidi), Justification::bottomRight, 8.5f, col::sDim);
+        // Animation der Kinderstimmen (wie vorher) + dezent: aktueller Ton und Modus
+        const float a = act (km::cfChoir, 6.0f);
+        for (int i = 0; i < 8; ++i)
+        {
+            const float x = r.getX() + r.getWidth() * (0.07f + 0.124f * i);
+            const float y = r.getCentreY() + 4.0f + (i % 2 ? 7.0f : -5.0f) + std::sin (ph * 0.2f + i * 1.3f) * 3.0f * a;
+            const float sz = 8.0f + 2.0f * a;
+            g.setColour (brand (i / 8.0f).withAlpha (0.3f + 0.7f * a)); g.fillEllipse (x - sz * 0.5f, y - sz, sz, sz);
+            g.fillRoundedRectangle (x - sz * 0.6f, y + 1, sz * 1.2f, sz * 1.1f, 4.0f);
+        }
+        screenText (g, r, choirLowNow ? "UNISONO" : "+12", Justification::topLeft, 9.5f, choirLowNow ? col::orange : col::sText);
+        if (pitchHz > 0) screenText (g, r, choices::noteName (roundToInt (69.0 + 12.0 * std::log2 (pitchHz / 440.0))), Justification::topRight, 9.5f, col::sText);
     };
     cards[km::cfStadium].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
