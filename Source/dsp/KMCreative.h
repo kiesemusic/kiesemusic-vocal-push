@@ -1,6 +1,6 @@
 // KieseMusic Vocal Push – CREATIVE v6: ergänzende Layer-Effekte (Basis-Samplerate)
 //   WARM OCTAVE · DOUBLE TRACKS · KINDERCHOR · STADIUM CHANT · MONSTER GANG · GROWL LAYER
-//   VOCAL BLUR · VINYL GHOST · PUMPING REVERB · RHYTHMIC GATE · TELEPHONE THROW · REVERSE DELAY
+//   VELVET PAD · VINYL GHOST · GRANULAR SHIMMER · RHYTHMIC GATE · TELEPHONE THROW · REVERSE DELAY (PRE)
 // Zeitlicher Abgleich: Sobald ein Tonhöhen-Layer aktiv ist, wird die Originalstimme um den
 // PSOLA-Vorlauf (ca. 32 ms) verzögert; Reverse PRE verzögert um seine Länge (nur solange aktiv).
 #pragma once
@@ -424,8 +424,8 @@ public:
         envF = envS = 0; lastOnset = -1000000000LL;
     }
 
-    // POST: mono = verzögerte Stimme
-    inline void processPost (double mono, int div, double bpm, double& outL, double& outR)
+    // (POST-Modus entfernt)
+    inline void processPostUnused (double mono, int div, double bpm, double& outL, double& outR)
     {
         const double T = lengthSeconds (div, bpm) * fs;
         line.push (hp.process (mono, 0) + fb * 0.3);
@@ -480,20 +480,32 @@ public:
                         double l = 0, r = 0; sl.rev.process (in, in, 2, l, r, 1.0, 0.0);
                         sl.render[0][(size_t) sl.i] = (float) (l * 1.6); sl.render[1][(size_t) sl.i] = (float) (r * 1.6);   // nur Hall, kein Original
                     }
-                    if (sl.i >= sl.len) sl.state = Waiting;
+                    if (sl.i >= sl.len)
+                    {
+                        // Anfangsstille des Halls abschneiden, damit der Rückwärts-Hall nahtlos ins Wort übergeht
+                        float mx = 0.0f; for (int k = 0; k < sl.len; ++k) mx = std::max (mx, std::abs (sl.render[0][(size_t) k]));
+                        sl.first = 0;
+                        while (sl.first < sl.len - 1 && std::abs (sl.render[0][(size_t) sl.first]) < mx * 0.15f) ++sl.first;
+                        sl.state = Waiting;
+                    }
                     else if (t > sl.onset + sl.lookahead - sl.len) sl.state = Idle;    // zu spät (Tempo geändert)
                     break;
                 case Waiting:
-                    if (t >= sl.onset + sl.lookahead - sl.len) { sl.state = Playing; sl.i = 0; }
+                {
+                    // Ende des Rückwärts-Halls = Wortanfang (+ 15 ms Überblendung ins Wort)
+                    const int playLen = sl.len - sl.first, overlap = (int) (0.03 * fs);
+                    if (t >= sl.onset + sl.lookahead + overlap - playLen) { sl.state = Playing; sl.i = 0; }
                     break;
+                }
                 case Playing:
                 {
+                    const int playLen = sl.len - sl.first;
                     const int idx = sl.len - 1 - sl.i;
-                    const double fin = std::min (1.0, sl.i / (0.15 * sl.len));
-                    const double fout = std::min (1.0, (sl.len - sl.i) / (0.01 * fs));
+                    const double fin = std::min (1.0, sl.i / (0.15 * playLen));
+                    const double fout = std::min (1.0, (playLen - sl.i) / (0.03 * fs));
                     const double g = fin * fout * 1.6;
                     outL += sl.render[0][(size_t) idx] * g; outR += sl.render[1][(size_t) idx] * g;
-                    if (++sl.i >= sl.len) sl.state = Idle;
+                    if (++sl.i >= playLen) sl.state = Idle;
                     break;
                 }
                 default: break;
@@ -505,7 +517,7 @@ public:
 
 private:
     enum State { Idle, Capturing, Rendering, Waiting, Playing };
-    struct Slot { State state = Idle; long long onset = 0; int i = 0, len = 0, cap = 0, lookahead = 0; std::array<std::vector<float>, 2> render; std::vector<float> snip; FdnReverb rev; };
+    struct Slot { State state = Idle; long long onset = 0; int i = 0, len = 0, cap = 0, lookahead = 0, first = 0; std::array<std::vector<float>, 2> render; std::vector<float> snip; FdnReverb rev; };
     double fs = 48000, ph = 0, fb = 0, envF = 0, envS = 0, fAtt = 0, fRel = 0, sRel = 0;
     long long lastOnset = 0;
     DelayLine line, dr; Biquad hp, lp; FdnReverb ghost;
@@ -513,72 +525,64 @@ private:
 };
 
 //==============================================================================
-// Vocal Blur: verwaschene, unscharfe Kopie als weicher Nebel (lange modulierte Allpass-Diffusion)
-class VocalBlur
+// Granular Shimmer: funkelnde Körnchen aus der Stimme, eine Oktave höher, verstreut im Stereofeld
+class GranularShimmer
 {
 public:
-    static constexpr int kAP = 8;
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        static const double ms[kAP] = { 13.1, 17.7, 23.3, 29.9, 37.1, 43.7, 53.3, 61.9 };
-        for (int i = 0; i < kAP; ++i) { apL[(size_t) i].prepare ((int) (0.08 * fs)); apR[(size_t) i].prepare ((int) (0.08 * fs)); len[(size_t) i] = ms[i] * 0.001 * fs; }
-        hp.highPass (fs, 180); lp.lowPass (fs, 4500);
-        room.prepare (fs); room.configureCustom (0.9, 1.2, 4500, 5, 0.8, 1.0, 1.5);
+        hp.highPass (fs, 1500); hp2.highPass (fs, 1500); lp.lowPass (fs, 12000);
+        room.prepare (fs); room.configureCustom (1.2, 2.2, 9000, 20, 0.75, 1.0, 1.2);
+        envA = timeCoef (20.0, fs); envR = timeCoef (400.0, fs);
         reset();
     }
-    void reset() { for (auto& a : apL) a.reset(); for (auto& a : apR) a.reset(); hp.reset(); lp.reset(); room.reset(); ph = 0; }
-    inline void process (double mono, double& outL, double& outR)
+    void reset() { for (auto& g : grains) g.on = false; hp.reset(); hp2.reset(); lp.reset(); room.reset(); env = 0; cnt = 0; }
+    inline void process (const History& h, double mono, double& outL, double& outR)
     {
-        double x = lp.process (hp.process (mono, 0), 0);
-        ph += 0.13 / fs; ph -= std::floor (ph);
-        double l = x, r = x;
-        for (int i = 0; i < kAP; ++i)
+        const double s = std::abs (mono);
+        env += (s > env ? envA : envR) * (s - env);
+        if (--cnt <= 0)
         {
-            const double mod = 0.0025 * fs * std::sin (2.0 * kPi * (ph + i * 0.13));
-            auto step = [&] (DelayLine& d, double in, double m) { const double dd = d.read (len[(size_t) i] + m); const double v = in + 0.65 * dd; d.push (v); return dd - 0.65 * v; };
-            l = step (apL[(size_t) i], l, mod); r = step (apR[(size_t) i], r, -mod);
+            cnt = (int) (fs / (25.0 + 20.0 * rnd.uni()));                      // ca. 25–45 Körner pro Sekunde
+            for (auto& g : grains)
+                if (! g.on)
+                {
+                    g.on = true; g.k = 0; g.len = (0.03 + 0.05 * rnd.uni()) * fs;
+                    g.rate = 2.0 * std::pow (2.0, (rnd.uni() < 0.2 ? 12.0 : 0.0) / 12.0);   // meist +12, selten +24
+                    g.start = (double) h.now() - 4.0 - g.len * g.rate - rnd.uni() * 0.25 * fs;
+                    const double pan = rnd.next();
+                    g.pl = std::cos ((pan + 1) * 0.25 * kPi); g.pr = std::sin ((pan + 1) * 0.25 * kPi);
+                    g.gain = 0.5 + 0.5 * rnd.uni();
+                    break;
+                }
         }
+        double l = 0, r = 0;
+        for (auto& g : grains)
+        {
+            if (! g.on) continue;
+            if (g.k >= g.len) { g.on = false; continue; }
+            const double w = 0.5 - 0.5 * std::cos (2.0 * kPi * g.k / g.len);
+            const double x = h.at (g.start + g.k * g.rate) * w * g.gain;
+            l += x * g.pl; r += x * g.pr;
+            g.k += 1.0;
+        }
+        const double gate = std::min (1.0, env * 12.0);
+        l = lp.process (hp2.process (hp.process (l * gate, 0), 0), 0);
+        r = lp.process (hp2.process (hp.process (r * gate, 1), 1), 1);
         double rl = 0, rr = 0; room.process (l, r, 2, rl, rr, 1.0, 0.0);
-        outL = (l * 0.6 + rl * 0.8) * 0.9; outR = (r * 0.6 + rr * 0.8) * 0.9;
+        outL = l * 0.9 + rl * 0.9; outR = r * 0.9 + rr * 0.9;
         level += 0.001 * (std::abs (outL) + std::abs (outR) - level);
     }
     double level = 0;
 private:
-    double fs = 48000, ph = 0;
-    std::array<DelayLine, kAP> apL, apR;
-    std::array<double, kAP> len {};
-    Biquad hp, lp;
+    struct Grain { bool on = false; double k = 0, len = 0, rate = 2, start = 0, pl = 0.7, pr = 0.7, gain = 1; };
+    double fs = 48000, env = 0, envA = 0, envR = 0;
+    int cnt = 0;
+    std::array<Grain, 16> grains;
+    Biquad hp, hp2, lp;
     FdnReverb room;
-};
-
-//==============================================================================
-// Pumping Reverb: große Hallwolke, die im Songtempo pumpt (Viertel, Sidechain-Gefühl)
-class PumpingReverb
-{
-public:
-    void prepare (double sampleRate)
-    {
-        fs = sampleRate;
-        rev.prepare (fs); rev.configureCustom (1.4, 3.8, 6000, 15, 0.75, 1.0, 1.0);
-        hp.highPass (fs, 250);
-        reset();
-    }
-    void reset() { rev.reset(); hp.reset(); g = 0; }
-    inline void process (double mono, double ppq, double& outL, double& outR)
-    {
-        const double x = hp.process (mono, 0);
-        double l = 0, r = 0; rev.process (x, x, 2, l, r, 1.0, 0.0);
-        const double ph = ppq - std::floor (ppq);
-        const double target = 1.0 - std::exp (-ph * 6.0);                // auf jeder Viertel kurz weg, dann zurück
-        g += 0.02 * (target - g);
-        outL = l * g * 1.6; outR = r * g * 1.6;
-        level += 0.001 * (std::abs (outL) + std::abs (outR) - level);
-    }
-    double level = 0;
-private:
-    double fs = 48000, g = 0;
-    FdnReverb rev; Biquad hp;
+    Noise rnd { 2026u };
 };
 
 //==============================================================================
@@ -617,14 +621,13 @@ private:
 };
 
 //==============================================================================
-enum CreativeFx { cfOctave = 0, cfDouble, cfChoir, cfStadium, cfMonster, cfGrowl, cfBlur, cfVinyl, cfPump, cfGate, cfThrow, cfReverse, cfCount };
+enum CreativeFx { cfOctave = 0, cfDouble, cfChoir, cfStadium, cfMonster, cfGrowl, cfVelvet, cfVinyl, cfShimmer, cfGate, cfThrow, cfReverse, cfCount };
 
 struct CreativeParams
 {
     std::array<float, cfCount> level {};
     std::array<bool, cfCount> solo {};   // Solo: Originalstimme stumm, nur gesolote Effekte hörbar
     int reverseDiv = 1, gateDiv = 2, throwDiv = 1;
-    bool reversePre = false;
     double bpm = 120, ppq = 0;       // ppq: Position am Blockanfang (Viertelnoten)
 };
 
@@ -640,7 +643,8 @@ public:
         hist.prepare ((int) (6.0 * fs));
         tracker.prepare (fs);
         for (auto& l : look) l.prepare ((int) (5.0 * fs));
-        gate.prepare (fs); tthrow.prepare (fs); reverse.prepare (fs); blur.prepare (fs); pump.prepare (fs); vinyl.prepare (fs);
+        gate.prepare (fs); tthrow.prepare (fs); reverse.prepare (fs); shimmer.prepare (fs); vinyl.prepare (fs);
+        velvetEnvFastA = timeCoef (5.0, fs); velvetEnvFastR = timeCoef (300.0, fs); velvetEnvSlowA = timeCoef (150.0, fs); velvetEnvSlowR = timeCoef (550.0, fs);
         growlHP.highPass (fs, 120); growlLP.lowPass (fs, 3000); growlPk.peak (fs, 850, 1.0, 5.0);
         Noise r (777u);
 
@@ -692,6 +696,18 @@ public:
           s.voices = { a, b };
           growl.prepare (fs, s); }
 
+        // VELVET PAD: warmes, edles Pad aus der Stimme – Unisono-Ensemble (±Cent), Oktave tiefer, zarte Oktave höher,
+        // Formanten etwas dunkler, eigener Raum; Tonhöhe folgt schnell (40 ms), damit nichts verschmiert
+        { VoiceLayer::Setup s; s.hp = 110; s.lp = 4200; s.gain = 1.5; s.useRoom = true; s.roomSize = 1.3; s.roomRt = 2.2; s.roomDamp = 4500; s.roomPre = 30; s.roomWet = 0.55; s.dry = 0.8;
+          struct V { double ratio, rho, det, pan, gainDb, delayMs; };
+          const V vs[6] = { { 1.0, 0.90, -11, -0.9, 0, 6 }, { 1.0, 0.92, 9, 0.9, 0, 12 }, { 1.0, 0.88, -4, -0.4, -2, 18 },
+                            { 1.0, 0.91, 5, 0.4, -2, 9 }, { 0.5, 0.90, 0, 0.0, -3, 4 }, { 2.0, 0.95, 3, 0.0, -14, 10 } };
+          for (int i = 0; i < 6; ++i)
+          { PsolaVoice::Cfg c; c.ratio = vs[i].ratio; c.rho = vs[i].rho; c.detuneCents = vs[i].det; c.pan = vs[i].pan; c.gainDb = vs[i].gainDb; c.delayMs = vs[i].delayMs;
+            c.smoothMs = 40; c.driftCents = 6; c.seed = (uint32_t) (301 + i); c.vibRate = 0.3 + 0.2 * i; c.vibCents = 6; c.jitter = 0.002; c.ampVarDb = 1.0; c.lpHz = 3500;
+            s.voices.push_back (c); }
+          velvet.prepare (fs, s); }
+
         smC = timeCoef (25.0, fs);
         reset();
     }
@@ -700,7 +716,7 @@ public:
     {
         hist.reset(); tracker.reset(); for (auto& l : look) l.reset();
         octave.reset(); doubles.reset(); choir.reset(); stadium.reset(); monster.reset(); growl.reset();
-        gate.reset(); tthrow.reset(); reverse.reset(); blur.reset(); pump.reset(); vinyl.reset();
+        gate.reset(); tthrow.reset(); reverse.reset(); shimmer.reset(); vinyl.reset(); velvet.reset(); vfE = vsE = 0;
         growlHP.reset(); growlLP.reset(); growlPk.reset();
         lv.fill (0.0); L = 0; t = 0; ppq = 0; lastBlockPpq = -1;
     }
@@ -713,14 +729,14 @@ public:
 
     bool pitchLayersOn() const
     {
-        for (int i : { (int) cfOctave, (int) cfDouble, (int) cfChoir, (int) cfStadium, (int) cfMonster, (int) cfGrowl })
+        for (int i : { (int) cfOctave, (int) cfDouble, (int) cfChoir, (int) cfStadium, (int) cfMonster, (int) cfGrowl, (int) cfVelvet })
             if (prm.level[(size_t) i] > 0.005f) return true;
         return false;
     }
     int requiredLookahead() const
     {
         int need = pitchLayersOn() ? psolaBase : 0;
-        if (prm.reversePre && prm.level[cfReverse] > 0.005f) need = std::max (need, ReverseFx::preLookahead (fs, prm.reverseDiv, prm.bpm));
+        if (prm.level[cfReverse] > 0.005f) need = std::max (need, ReverseFx::preLookahead (fs, prm.reverseDiv, prm.bpm));
         return need;
     }
     int currentLookahead() const { return L; }
@@ -741,7 +757,7 @@ public:
 
         hist.push (xMono);   // unverzögert: PSOLA liest bei t - L - delay -> genau auf der verzögerten Stimme
         auto on = [this] (int i) { return lv[(size_t) i] > 1e-4; };
-        const bool pitch = on (cfOctave) || on (cfDouble) || on (cfChoir) || on (cfStadium) || on (cfMonster) || on (cfGrowl);
+        const bool pitch = on (cfOctave) || on (cfDouble) || on (cfChoir) || on (cfStadium) || on (cfMonster) || on (cfGrowl) || on (cfVelvet);
         if (pitch) tracker.push (hist.at ((double) hist.now() - 1.0 - std::max (0.0, L - 0.021 * fs)));   // Tonhöhe dort messen, wo gelesen wird
         ++t;
 
@@ -773,14 +789,23 @@ public:
             b = growlPk.process (growlLP.process (growlHP.process (std::tanh (b * 6.0) * 0.35, 1), 1), 1);
             acc (cfGrowl, a * gain (lv[cfGrowl]), b * gain (lv[cfGrowl]));
         }
-        if (on (cfBlur))    { blur.process (dMono, a, b);                         acc (cfBlur, a * gain (lv[cfBlur]), b * gain (lv[cfBlur])); }
+        if (on (cfVelvet))
+        {
+            velvet.process (hist, tracker, base, a, b);
+            // weiche Einsätze, getragene Enden: langsame vs. schnelle Hüllkurve
+            const double s = std::abs (dMono);
+            vfE += (s > vfE ? velvetEnvFastA : velvetEnvFastR) * (s - vfE);
+            vsE += (s > vsE ? velvetEnvSlowA : velvetEnvSlowR) * (s - vsE);
+            const double shape = std::clamp (vsE / (vfE + 1e-6), 0.0, 1.4);
+            a = std::tanh (a * shape * 1.2) * 0.9; b = std::tanh (b * shape * 1.2) * 0.9;     // leichte Röhrenwärme
+            acc (cfVelvet, a * gain (lv[cfVelvet]), b * gain (lv[cfVelvet]));
+        }
         if (on (cfVinyl))   { vinyl.process (dMono, a, b);                        acc (cfVinyl, a * gain (lv[cfVinyl]), b * gain (lv[cfVinyl])); }
-        if (on (cfPump))    { pump.process (dMono, ppq, a, b);                    acc (cfPump, a * gain (lv[cfPump]), b * gain (lv[cfPump])); }
+        if (on (cfShimmer)) { shimmer.process (hist, dMono, a, b);                acc (cfShimmer, a * gain (lv[cfShimmer]), b * gain (lv[cfShimmer])); }
         if (on (cfThrow))   { tthrow.process (dMono, prm.bpm, prm.throwDiv, a, b); acc (cfThrow, a * gain (lv[cfThrow]), b * gain (lv[cfThrow])); }
         if (on (cfReverse))
         {
-            if (prm.reversePre) reverse.processPre (t, xMono, L, prm.reverseDiv, prm.bpm, a, b);
-            else                reverse.processPost (dMono, prm.reverseDiv, prm.bpm, a, b);
+            reverse.processPre (t, xMono, L, prm.reverseDiv, prm.bpm, a, b);
             acc (cfReverse, a * gain (lv[cfReverse]), b * gain (lv[cfReverse]));
         }
 
@@ -803,7 +828,7 @@ public:
     {
         CreativeMeters c;
         c.level = { (float) octave.level, (float) doubles.level, (float) choir.level, (float) stadium.level, (float) monster.level, (float) growl.level,
-                    (float) blur.level, (float) vinyl.level, (float) pump.level, (float) gate.level, (float) tthrow.level, (float) reverse.level };
+                    (float) velvet.level, (float) vinyl.level, (float) shimmer.level, (float) gate.level, (float) tthrow.level, (float) reverse.level };
         c.pitch = (float) (tracker.voiced ? tracker.f0 : 0.0); c.voiced = tracker.voiced;
         return c;
     }
@@ -816,8 +841,9 @@ private:
     History hist;
     PitchTracker tracker;
     std::array<DelayLine, 2> look;
-    VoiceLayer octave, doubles, choir, stadium, monster, growl;
-    RhythmicGate gate; TelephoneThrow tthrow; ReverseFx reverse; VocalBlur blur; PumpingReverb pump; VinylGhost vinyl;
+    VoiceLayer octave, doubles, choir, stadium, monster, growl, velvet;
+    double vfE = 0, vsE = 0, velvetEnvFastA = 0, velvetEnvFastR = 0, velvetEnvSlowA = 0, velvetEnvSlowR = 0;
+    RhythmicGate gate; TelephoneThrow tthrow; ReverseFx reverse; GranularShimmer shimmer; VinylGhost vinyl;
     Biquad growlHP, growlLP, growlPk;
     std::array<double, cfCount> lv {};
 };

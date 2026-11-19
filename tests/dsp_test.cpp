@@ -207,7 +207,7 @@ int main()
         std::printf ("       Monster Gang: L -3 HT %.1f dB, R -6 HT %.1f dB (Trennung)\n", gainToDb (l3 / (l6 + 1e-9)), gainToDb (r6 / (r3 + 1e-9)));
         check (finite (b) && l3 > l6 * 3 && r6 > r3 * 3, "Monster Gang: links -3, rechts -6 Halbtöne");
     }
-    for (int i : { (int) cfDouble, (int) cfStadium, (int) cfGrowl, (int) cfBlur, (int) cfVinyl, (int) cfPump })
+    for (int i : { (int) cfDouble, (int) cfStadium, (int) cfGrowl, (int) cfVelvet, (int) cfVinyl, (int) cfShimmer })
     {
         auto b = runPost (fx (i, 1), voice (180, fsPost), nP);
         auto r = runPost (fx (i, 0), voice (180, fsPost), nP);
@@ -240,18 +240,10 @@ int main()
         std::printf ("       Telephone Throw: nach Phrasenende %.1f dB\n", after);
         check (finite (b) && after > -50.0, "Telephone Throw wirft das letzte Wort zurück");
     }
-    {   // Reverse POST: nach dem Wort, keine Latenz
-        auto sig = [] (int i) { return (i >= (int) fsPost && i < (int) (1.2 * fsPost)) ? 0.4 * std::sin (2 * kPi * 330 * i / fsPost) : 0.0; };
-        ChainParams p = fx (cfReverse, 1); p.creative.reverseDiv = 2; p.creative.bpm = 120;
-        PostChain c; auto b = runPost (p, sig, (int) (fsPost * 3), nullptr, &c);
-        double before = 0; for (int k = 0; k < (int) (0.99 * fsPost); ++k) before += std::abs (b.L[(size_t) k]);
-        const double after = rmsDb (b.L, (size_t) (1.3 * fsPost), (size_t) (2.2 * fsPost));
-        check (finite (b) && before < 1e-3 && after > -40.0 && c.latencySamples() < 100, "Reverse POST: nach dem Wort, ohne Latenz");
-    }
     {   // Reverse PRE (1 Takt): Teaser vor der Phrase
         const int onset = (int) (1.0 * fsPost);
         auto sig = [=] (int i) { return (i >= onset && i < onset + (int) (0.6 * fsPost)) ? 0.4 * std::sin (2 * kPi * 330 * i / fsPost) : 0.0; };
-        ChainParams p = fx (cfReverse, 1); p.creative.reverseDiv = 0; p.creative.reversePre = true; p.creative.bpm = 120;
+        ChainParams p = fx (cfReverse, 1); p.creative.reverseDiv = 0; p.creative.bpm = 120;
         PostChain c; auto b = runPost (p, sig, (int) (fsPost * 6), nullptr, &c);
         const int L = c.latencySamples();
         const int wordOut = onset + L;
@@ -259,6 +251,10 @@ int main()
         const double early  = rmsDb (b.L, (size_t) (wordOut - 2.5 * fsPost), (size_t) (wordOut - 2.2 * fsPost));
         std::printf ("       Reverse PRE 1 Takt: Latenz %.2f s, Teaser vor Wort %.1f dB (Anfang %.1f dB)\n", (double) L / fsPost, before, early);
         check (L > (int) (2.0 * fsPost) && before > -40.0 && before > early, "Reverse PRE kündigt die Phrase an");
+        // nahtlos: die letzten 30 ms vor dem Wort dürfen nicht leise sein
+        const double gap = rmsDb (b.L, (size_t) (wordOut - 0.03 * fsPost), (size_t) (wordOut - 0.002 * fsPost));
+        std::printf ("       Reverse PRE direkt vor dem Wort (30 ms): %.1f dB\n", gap);
+        check (gap > before - 10.0, "Reverse PRE geht ohne Pause ins Wort über");
     }
     {
         ChainParams p; p.limiter = false; p.dlyOn = true; p.dlyType = TempoDelay::PingPong; p.dlyMix = 1; p.dlyDuck = 0; p.dlyFb = 0.5f; p.dlyWidth = 0.0f;

@@ -85,7 +85,7 @@ private:
         juce::Rectangle<int> bounds;
     };
     std::array<Card, km::cfCount> cards;
-    kmui::Segments revDiv, revMode, gateDiv, throwDiv;
+    kmui::Segments revDiv, gateDiv, throwDiv;
     std::array<float, km::cfCount> lv {};
     int latMs = 0;
     float ph = 0;
@@ -134,7 +134,7 @@ private:
         CreativePage creative;
         juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" };
         ThemeButton themeBtn;
-        kmui::Knob output;
+        kmui::HFader output;
         juce::ComboBox presetBox;
         juce::TextButton prev { "<" }, next { ">" }, save { "SAVE" };
         juce::Array<juce::File> userFiles;

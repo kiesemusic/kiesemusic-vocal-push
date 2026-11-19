@@ -12,20 +12,21 @@ namespace pid
         revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck",
         cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn", satOn = "satOn", lofiOn = "lofiOn", dblOn = "dblOn",
         cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cStadium = "cStadium", cMonster = "cMonster", cGrowl = "cGrowl",
-        cBlur = "cBlur", cVinyl = "cVinyl", cPump = "cPump", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
-        cRevDiv = "cRevDiv", cRevMode = "cRevMode", cGateDiv = "cGateDiv", cThrowDiv = "cThrowDiv";
-    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cGrowl, cBlur, cVinyl, cPump, cGate, cThrow, cRevDelay };
+        cVelvet = "cVelvet", cVinyl = "cVinyl", cShimmer = "cShimmer", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
+        cRevDiv = "cRevDiv", cGateDiv = "cGateDiv", cThrowDiv = "cThrowDiv";
+    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cGrowl, cVelvet, cVinyl, cShimmer, cGate, cThrow, cRevDelay };
 }
 
 namespace choices
 {
-    inline const juce::StringArray sat    { "TAPE", "TUBE", "CONSOLE", "CRUNCH", "POP EDGE" };
+    inline const juce::StringArray sat    { "POP EDGE", "TAPE", "TUBE", "CONSOLE", "CRUNCH" };
+    // Parameter-Index -> DSP-Typ
+    inline int satTypeToDsp (int idx) { static const int m[5] = { 4, 0, 1, 2, 3 }; return m[juce::jlimit (0, 4, idx)]; }
     inline const juce::StringArray lofi   { "PHONE", "RADIO", "DISTANT VOID", "COMMS" };
     inline const juce::StringArray dly    { "STEREO", "PING-PONG", "WIDE", "DUB", "TAPE", "SLAPBACK" };
     inline const juce::StringArray div    { "1/1", "1/2", "1/2 D", "1/4", "1/4 D", "1/4 T", "1/8", "1/8 D", "1/8 T", "1/16" };
     inline const juce::StringArray rev    { "HALL", "PLATE", "ROOM", "CHAMBER", "CATHEDRAL" };
     inline const juce::StringArray revDiv  { "1 BAR", "1/2", "1/4", "1/8" };
-    inline const juce::StringArray revMode { "POST", "PRE" };
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
     inline const juce::StringArray throwDiv { "1/2", "1/4", "1/8" };
 }

@@ -198,6 +198,23 @@ public:
     // Vertikaler Fader mit Glas-Griff
     void drawLinearSlider (Graphics& g, int x, int y, int w, int h, float pos, float minP, float maxP, Slider::SliderStyle style, Slider& s) override
     {
+        if (style == Slider::LinearHorizontal)
+        {
+            const auto& t = th();
+            auto r = Rectangle<int> (x, y, w, h).toFloat();
+            const float cy = r.getCentreY();
+            g.setColour (t.track); g.fillRoundedRectangle (r.getX(), cy - 2.5f, r.getWidth(), 5.0f, 2.5f);
+            g.setGradientFill (ColourGradient (col::gold, r.getX(), 0, col::red, r.getRight(), 0, false));
+            g.fillRoundedRectangle (r.getX(), cy - 2.0f, pos - r.getX(), 4.0f, 2.0f);
+            const float zeroX = r.getX() + r.getWidth() * (float) ((0.0 - s.getMinimum()) / (s.getMaximum() - s.getMinimum()));
+            g.setColour (t.dim); g.fillRect (zeroX - 0.5f, cy - 6.0f, 1.0f, 12.0f);
+            auto thumb = Rectangle<float> (14.0f, 20.0f).withCentre ({ pos, cy });
+            g.setColour (Colours::black.withAlpha (0.25f)); g.fillRoundedRectangle (thumb.translated (0, 1.5f), 7.0f);
+            g.setColour (darkFlag() ? Colours::white.withAlpha (0.92f) : Colours::white); g.fillRoundedRectangle (thumb, 7.0f);
+            g.setColour (t.cardBorder); g.drawRoundedRectangle (thumb, 7.0f, 1.0f);
+            g.setColour (s.isMouseOverOrDragging() ? col::red : col::orange); g.fillRoundedRectangle (thumb.reduced (6.0f, 6.0f), 1.0f);
+            return;
+        }
         if (style != Slider::LinearVertical) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, minP, maxP, style, s); return; }
         const auto& t = th();
         auto r = Rectangle<int> (x, y, w, h).toFloat();
@@ -327,6 +344,40 @@ public:
         g.drawFittedText (name, r.removeFromBottom (26).toNearestInt(), Justification::centred, 2, 0.8f);
     }
     void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (24).withTrimmedBottom (28)); }
+    Slider slider;
+private:
+    String name;
+    std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
+};
+
+// Horizontaler Fader mit Titel links und gut lesbarem Wert rechts (z. B. OUTPUT im Header)
+class HFader : public Component
+{
+public:
+    HFader (AudioProcessorValueTreeState& s, const String& paramId, const String& title) : name (title)
+    {
+        slider.setSliderStyle (Slider::LinearHorizontal);
+        slider.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        slider.setRepaintsOnMouseActivity (true);
+        auto* p = s.getParameter (paramId);
+        slider.setDoubleClickReturnValue (true, (double) p->convertFrom0to1 (p->getDefaultValue()));
+        addAndMakeVisible (slider);
+        att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (s, paramId, slider);
+        slider.onValueChange = [this] { repaint(); };
+    }
+    void setTooltip (const String& t) { slider.setTooltip (t); }
+    void paint (Graphics& g) override
+    {
+        const auto& t = th();
+        auto r = getLocalBounds().toFloat();
+        g.setColour (t.well); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (t.wellBorder); g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
+        g.setColour (t.dim); g.setFont (font (10.5f));
+        g.drawText (name, r.withWidth (64).withTrimmedLeft (12), Justification::centredLeft);
+        g.setColour (t.text); g.setFont (font (12.0f));
+        g.drawText (slider.getTextFromValue (slider.getValue()), r.withLeft (r.getRight() - 72).withTrimmedRight (12), Justification::centredRight);
+    }
+    void resized() override { slider.setBounds (getLocalBounds().withTrimmedLeft (66).withTrimmedRight (74)); }
     Slider slider;
 private:
     String name;

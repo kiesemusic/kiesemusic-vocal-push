@@ -191,7 +191,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     };
     satScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        const int type = (int) param (proc, pid::satType);
+        const int type = choices::satTypeToDsp ((int) param (proc, pid::satType));
         const float amt = param (proc, pid::satAmt) / 100.0f;
         auto box = r.withSizeKeepingCentre (jmin (r.getWidth(), r.getHeight() * 1.6f), r.getHeight());
         g.setColour (Colours::white.withAlpha (0.08f));
@@ -405,11 +405,11 @@ void ChainPage::tick (float)
 
 //==============================================================================
 CreativePage::CreativePage (KMVocalPushProcessor& p)
-    : proc (p), revDiv (p.apvts, pid::cRevDiv, choices::revDiv), revMode (p.apvts, pid::cRevMode, choices::revMode), gateDiv (p.apvts, pid::cGateDiv, choices::gateDiv),
+    : proc (p), revDiv (p.apvts, pid::cRevDiv, choices::revDiv), gateDiv (p.apvts, pid::cGateDiv, choices::gateDiv),
       throwDiv (p.apvts, pid::cThrowDiv, choices::throwDiv)
 {
     const String titles[km::cfCount] = { "WARM OCTAVE", "DOUBLE TRACKS", "KINDERCHOR", "STADIUM CHANT", "MONSTER GANG", "GROWL LAYER",
-                                         "VOCAL BLUR", "VINYL GHOST", "PUMPING REVERB", "RHYTHMIC GATE", "TELEPHONE THROW", "REVERSE DELAY" };
+                                         "VELVET PAD", "VINYL GHOST", "GRANULAR SHIMMER", "RHYTHMIC GATE", "TELEPHONE THROW", "REVERSE HALL" };
     const String texts[km::cfCount] = {
         String::fromUTF8 ("Warme Unteroktave, extra breit, exakt auf der Spur."),
         String::fromUTF8 ("Drei echte zweite Takes mit eigenem Timing und Timbre."),
@@ -417,12 +417,12 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         String::fromUTF8 ("Ein ganzes Stadion singt mit, dezent auch eine Oktave höher."),
         String::fromUTF8 ("Links -3, rechts -6 Halbtöne: eine bedrohliche Gang."),
         String::fromUTF8 ("Rauer, tiefer Unterton für Shouts."),
-        String::fromUTF8 ("Verwaschene, unscharfe Kopie als weicher Klangnebel."),
+        String::fromUTF8 ("Warmes, edles Pad aus der eigenen Stimme, folgt der Melodie."),
         String::fromUTF8 ("Alte Schallplatten-Kopie, minimal später, breit."),
-        String::fromUTF8 ("Hallwolke, die im Songtempo pumpt."),
+        String::fromUTF8 ("Funkelnde Körnchen aus der Stimme, eine Oktave höher."),
         String::fromUTF8 ("Rhythmisches Gate. Bei 100 % nur noch gegatete Stimme."),
         String::fromUTF8 ("Das letzte Wort jeder Phrase als Telefon-Echo."),
-        String::fromUTF8 ("Hallfahne des Rückwärtssignals. PRE kündigt die Phrase an.") };
+        String::fromUTF8 ("Rückwärts-Hall, der nahtlos in die Phrase übergeht (Latenz).") };
 
     for (int i = 0; i < km::cfCount; ++i)
     {
@@ -434,7 +434,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.solo->setTooltip ("Solo: Originalstimme stumm, nur dieser Effekt");
         addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo);
     }
-    addAndMakeVisible (revDiv); addAndMakeVisible (revMode); addAndMakeVisible (gateDiv); addAndMakeVisible (throwDiv);
+    addAndMakeVisible (revDiv); addAndMakeVisible (gateDiv); addAndMakeVisible (throwDiv);
 
     auto act = [this] (int i, float k) { return 0.25f + 0.75f * jlimit (0.0f, 1.0f, lv[(size_t) i] * k); };
     auto wave = [] (Graphics& g, Rectangle<float> r, float yOff, float amp, float freq, float phase, Colour c, float th, float xFrom = 0.0f, float xTo = 1.0f)
@@ -507,9 +507,9 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         }
         g.setColour (col::red.interpolatedWith (col::orange, 0.3f).withAlpha (0.4f + 0.6f * a)); g.strokePath (p, PathStrokeType (2.0f));
     };
-    cards[km::cfBlur].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfVelvet].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (km::cfBlur, 10.0f);
+        const float a = act (km::cfVelvet, 10.0f);
         for (int k = 0; k < 6; ++k)
         {
             const float cx = r.getX() + r.getWidth() * (0.12f + 0.15f * k) + std::sin (ph * 0.03f + k * 2.0f) * 8.0f;
@@ -529,20 +529,19 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         const float ang = ph * 0.12f;
         g.setColour (Colours::white.withAlpha (0.6f)); g.drawLine (c.x, c.y, c.x + std::cos (ang) * R * 0.9f, c.y + std::sin (ang) * R * 0.9f, 1.0f);
     };
-    cards[km::cfPump].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfShimmer].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (km::cfPump, 10.0f);
-        Path p; p.startNewSubPath (r.getX(), r.getBottom());
-        for (int i = 0; i <= 80; ++i)
+        const float a = act (km::cfShimmer, 12.0f);
+        Random rnd (7);
+        for (int i = 0; i < 45; ++i)
         {
-            const float x = i / 80.0f;
-            const float beat = std::fmod (x * 4.0f + ph * 0.02f, 1.0f);
-            const float y = (1.0f - std::exp (-beat * 6.0f)) * (0.4f + 0.6f * a);
-            p.lineTo (r.getX() + x * r.getWidth(), r.getBottom() - y * r.getHeight() * 0.85f);
+            const float tp = std::fmod (rnd.nextFloat() + ph * 0.006f * (0.5f + rnd.nextFloat()), 1.0f);
+            const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getBottom() - tp * r.getHeight();
+            const float sz = 1.5f + 2.5f * (1.0f - std::abs (tp - 0.5f) * 2.0f);
+            g.setColour (col::gold.interpolatedWith (Colours::white, tp).withAlpha ((1.0f - tp) * a));
+            g.fillEllipse (x, y, sz, sz);
         }
-        p.lineTo (r.getRight(), r.getBottom()); p.closeSubPath();
-        g.setGradientFill (ColourGradient (col::gold.withAlpha (0.85f), r.getX(), r.getY(), col::red.withAlpha (0.3f), r.getX(), r.getBottom(), false));
-        g.fillPath (p);
+        screenText (g, r, "+12", Justification::topLeft, 9.5f, col::sText);
     };
     cards[km::cfGate].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
@@ -571,7 +570,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
     cards[km::cfReverse].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
         const float a = act (km::cfReverse, 10.0f);
-        const bool pre = (int) param (proc, pid::cRevMode) == 1;
+        const bool pre = true;
         Path p; p.startNewSubPath (r.getX(), r.getBottom());
         for (int i = 0; i <= 60; ++i) { const float tt = i / 60.0f; p.lineTo (r.getX() + tt * r.getWidth() * 0.78f, r.getBottom() - std::pow (tt, 2.5f) * r.getHeight() * 0.85f); }
         p.lineTo (r.getX() + r.getWidth() * 0.78f, r.getBottom()); p.closeSubPath();
@@ -579,7 +578,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         g.fillPath (p);
         g.setColour (col::sText); g.fillRect (r.getX() + r.getWidth() * 0.78f, r.getY(), 2.0f, r.getHeight());
         screenText (g, r.withLeft (r.getX() + r.getWidth() * 0.8f), pre ? "WORD" : "", Justification::centredLeft, 9.0f, col::sText);
-        screenText (g, r, pre ? "PRE  " + String (latMs) + " ms" : "POST", Justification::topLeft, 9.0f, col::sText);
+        screenText (g, r, "LATENCY " + String (latMs) + " ms", Justification::topLeft, 9.0f, col::sText); ignoreUnused (pre);
     };
 }
 
@@ -600,8 +599,7 @@ void CreativePage::renderStatic (Graphics& g)
     }
     auto& rv = cards[km::cfReverse].bounds;
     g.setColour (t.dim); g.setFont (font (9.0f));
-    g.drawText ("LENGTH", rv.getX() + 98, rv.getBottom() - 108, rv.getWidth() - 108, 12, Justification::centredLeft);
-    g.drawText ("MODE", rv.getX() + 98, rv.getBottom() - 60, rv.getWidth() - 108, 12, Justification::centredLeft);
+    g.drawText ("LENGTH", rv.getX() + 98, rv.getBottom() - 60, rv.getWidth() - 108, 12, Justification::centredLeft);
     auto& gt = cards[km::cfGate].bounds;
     g.drawText ("RATE", gt.getX() + 98, gt.getBottom() - 60, gt.getWidth() - 108, 12, Justification::centredLeft);
     auto& tt = cards[km::cfThrow].bounds;
@@ -626,8 +624,7 @@ void CreativePage::resized()
         c.solo->setBounds (b.getRight() - 36, b.getY() + 10, 26, 20);
     }
     const auto& rv = cards[km::cfReverse].bounds;
-    revDiv.setBounds (rv.getX() + 96, rv.getBottom() - 94, rv.getWidth() - 104, 22);
-    revMode.setBounds (rv.getX() + 96, rv.getBottom() - 46, rv.getWidth() - 104, 22);
+    revDiv.setBounds (rv.getX() + 96, rv.getBottom() - 46, rv.getWidth() - 104, 22);
     const auto& gt = cards[km::cfGate].bounds;
     gateDiv.setBounds (gt.getX() + 96, gt.getBottom() - 46, gt.getWidth() - 104, 22);
     const auto& tw = cards[km::cfThrow].bounds;
@@ -667,7 +664,7 @@ void ThemeButton::paintButton (Graphics& g, bool hi, bool)
 
 //==============================================================================
 KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel& l)
-    : proc (p), lnf (l), chain (p), creative (p), output (p.apvts, pid::output, "OUTPUT", 8.5f)
+    : proc (p), lnf (l), chain (p), creative (p), output (p.apvts, pid::output, "OUTPUT")
 {
     logo = kmLogo();
     for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &themeBtn, &output, &presetBox, &prev, &next, &save })
@@ -719,9 +716,9 @@ void KMVocalPushEditor::Content::resized()
     next.setBounds (bar.removeFromRight (30));
     presetBox.setBounds (bar.reduced (6, 0));
     themeBtn.setBounds (getWidth() - 46, 16, 28, 28);
-    output.setBounds (getWidth() - 350, 2, 60, 62);
-    pageCreative.setBounds (getWidth() - 160, 16, 104, 28);
-    pageChain.setBounds (getWidth() - 278, 16, 112, 28);
+    output.setBounds (getWidth() / 2 + 212, 16, 236, 28);
+    pageCreative.setBounds (getWidth() - 146, 16, 94, 28);
+    pageChain.setBounds (getWidth() - 250, 16, 100, 28);
 }
 
 void KMVocalPushEditor::Content::tick()
