@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v8.0", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v8.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -848,6 +848,67 @@ void CreativePage::tick (float phase)
 }
 
 //==============================================================================
+BigRedButton::BigRedButton (AudioProcessorValueTreeState& s) : Button ("dontpush")
+{
+    setClickingTogglesState (true);
+    att = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (s, pid::burpOn, *this);
+}
+void BigRedButton::paintButton (Graphics& g, bool hi, bool down)
+{
+    auto r = getLocalBounds().toFloat().reduced (4.0f);
+    const float d = jmin (r.getWidth(), r.getHeight()); r = r.withSizeKeepingCentre (d, d);
+    const bool on = getToggleState();
+    // Gehäuse
+    g.setColour (Colour (0xff1b1b1d)); g.fillEllipse (r);
+    g.setColour (Colour (0xffd9a400)); g.drawEllipse (r.reduced (1.0f), 2.0f);
+    // Kuppel
+    auto dome = r.reduced (d * 0.12f).translated (0, down ? 2.0f : 0.0f);
+    if (on) { g.setColour (Colour (0xffff2a1a).withAlpha (0.35f)); g.fillEllipse (dome.expanded (6.0f)); }
+    g.setGradientFill (ColourGradient (on ? Colour (0xffff5a40) : Colour (0xffe8382a), dome.getCentreX(), dome.getY(),
+                                       on ? Colour (0xffa00d05) : Colour (0xff7a0a04), dome.getCentreX(), dome.getBottom(), false));
+    g.fillEllipse (dome);
+    g.setColour (Colours::white.withAlpha (hi ? 0.45f : 0.3f));
+    g.fillEllipse (dome.reduced (dome.getWidth() * 0.22f, dome.getHeight() * 0.3f).withY (dome.getY() + dome.getHeight() * 0.08f));
+    g.setColour (Colours::white); g.setFont (font (on ? 10.0f : 11.0f));
+    g.drawText (on ? String::fromUTF8 ("ZU SPÄT") : "PUSH", dome.translated (0, dome.getHeight() * 0.08f), Justification::centred);
+}
+
+DontPushPanel::DontPushPanel (KMVocalPushProcessor& p) : button (p.apvts), amount (p.apvts, pid::burpAmt, String::fromUTF8 ("INTENSITÄT"))
+{
+    addAndMakeVisible (button); addAndMakeVisible (amount);
+    setSize (260, 210);
+}
+void DontPushPanel::paint (Graphics& g)
+{
+    g.setColour (Colour (0xffff3b2a)); g.setFont (font (13.0f));
+    g.drawText (String::fromUTF8 ("\xe2\x9a\xa0  NICHT DRÜCKEN  \xe2\x9a\xa0"), getLocalBounds().removeFromTop (26), Justification::centred);
+    g.setColour (Colours::white.withAlpha (0.55f)); g.setFont (font (9.0f, false));
+    g.drawText (String::fromUTF8 ("Wirklich nicht."), Rectangle<int> (0, 22, getWidth(), 12), Justification::centred);
+}
+void DontPushPanel::resized()
+{
+    button.setBounds (getWidth() / 2 - 55, 38, 110, 110);
+    amount.setBounds (14, 160, getWidth() - 28, 34);
+}
+
+bool DontPushDot::active() const { return proc.apvts.getRawParameterValue (pid::burpOn)->load() > 0.5f; }
+void DontPushDot::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (2.5f);
+    const bool on = active();
+    const float pulse = on ? 0.6f + 0.4f * std::sin (ph * MathConstants<float>::twoPi * 2.0f) : 0.0f;
+    if (on) { g.setColour (Colour (0xffff2a1a).withAlpha (0.25f * pulse)); g.fillEllipse (r.expanded (2.5f)); }
+    g.setColour (Colour (0xffd8281c).withAlpha (on ? 0.7f + 0.3f * pulse : (hover ? 0.9f : 0.35f)));
+    g.fillEllipse (r);
+}
+void DontPushDot::mouseUp (const MouseEvent& e)
+{
+    if (! e.mouseWasClicked()) return;
+    auto* top = getTopLevelComponent();
+    CallOutBox::launchAsynchronously (std::make_unique<DontPushPanel> (proc), top->getLocalArea (this, getLocalBounds()), top);
+}
+
+//==============================================================================
 void ThemeButton::paintButton (Graphics& g, bool hi, bool)
 {
     const auto& t = th();
@@ -866,11 +927,11 @@ void ThemeButton::paintButton (Graphics& g, bool hi, bool)
 
 //==============================================================================
 KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel& l)
-    : proc (p), lnf (l), chain (p), creative (p), chainBypass (p.apvts, pid::chainOn), creativeBypass (p.apvts, pid::creativeOn),
+    : proc (p), lnf (l), chain (p), creative (p), chainBypass (p.apvts, pid::chainOn), creativeBypass (p.apvts, pid::creativeOn), dontPush (p),
       output (p.apvts, pid::output, "OUTPUT")
 {
     logo = kmLogo();
-    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &chainBypass, &creativeBypass, &themeBtn, &output, &presetBox, &prev, &next, &save })
+    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &chainBypass, &creativeBypass, &dontPush, &themeBtn, &output, &presetBox, &prev, &next, &save })
         addAndMakeVisible (c);
     pageChain.getProperties().set ("iconPad", 22); pageCreative.getProperties().set ("iconPad", 22);
     chainBypass.setTooltip ("VOCAL CHAIN komplett an/aus (Bypass)");
@@ -931,6 +992,11 @@ void KMVocalPushEditor::Content::resized()
     pageChain.setBounds (getWidth() - 304, 16, 130, 28);
     // kleiner runder Bypass rechts im jeweiligen Seiten-Button
     chainBypass.setBounds (pageChain.getRight() - 24, pageChain.getY() + 5, 18, 18);
+    {   // unauffällig direkt hinter der Versionszeile im Footer
+        GlyphArrangement ga; ga.addLineOfText (font (9.5f, false), "KieseMusic Vocal Push v8.2", 0, 0);
+        const int x = 18 + (int) std::ceil (ga.getBoundingBox (0, -1, true).getWidth()) + 6;
+        dontPush.setBounds (x, getHeight() - 18, 12, 12);
+    }
     creativeBypass.setBounds (pageCreative.getRight() - 24, pageCreative.getY() + 5, 18, 18);
 }
 
@@ -939,6 +1005,7 @@ void KMVocalPushEditor::Content::tick()
     phase += 1.0f;
     if (chain.isVisible()) chain.tick (phase);
     if (creative.isVisible()) creative.tick (phase);
+    dontPush.tick (phase);
 }
 
 void KMVocalPushEditor::Content::refreshPresets()

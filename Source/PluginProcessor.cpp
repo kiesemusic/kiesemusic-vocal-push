@@ -1,5 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#if KM_HAS_BURPS
+ #include "BinaryData.h"
+#endif
 
 using namespace juce;
 
@@ -11,6 +14,9 @@ KMVocalPushProcessor::KMVocalPushProcessor()
       apvts (*this, nullptr, "KMVocalPush", createLayout())
 {
     apvts.state.setProperty ("darkMode", true, nullptr);
+   #if KM_HAS_BURPS
+    burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
+   #endif
 }
 
 AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout()
@@ -39,6 +45,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     auto bl = [&] (const String& id, const String& name, bool def) { L.add (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def)); };
     auto ch = [&] (const String& id, const String& name, const StringArray& c, int def) { L.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, c, def)); };
 
+    // Verstecktes Gadget: NICHT DRÜCKEN
+    bl (pid::burpOn, "Don't Push", false);
+    fl (pid::burpAmt, "Don't Push Intensity", 0, 100, 30, pct);
     // Modul-Bypass (Header)
     bl (pid::chainOn, "Vocal Chain On", true);
     bl (pid::creativeOn, "Creative On", true);
@@ -128,6 +137,8 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     oversampler->initProcessing ((size_t) samplesPerBlock);
     core.prepare (sampleRate * 2.0);
     post.prepare (sampleRate);
+    burpBank.prepare (sampleRate);
+    post.setBurpBank (&burpBank);
     postLatency = post.latencySamples();
     setLatencySamples (totalLatency());
 }
@@ -175,6 +186,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.creative.reverseDiv = (int) get (pid::cRevDiv);
     p.creative.gateDiv = (int) get (pid::cGateDiv); p.creative.throwDiv = (int) get (pid::cThrowDiv); p.creative.bpm = bpm; p.creative.ppq = ppq;
     p.creative.enabled = get (pid::creativeOn) > 0.5f;
+    p.creative.burpOn = get (pid::burpOn) > 0.5f; p.creative.burpAmount = get (pid::burpAmt) / 100.0f;
     p.creative.octaveWide = (int) get (pid::cOctMode) == 1;
     p.creative.choirLimitHz = choices::midiToHz (choices::choirFirstMidi + get (pid::cChoirNote));
     p.creative.pitchOn = get (pid::cPitchOn) > 0.5f; p.creative.pitchDub = (int) get (pid::cPitchMode) == 1;
@@ -297,7 +309,8 @@ void KMVocalPushProcessor::setCurrentProgram (int index)
     currentProgram = index;
     for (auto* param : getParameters())
         if (auto* rp = dynamic_cast<RangedAudioParameter*> (param))
-            rp->setValueNotifyingHost (rp->getDefaultValue());
+            if (! rp->getParameterID().startsWith ("dontPush"))          // das Gadget bleibt, wie es ist
+                rp->setValueNotifyingHost (rp->getDefaultValue());
     for (const auto& [id, value] : factoryPresets()[(size_t) index].values)
         if (auto* rp = apvts.getParameter (id))
             rp->setValueNotifyingHost (rp->convertTo0to1 (value));

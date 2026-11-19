@@ -160,6 +160,43 @@ public:
 };
 
 //==============================================================================
+// Verstecktes Gadget: kleiner roter Punkt im Footer -> Panel mit dem großen roten Knopf
+class BigRedButton : public juce::Button
+{
+public:
+    BigRedButton (juce::AudioProcessorValueTreeState& s);
+    void paintButton (juce::Graphics&, bool hi, bool down) override;
+private:
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> att;
+};
+
+class DontPushPanel : public juce::Component
+{
+public:
+    explicit DontPushPanel (KMVocalPushProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+private:
+    BigRedButton button;
+    kmui::HFader amount;
+};
+
+class DontPushDot : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit DontPushDot (KMVocalPushProcessor& p) : proc (p) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
+    void mouseUp (const juce::MouseEvent&) override;
+    void tick (float phase) { ph = phase; if (active() || hover) repaint(); }
+private:
+    bool active() const;
+    KMVocalPushProcessor& proc;
+    bool hover = false; float ph = 0;
+};
+
+//==============================================================================
 class KMVocalPushEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -195,6 +232,7 @@ private:
         CreativePage creative;
         juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" };
         kmui::PowerButton chainBypass, creativeBypass;     // Modul-Bypass direkt im Seiten-Button
+        DontPushDot dontPush;
         ThemeButton themeBtn;
         kmui::HFader output;
         juce::ComboBox presetBox;

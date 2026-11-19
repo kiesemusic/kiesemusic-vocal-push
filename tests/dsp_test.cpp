@@ -266,6 +266,30 @@ int main()
         std::printf ("       Reverse bei Atmer: Energie davor %.4f\n", pre);
         check (pre < 0.05, "Reverse Hall ignoriert Atmer");
     }
+    {   // NICHT DRÜCKEN: Silben werden durch Rülpser ersetzt
+        FILE* bf = std::fopen ("Assets/burps.bin", "rb");
+        if (bf != nullptr)
+        {
+            std::vector<char> blob (4000000); const size_t bn = std::fread (blob.data(), 1, blob.size(), bf); std::fclose (bf);
+            BurpBank bank; const bool ok = bank.parse (blob.data(), bn); bank.prepare (fsPost);
+            check (ok && bank.entries.size() > 30, "Rülps-Bank geladen");
+            auto syll = [] (int i) { const double t = i / fsPost; const double ph = std::fmod (t, 0.5);
+                                     return ph < 0.3 ? 0.25 * std::sin (2 * kPi * 196 * t) * std::sin (kPi * ph / 0.3) : 0.0; };
+            auto run = [&] (double amt, bool on)
+            {
+                CreativeRack r; r.prepare (fsPost); r.setBurpBank (&bank);
+                CreativeParams cp; cp.burpOn = on; cp.burpAmount = amt; cp.bpm = 120; r.setParams (cp);
+                const int n = (int) (6 * fsPost); std::vector<double> o ((size_t) n); int L = 0;
+                for (int i = 0; i < n; ++i) { double l = syll (i), rr = l; r.process (l, rr, 2); o[(size_t) i] = l; L = r.currentLookahead(); }
+                double diff = 0, ref = 0;
+                for (int i = (int) (2 * fsPost); i < n; ++i) { const double x = syll (i - L); diff += std::pow (o[(size_t) i] - x, 2); ref += x * x; }
+                return std::sqrt (diff / ref);
+            };
+            const double d0 = run (0.3, false), d1 = run (1.0, true);
+            std::printf ("       Rülpser: aus %.3f, 100%% %.2f Abweichung\n", d0, d1);
+            check (d0 < 1e-6 && d1 > 0.5 && std::isfinite (d1), "NICHT DRÜCKEN ersetzt Silben (aus = unverändert)");
+        }
+    }
     {   // Solo: Originalstimme stumm
         ChainParams p = fx (cfMonster, 1); p.creative.solo[cfMonster] = true;
         auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 220 * i / fsPost); }, nP);

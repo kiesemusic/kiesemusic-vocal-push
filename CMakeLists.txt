@@ -46,11 +46,19 @@ target_sources(KMVocalPush PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 
-# Optional: eigenes Logo unter Assets/logo.png ablegen -> erscheint im Header
+# Eingebettete Dateien: Logo (Header) und Rülps-Samples (Gadget "NICHT DRÜCKEN", siehe tools/make_burps.py)
+set(KM_ASSETS "")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/logo.png")
-    juce_add_binary_data(KMVocalPushData SOURCES Assets/logo.png)
-    target_link_libraries(KMVocalPush PRIVATE KMVocalPushData)
+    list(APPEND KM_ASSETS Assets/logo.png)
     target_compile_definitions(KMVocalPush PRIVATE KM_HAS_LOGO=1)
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/burps.bin")
+    list(APPEND KM_ASSETS Assets/burps.bin)
+    target_compile_definitions(KMVocalPush PRIVATE KM_HAS_BURPS=1)
+endif()
+if(KM_ASSETS)
+    juce_add_binary_data(KMVocalPushData SOURCES ${KM_ASSETS})
+    target_link_libraries(KMVocalPush PRIVATE KMVocalPushData)
 endif()
 
 target_compile_definitions(KMVocalPush PUBLIC

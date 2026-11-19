@@ -16,7 +16,8 @@ namespace pid
         cRevDiv = "cRevDiv", cGateDiv = "cGateDiv", cThrowDiv = "cThrowDiv",
         cOctMode = "cOctMode", cChoirNote = "cChoirNote",
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
-        chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi";
+        chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
+        burpOn = "dontPush", burpAmt = "dontPushAmount";
     inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cThrow, cRevDelay };
 }
 
@@ -54,6 +55,7 @@ struct MeterBus
     std::array<std::atomic<float>, km::cfCount> creative {};
     std::atomic<float> pitch { 0 }, net { 0 }, pitchProgress { 0 };
     std::atomic<bool> choirLow { false };
+    std::atomic<float> burp { 0 };
     std::atomic<int>   latencyMs { 0 };
     std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {};
 };
@@ -114,6 +116,7 @@ private:
 
     km::CoreChain core;
     km::PostChain post;
+    km::BurpBank burpBank;
     km::ChainMeters chainMeters;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     double baseRate = 48000.0, blockPpq = 0.0;

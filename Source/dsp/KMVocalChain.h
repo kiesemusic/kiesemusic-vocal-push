@@ -168,6 +168,7 @@ public:
     int latencySamples() const { return limiter.latencySamples() + creative.currentLookahead(); }
 
     void setParams (const ChainParams& p) { target = p; creative.setParams (p.creative); }
+    void setBurpBank (const BurpBank* b) { creative.setBurpBank (b); }
 
     void process (float* const* ch, int numCh, int n, ChainMeters& m)
     {
