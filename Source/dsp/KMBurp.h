@@ -133,6 +133,10 @@ public:
             if (rel >= 0 && rel < s.outLen) y += s.buf[(size_t) rel] * s.gain;
             if (rel >= (long long) (back + xfIn) && rel >= s.outLen) s.state = Free;
         }
+        // 100 %: nur noch Rülpser, die Stimme bleibt komplett weg
+        fullMute += (intensity >= 0.999 && on ? 1.0 : -1.0) / (0.02 * fs);
+        fullMute = std::clamp (fullMute, 0.0, 1.0);
+        g *= 1.0 - fullMute;
         vg = g; voiceGain = g;
         level += 0.001 * (std::abs (y) - level);
         return y;
@@ -313,11 +317,13 @@ private:
         s.speed = std::pow (2.0, (target - e.midi) / 12.0);
         s.natLen = e.data.size() / s.speed;
         s.attackN = 0; s.stretch = 1.0;                                 // kein Stretching: Original-Rülpser
-        s.outLen = (int) std::min ((double) s.segLen, s.natLen);       // länger als die Note -> sauber abgeschnitten
+        // länger als die Note -> sauber abgeschnitten, mit kurzer Pause vor der nächsten Silbe
+        const double gapN = 0.04 * fs;
+        s.outLen = (int) (s.natLen >= s.segLen - gapN ? std::max (0.5 * s.segLen, s.segLen - gapN) : s.natLen);
         s.outLen = std::min (s.outLen, (int) s.buf.size());
         // Lautstärke an die Stimme anpassen
         const double vocRms = std::sqrt (std::max (1e-12, s.sumSq));
-        s.gain = std::clamp (vocRms / e.rms * 1.15, 0.05, 8.0);
+        s.gain = std::clamp (vocRms / e.rms * 1.15, 0.05, 3.0);
         s.rendered = 0; s.state = Rendering;
 #ifdef KM_BURP_DEBUG
         std::printf ("  -> burp %d (midi %d gr %d) target %.1f speed %.3f stretch %.2f seg %.3f out %.3f gain %.2f\n", best, e.midi, e.group, target, s.speed, s.stretch, s.segLen / fs, s.outLen / fs, s.gain);
@@ -372,7 +378,7 @@ private:
     }
 
     double fs = 48000, envF = 0, envS = 0, envD = 0, fAtt = 0, fRel = 0, sRel = 0, dRel = 0, segSum = 0, segPk = -120, dipMin = 0, credit = 0.5, lastPitch = -1, vg = 1;
-    double xfOut = 384, xfIn = 720, blkSq = 0, lm = -120, note = -1, floorMin = 1000;
+    double fullMute = 0, xfOut = 384, xfIn = 720, blkSq = 0, lm = -120, note = -1, floorMin = 1000;
     long long segBlock = 0, belowB = -1, dipB = -1, devB = -1;
     int trkBlocks = 32;
     std::vector<float> eHist, sHist, dHist, qHist;

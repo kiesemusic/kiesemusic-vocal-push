@@ -1,4 +1,4 @@
-# KieseMusic Vocal Push v8.4
+# KieseMusic Vocal Push v8.5
 
 Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung. Design: „Studio Glass“ mit Dark- und Light-Mode.
 
