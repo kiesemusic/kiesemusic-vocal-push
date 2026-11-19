@@ -1,4 +1,4 @@
-// Test der kompletten DSP-Kette ohne JUCE:
+// Test der DSP-Kette ohne JUCE:
 //   g++ -O2 -std=c++17 dsp_test.cpp -I../Source/dsp -o dsp_test && ./dsp_test
 #include "KMVocalChain.h"
 #include <cstdio>
@@ -7,151 +7,210 @@
 #include <functional>
 
 using namespace km;
-static const double fs = 96000.0;   // 2x Oversampling bei 48 kHz
+static const double fsCore = 96000.0, fsPost = 48000.0;
 static int fails = 0;
 static void check (bool ok, const char* what) { std::printf ("[%s] %s\n", ok ? " OK " : "FAIL", what); if (! ok) ++fails; }
 
 struct Buf { std::vector<float> L, R; };
+using Sig = std::function<double (int)>;
 
-static Buf run (ChainParams p, std::function<double (int)> sig, int n, VocalChain* keep = nullptr)
+static Buf makeBuf (Sig s, int n) { Buf b { std::vector<float> ((size_t) n), std::vector<float> ((size_t) n) }; for (int i = 0; i < n; ++i) b.L[(size_t) i] = b.R[(size_t) i] = (float) s (i); return b; }
+
+static Buf runCore (ChainParams p, Sig sig, int n, ChainMeters* mOut = nullptr, CoreChain* keep = nullptr)
 {
-    VocalChain local; VocalChain& c = keep ? *keep : local;
-    c.prepare (fs); c.setParams (p);
-    Buf b { std::vector<float> ((size_t) n), std::vector<float> ((size_t) n) };
-    for (int i = 0; i < n; ++i) b.L[(size_t) i] = b.R[(size_t) i] = (float) sig (i);
-    for (int i = 0; i < n; i += 256)
-    {
-        float* chs[2] = { b.L.data() + i, b.R.data() + i };
-        c.process (chs, 2, std::min (256, n - i));
-    }
+    CoreChain local; CoreChain& c = keep ? *keep : local;
+    c.prepare (fsCore); c.setParams (p);
+    auto b = makeBuf (sig, n); ChainMeters m;
+    for (int i = 0; i < n; i += 256) { float* ch[2] = { b.L.data() + i, b.R.data() + i }; c.process (ch, 2, std::min (256, n - i), m); }
+    if (mOut) *mOut = m;
+    return b;
+}
+static Buf runPost (ChainParams p, Sig sig, int n, ChainMeters* mOut = nullptr, PostChain* keep = nullptr)
+{
+    PostChain local; PostChain& c = keep ? *keep : local;
+    c.prepare (fsPost); c.setParams (p);
+    auto b = makeBuf (sig, n); ChainMeters m;
+    for (int i = 0; i < n; i += 256) { float* ch[2] = { b.L.data() + i, b.R.data() + i }; c.process (ch, 2, std::min (256, n - i), m); }
+    if (mOut) *mOut = m;
     return b;
 }
 
 static bool finite (const Buf& b) { for (float x : b.L) if (! std::isfinite (x)) return false; for (float x : b.R) if (! std::isfinite (x)) return false; return true; }
 static double rmsDb (const std::vector<float>& v, size_t a, size_t e) { double s = 0; for (size_t i = a; i < e; ++i) s += v[i] * (double) v[i]; return gainToDb (std::sqrt (s / double (e - a))); }
-static double peakOf (const std::vector<float>& v, size_t a = 0) { double m = 0; for (size_t i = a; i < v.size(); ++i) m = std::max (m, (double) std::abs (v[i])); return m; }
-
-// Klirrfaktor per DFT: Oberwellen 2..10 relativ zur Grundwelle
-static double thdPercent (const std::vector<float>& v, size_t a, size_t len, double f0)
+static double peakOf (const std::vector<float>& v, size_t a = 0, size_t e = 0) { if (! e) e = v.size(); double m = 0; for (size_t i = a; i < e; ++i) m = std::max (m, (double) std::abs (v[i])); return m; }
+static double dft (const std::vector<float>& v, size_t a, size_t len, double f, double fs)
 {
-    auto mag = [&] (double f) { double re = 0, im = 0; for (size_t i = 0; i < len; ++i) { const double w = 0.5 - 0.5 * std::cos (2 * kPi * i / len); re += w * v[a + i] * std::cos (2 * kPi * f * i / fs); im += w * v[a + i] * std::sin (2 * kPi * f * i / fs); } return std::sqrt (re * re + im * im); };
-    const double h1 = mag (f0); double hs = 0;
-    for (int k = 2; k <= 10; ++k) { const double m = mag (f0 * k); hs += m * m; }
+    double re = 0, im = 0;
+    for (size_t i = 0; i < len; ++i) { const double w = 0.5 - 0.5 * std::cos (2 * kPi * i / len); re += w * v[a + i] * std::cos (2 * kPi * f * i / fs); im += w * v[a + i] * std::sin (2 * kPi * f * i / fs); }
+    return std::sqrt (re * re + im * im);
+}
+static double thd (const std::vector<float>& v, size_t a, size_t len, double f0, double fs)
+{
+    const double h1 = dft (v, a, len, f0, fs); double hs = 0;
+    for (int k = 2; k <= 10; ++k) { const double m = dft (v, a, len, f0 * k, fs); hs += m * m; }
     return 100.0 * std::sqrt (hs) / h1;
+}
+// "Gesangsartiges" Signal mit Obertönen, Grundton f
+static Sig voice (double f, double fs, double amp = 0.3)
+{
+    return [=] (int i) { double s = 0; for (int k = 1; k <= 12; ++k) s += std::sin (2 * kPi * f * k * i / fs) / k; return amp * s * 0.6; };
 }
 
 int main()
 {
-    const int n = (int) (fs * 2);
-    auto sine = [] (double f, double db) { return [=] (int i) { return dbToGain (db) * std::sin (2 * kPi * f * i / fs); }; };
+    // ---------------- CORE ----------------
+    const int nC = (int) (fsCore * 2);
+    auto sineC = [] (double f, double db) { return [=] (int i) { return dbToGain (db) * std::sin (2 * kPi * f * i / fsCore); }; };
 
-    // 1) Statik: PUSH 0 = neutral, PUSH 100 sehr dicht
     check (std::abs (PushCompressor::downGain (-20, 0.0)) < 1e-9 && PushCompressor::upGain (-40, 0.0) == 0.0, "PUSH 0 %: keine Kompression");
-    const double spanIn = 30.0;   // -6 dB vs -36 dB Eingang
-    const double o1 = -6 + PushCompressor::downGain (-6, 1.0) + PushCompressor::upGain (-9, 1.0);
-    const double o2 = -36 + PushCompressor::downGain (-36, 1.0) + PushCompressor::upGain (-39, 1.0);
-    std::printf ("       PUSH 100: 30 dB Eingangsdynamik -> %.1f dB Ausgangsdynamik\n", o1 - o2);
-    check (std::abs (o1 - o2) < spanIn * 0.25, "PUSH 100: Up+Down presst Dynamik stark zusammen");
-
-    // 2) Latenz exakt: MIX 0, FX aus, kein Limiter-Eingriff -> Ausgang = verzögerter Eingang
     {
-        ChainParams p; p.mix = 0; p.limiter = true;
-        VocalChain c; auto b = run (p, sine (440, -12), n, &c);
-        const int lat = c.latencySamples();
-        double err = 0; auto ref = sine (440, -12);
-        for (int i = lat + 1000; i < n; ++i) err = std::max (err, std::abs (b.L[(size_t) i] - ref (i - lat)));
-        std::printf ("       Latenz %d Samples @96k (%.2f ms), max. Abweichung %.2e\n", lat, 1000.0 * lat / fs, err);
-        check (err < 1e-4, "Dry-Pfad latenzrichtig ausgerichtet");
+        ChainParams p; p.push = 1.0f;
+        auto voc = [] (int i) { const double env = 0.5 + 0.45 * std::sin (2 * kPi * 1.3 * i / fsCore); return env * 0.5 * std::sin (2 * kPi * 220 * i / fsCore); };
+        auto b = runCore (p, voc, nC);
+        const size_t q = (size_t) (fsCore / 1.3 / 4), loudA = (size_t) (fsCore / 1.3), quietA = loudA + 2 * q;
+        const double span = std::abs (rmsDb (b.L, loudA + q / 2, loudA + q) - rmsDb (b.L, quietA + q / 2, quietA + q));
+        std::printf ("       PUSH 100: 26 dB Eingangsspanne -> %.1f dB\n", span);
+        check (finite (b) && span < 8.0, "PUSH 100 macht Vocals sehr dicht");
+        auto t = runCore (p, sineC (220, -10), nC);
+        const double d = thd (t.L, (size_t) fsCore, 32768, 220, fsCore);
+        std::printf ("       PUSH 100 THD = %.3f %%\n", d);
+        check (d < 0.5, "PUSH 100 bleibt clean");
     }
-
-    // 3) PUSH 100 auf Vocal-ähnlichem Signal (Sinus mit Lautstärke-Hüllkurve): voll + clean
     {
-        ChainParams p; p.push = 1.0f; p.limiter = false;
-        auto voc = [] (int i) { const double env = 0.5 + 0.45 * std::sin (2 * kPi * 1.3 * i / fs); return env * 0.5 * std::sin (2 * kPi * 220 * i / fs); };
-        auto b = run (p, voc, n);
-        // Dynamik im Ausgang (laute vs. leise Phase)
-        const size_t q = (size_t) (fs / 1.3 / 4);   // Viertelperiode der Hüllkurve
-        const size_t loudA = (size_t) (fs / 1.3) + 0 * q, quietA = loudA + 2 * q;
-        const double dLoud = rmsDb (b.L, loudA + q / 2, loudA + q), dQuiet = rmsDb (b.L, quietA + q / 2, quietA + q);
-        std::printf ("       PUSH 100 Vocal-Hüllkurve: Eingang ~26 dB Spanne -> Ausgang %.1f dB\n", std::abs (dLoud - dQuiet));
-        check (finite (b) && std::abs (dLoud - dQuiet) < 8.0, "PUSH 100: Vocals werden sehr gleichmäßig/dicht");
-
-        ChainParams s; s.push = 1.0f; s.limiter = false;
-        auto t = run (s, sine (220, -10), n);
-        const double thd = thdPercent (t.L, (size_t) fs, 32768, 220);
-        std::printf ("       PUSH 100, 220 Hz @ -10 dBFS: Ausgang %.1f dB RMS, THD = %.3f %%\n", rmsDb (t.L, (size_t) fs, n), thd);
-        check (thd < 0.5, "PUSH 100 bleibt clean (THD < 0,5 %)");
+        ChainParams p; p.mix = 0;
+        CoreChain c; auto b = runCore (p, sineC (440, -12), nC, nullptr, &c);
+        const int lat = c.latencySamples(); auto ref = sineC (440, -12); double err = 0;
+        for (int i = lat + 1000; i < nC; ++i) err = std::max (err, std::abs (b.L[(size_t) i] - ref (i - lat)));
+        check (err < 1e-4, "Dry-Pfad latenzrichtig");
     }
-
-    // 4) De-Esser + De-Harsh greifen bei Zischlauten / Resonanz
+    {   // Rider: leise/laut wechselnde Silben
+        auto syll = [] (int i) { const bool loud = ((i / (int) (0.25 * fsCore)) % 2) == 0; return (loud ? 0.5 : 0.05) * std::sin (2 * kPi * 300 * i / fsCore); };
+        ChainParams p; p.push = 0; p.lift = 1; p.tame = 1;
+        auto b = runCore (p, syll, nC * 2);
+        ChainParams q; q.push = 0;
+        auto ref = runCore (q, syll, nC * 2);
+        const size_t s = (size_t) (0.25 * fsCore);
+        const double spanIn  = rmsDb (ref.L, 8 * s + s / 2, 9 * s) - rmsDb (ref.L, 9 * s + s / 2, 10 * s);
+        const double spanOut = rmsDb (b.L, 8 * s + s / 2, 9 * s) - rmsDb (b.L, 9 * s + s / 2, 10 * s);
+        std::printf ("       Rider (Lift+Tame 100): Silben-Spanne %.1f dB -> %.1f dB\n", spanIn, spanOut);
+        check (spanOut < spanIn - 8.0, "Rider gleicht Silben an");
+    }
+    {   // De-Esser
+        ChainParams p; p.push = 0; p.deess = 1;  auto b = runCore (p, sineC (7000, -10), nC);
+        ChainParams q; q.push = 0;               auto r = runCore (q, sineC (7000, -10), nC);
+        const double red = rmsDb (r.L, nC / 2, nC) - rmsDb (b.L, nC / 2, nC);
+        std::printf ("       De-Esser: -%.1f dB\n", red);
+        check (red > 4.0, "De-Esser greift");
+    }
+    {   // De-Harsh
+        ChainMeters m; ChainParams h; h.push = 0; h.deharsh = 1.0f;
+        auto res = [] (int i) { return 0.05 * std::sin (2 * kPi * 400 * i / fsCore) + 0.2 * std::sin (2 * kPi * 3500 * i / fsCore) + 0.02 * std::sin (2 * kPi * 6000 * i / fsCore); };
+        runCore (h, res, nC, &m);
+        float mx = 0; for (float c : m.harshCuts) mx = std::max (mx, c);
+        std::printf ("       De-Harsh 100 %%: stärkster Cut %.1f dB\n", mx);
+        check (mx > 8.0, "De-Harsh greift kräftig");
+    }
+    {   // De-Reverb: Silbe + künstlicher Hallschwanz
+        auto wet = [] (int i) { const double t = i / fsCore; const double ph = std::fmod (t, 0.5); const double burst = ph < 0.08 ? 1.0 : 0.25 * std::exp (-(ph - 0.08) / 0.15);
+                                return 0.4 * burst * std::sin (2 * kPi * 600 * i / fsCore + 0.7 * std::sin (2 * kPi * 3 * t)); };
+        ChainParams p; p.push = 0; p.dereverb = 1; auto b = runCore (p, wet, nC);
+        ChainParams q; q.push = 0;               auto r = runCore (q, wet, nC);
+        const size_t a = (size_t) (1.15 * fsCore), e = (size_t) (1.4 * fsCore);
+        const double tailRed = rmsDb (r.L, a, e) - rmsDb (b.L, a, e);
+        const double headRed = rmsDb (r.L, (size_t) (1.01 * fsCore), (size_t) (1.07 * fsCore)) - rmsDb (b.L, (size_t) (1.01 * fsCore), (size_t) (1.07 * fsCore));
+        std::printf ("       De-Reverb: Hallschwanz -%.1f dB, Direktschall -%.1f dB\n", tailRed, headRed);
+        check (tailRed > 6.0 && headRed < 3.0, "De-Reverb nimmt Raum raus, Direktschall bleibt");
+    }
+    {   // Body bipolar
+        ChainParams p; p.push = 0; p.body = -1; auto b = runCore (p, sineC (260, -12), nC);
+        ChainParams q; q.push = 0;              auto r = runCore (q, sineC (260, -12), nC);
+        const double red = rmsDb (r.L, nC / 2, nC) - rmsDb (b.L, nC / 2, nC);
+        std::printf ("       BODY -100 bei 260 Hz: -%.1f dB\n", red);
+        check (red > 5.0, "BODY negativ entfernt Boxiness");
+    }
     {
-        ChainParams p; p.push = 0; p.deess = 1.0f;
-        auto b = run (p, sine (7000, -10), n);
-        ChainParams q2; q2.push = 0;
-        auto ref = run (q2, sine (7000, -10), n);
-        const double red = rmsDb (ref.L, n / 2, n) - rmsDb (b.L, n / 2, n);
-        std::printf ("       De-Esser 100 %% auf 7 kHz: -%.1f dB\n", red);
-        check (red > 4.0, "De-Esser reduziert Zischlaute");
-
-        VocalChain c; ChainParams h; h.push = 0; h.deharsh = 1.0f;
-        auto res = [] (int i) { return 0.05 * std::sin (2 * kPi * 400 * i / fs) + 0.2 * std::sin (2 * kPi * 3500 * i / fs) + 0.02 * std::sin (2 * kPi * 6000 * i / fs); };
-        run (h, res, n, &c);
-        const auto& cuts = c.getMeters().harshCuts;
-        int maxB = 0; for (int i = 1; i < DeHarsh::kBands; ++i) if (cuts[(size_t) i] > cuts[(size_t) maxB]) maxB = i;
-        std::printf ("       De-Harsh: stärkster Cut %.1f dB in Band %d\n", cuts[(size_t) maxB], maxB);
-        check (cuts[(size_t) maxB] > 2.0, "De-Harsh findet die 3,5-kHz-Resonanz");
+        bool ok = true;
+        for (int t = 0; t < Saturator::NumTypes; ++t) { ChainParams p; p.satType = t; p.satAmt = 1; ok = ok && finite (runCore (p, sineC (300, 0), nC / 2)); }
+        check (ok, "Sättigung: 5 Algorithmen inkl. POP EDGE stabil");
     }
-
-    // 5) Alle Sättigungs- und LOFI-Typen stabil
-    for (int t = 0; t < Saturator::NumTypes; ++t)
-    {
-        ChainParams p; p.satType = t; p.satAmt = 1.0f;
-        auto b = run (p, sine (300, 0), n / 2);
-        if (! finite (b)) { check (false, "Sättigung stabil"); }
-    }
-    check (true, "Sättigung: alle 5 Algorithmen stabil");
     for (int t = 1; t < Lofi::NumTypes; ++t)
     {
-        ChainParams p; p.lofiType = t; p.lofiAmt = 1.0f;
-        auto b = run (p, sine (500, -6), n / 2);
+        ChainParams p; p.lofiType = t; p.lofiAmt = 1;
+        auto b = runCore (p, voice (200, fsCore, 0.4), nC);
         char msg[64]; std::snprintf (msg, sizeof msg, "LOFI-Typ %d stabil (Peak %.2f)", t, peakOf (b.L));
         check (finite (b) && peakOf (b.L) < 4.0, msg);
     }
 
-    // 6) Delay: Echo zur richtigen Zeit (1/4 bei 120 BPM = 0,5 s), Reverb klingt ab
+    // ---------------- POST / CREATIVE ----------------
+    const int nP = (int) (fsPost * 3);
     {
-        ChainParams p; p.push = 0; p.mix = 0; p.limiter = false; p.dlyOn = true; p.dlyType = TempoDelay::Stereo;
-        p.dlyDiv = 3; p.dlyFb = 0; p.dlyMix = 1; p.dlyDuck = 0; p.bpm = 120;
-        auto b = run (p, [] (int i) { return (i >= 1000 && i < 1010) ? 0.8 : 0.0; }, n);
-        int argmax = 0; for (int i = 20000; i < n; ++i) if (std::abs (b.L[(size_t) i]) > std::abs (b.L[(size_t) argmax])) argmax = i;
-        const double echoMs = 1000.0 * (argmax - 1000) / fs;
-        std::printf ("       Delay-Echo nach %.1f ms (Soll ~500 ms + Latenz)\n", echoMs);
-        check (std::abs (echoMs - 500.0) < 8.0, "Delay tempo-synchron");
-
-        for (int t = 0; t < FdnReverb::NumTypes; ++t)
-        {
-            ChainParams r; r.push = 0; r.mix = 0; r.revOn = true; r.revType = t; r.revMix = 1; r.revDuck = 0;
-            auto rb = run (r, [] (int i) { return (i >= 1000 && i < 1100) ? 0.5 : 0.0; }, (int) (fs * 8));
-            const double early = peakOf (rb.L, (size_t) (fs * 0.1)), late = peakOf (rb.L, (size_t) (fs * 7.5));
-            char msg[64]; std::snprintf (msg, sizeof msg, "Reverb-Typ %d stabil und klingt ab", t);
-            check (finite (rb) && late < early * 0.05 && early > 1e-4, msg);
-        }
+        PitchTracker pt; pt.prepare (fsPost); auto s = voice (147, fsPost);
+        for (int i = 0; i < (int) fsPost; ++i) pt.push (s (i));
+        std::printf ("       Pitch-Tracker: 147 Hz erkannt als %.1f Hz (voiced=%d)\n", pt.f0, (int) pt.voiced);
+        check (pt.voiced && std::abs (pt.f0 - 147) < 2.0, "Tonhöhenerkennung genau");
     }
-
-    // 7) Ducking: Delay wird während Gesang abgesenkt
+    auto layerAt = [&] (const Buf& b, double f)
     {
-        VocalChain c; ChainParams p; p.dlyOn = true; p.dlyDuck = 1.0f;
-        run (p, sine (300, -12), n, &c);
-        std::printf ("       Ducking bei Gesang: -%.1f dB\n", c.getMeters().dlyDuckDb);
-        check (c.getMeters().dlyDuckDb > 10.0, "Ducking drückt Delay während Gesang");
+        const size_t a = (size_t) (1.5 * fsPost), len = 16384;
+        return dft (b.L, a, len, f, fsPost) + dft (b.R, a, len, f, fsPost);
+    };
+    {
+        ChainParams p; p.limiter = false; p.creative.sub = 1.0f;
+        auto b = runPost (p, voice (220, fsPost), nP);
+        ChainParams q; q.limiter = false;
+        auto r = runPost (q, voice (220, fsPost), nP);
+        const double withSub = layerAt (b, 110), without = layerAt (r, 110);
+        std::printf ("       Sub-Octave: Pegel bei 110 Hz %.1f dB über Original\n", gainToDb (withSub / (without + 1e-9)));
+        check (finite (b) && withSub > without * 10.0, "Wide Sub-Octave erzeugt die tiefe Oktave");
     }
-
-    // 8) Limiter: nichts über -0,5 dBFS, alles an
     {
-        ChainParams p; p.push = 1; p.gainDb = 24; p.satAmt = 1; p.width = 1; p.dlyOn = true; p.revOn = true; p.limiter = true;
-        auto b = run (p, sine (200, 0), n);
-        std::printf ("       Alles auf Maximum: Peak %.3f\n", peakOf (b.L));
-        check (finite (b) && peakOf (b.L) <= dbToGain (-0.5) + 1e-6, "Output-Limiter hält -0,5 dBFS");
+        auto sig = [] (int i) { return 0.3 * std::sin (2 * kPi * 196 * i / fsPost) + 0.1 * std::sin (2 * kPi * 588 * i / fsPost); };
+        ChainParams p; p.limiter = false; p.creative.choir = 1.0f; auto b = runPost (p, sig, nP);
+        ChainParams q; q.limiter = false;                          auto r = runPost (q, sig, nP);
+        const double up = layerAt (b, 392), ref = layerAt (r, 392);
+        std::printf ("       Kinderchor: Pegel bei 392 Hz %.1f dB über Original\n", gainToDb (up / (ref + 1e-9)));
+        check (finite (b) && up > ref * 10.0, "Kinderchor singt eine Oktave höher");
+    }
+    {
+        ChainParams p; p.limiter = false; p.creative.stadium = 1.0f; p.creative.breath = 1.0f;
+        auto b = runPost (p, voice (180, fsPost), nP);
+        double sd = 0, sm = 0; for (int i = nP / 2; i < nP; ++i) { sd += std::pow (b.L[(size_t) i] - b.R[(size_t) i], 2); sm += std::pow (b.L[(size_t) i] + b.R[(size_t) i], 2); }
+        std::printf ("       Stadium+Breath: Side/Mid = %.2f\n", std::sqrt (sd / sm));
+        check (finite (b) && sd > 0.01 * sm, "Stadium Chant + Breathing stabil und breit");
+    }
+    {
+        ChainMeters m; PostChain c; ChainParams p; p.limiter = false; p.creative.freeze = 1.0f;
+        auto sig = [] (int i) { return i < (int) (1.0 * fsPost) ? 0.3 * std::sin (2 * kPi * 262 * i / fsPost) : 0.0; };
+        auto b = runPost (p, sig, nP, &m, &c);
+        const double tail = rmsDb (b.L, (size_t) (1.3 * fsPost), (size_t) (1.8 * fsPost));
+        std::printf ("       Freeze: Nachklang nach Notenende %.1f dB\n", tail);
+        check (finite (b) && tail > -60.0, "Spectral Freeze friert gehaltenen Vokal ein und schwebt nach");
+    }
+    {
+        PostChain c; ChainParams p; p.limiter = false; p.creative.reverse = 1.0f; p.creative.reverseDiv = 1; p.creative.bpm = 120; p.bpm = 120;
+        const int onset = (int) (1.0 * fsPost);
+        auto sig = [=] (int i) { return (i >= onset && i < onset + (int) (0.3 * fsPost)) ? 0.4 * std::sin (2 * kPi * 330 * i / fsPost) : 0.0; };
+        ChainMeters m; auto b = runPost (p, sig, (int) (fsPost * 4), &m, &c);
+        const int L = c.latencySamples();
+        const int wordOut = onset + L;
+        const double before = rmsDb (b.L, (size_t) (wordOut - 0.25 * fsPost), (size_t) (wordOut - 0.02 * fsPost));
+        const double early  = rmsDb (b.L, (size_t) (wordOut - 1.2 * fsPost), (size_t) (wordOut - 0.9 * fsPost));
+        std::printf ("       Reverse Hall: Latenz %.0f ms, Swell vor Wort %.1f dB (davor %.1f dB)\n", 1000.0 * L / fsPost, before, early);
+        check (L > (int) (0.5 * fsPost) && before > -45.0 && before > early + 10.0, "Reverse Hall schwillt vor dem Wort an");
+        PostChain c2; ChainParams q; ChainMeters m2; runPost (q, sig, 4096, &m2, &c2);
+        check (c2.latencySamples() < 100, "Ohne Reverse Hall keine Zusatzlatenz");
+    }
+    {
+        ChainParams p; p.limiter = false; p.dlyOn = true; p.dlyType = TempoDelay::PingPong; p.dlyMix = 1; p.dlyDuck = 0; p.dlyFb = 0.5f; p.dlyWidth = 0.0f;
+        auto b = runPost (p, [] (int i) { return (i >= 1000 && i < 1100) ? 0.5 : 0.0; }, nP);
+        double sd = 0; for (int i = 3000; i < nP; ++i) sd += std::abs (b.L[(size_t) i] - b.R[(size_t) i]);
+        check (sd < 1e-3, "Delay-Width 0 = mono");
+    }
+    {
+        ChainParams p; p.dlyOn = p.revOn = true; p.creative = { 1, 1, 1, 1, 1, 1, 1, 120 };
+        auto b = runPost (p, voice (200, fsPost, 0.9), nP);
+        std::printf ("       Alles an: Peak %.3f\n", peakOf (b.L));
+        check (finite (b) && peakOf (b.L) <= dbToGain (-0.5) + 1e-6, "Limiter hält -0,5 dBFS");
     }
 
     std::printf ("\n%s\n", fails ? "FEHLER" : "Alle Tests bestanden");

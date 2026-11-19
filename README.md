@@ -1,35 +1,38 @@
-# KieseMusic Vocal Push v2
+# KieseMusic Vocal Push v3
 
 Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung.
 
-## Seiten
+## Seite VOCAL CHAIN (alle Module, Signalfluss von links nach rechts)
+
+**CLEAN UP** (mit Power-Schalter)
+- **Input Rider** mit zwei Fadern: *Lift Quiet Syllables* macht leise Silben lauter, *Tame Loud Syllables* macht laute Silben leiser. Eine Live-Kurve zeigt den Rider.
+- **De-Esser**: dynamisches High-Shelf, mit Arbeitsanzeige
+- **De-Harsh**: dynamischer Resonanz-Unterdrücker mit 40 Bändern (1–15 kHz), bis -18 dB
+- **De-Reverb**: nimmt Raumklang heraus. Arbeitet in 4 Bändern und kürzt die Ausklänge, der Direktschall bleibt.
 
 **MAIN**
-- **PUSH**: kombinierte Downward- und Upward-Kompression mit 2 ms Lookahead. Das wirkt wie 0 ms Attack, das Release ist extrem kurz (15–32 ms) mit Hold. Bei 100 % werden die Vocals voll und upfront und bleiben trotzdem verzerrungsfrei (THD im Test 0,000 %).
-- **GAIN**: cleanes Make-up
-- **TONE**: morpht durch fünf Charaktere: WARM · SMOOTH · NEUTRAL · PRESENCE · AIR
-- **BODY**: Low-Shelf bei 120 Hz
-- **MIX**: Parallelkompression
-- **INPUT RIDER**: gleicht den Pegel vor der Kompression an
-- **LIMITER**: Sicherheit bei -0,5 dBFS
+- **PUSH**: Upward- und Downward-Kompression mit Lookahead, verzerrungsfrei
+- **GAIN** · **TONE** (Warm bis Air) · **BODY** (-100 = Boxiness/Dröhnen raus, +100 = Fülle) · **MIX** · **LIMITER**
+- GR-Meter (Upward und Downward), IN/OUT
 
-**CLEAN-UP**
-- **DE-ESSER**: dynamisches High-Shelf ab 4,5 kHz, mit Arbeitsanzeige
-- **DE-HARSH**: dynamischer Resonanz-Unterdrücker mit 24 Bändern (1,2–14 kHz). Er senkt nur Resonanzen ab, die aus ihrer spektralen Umgebung herausstechen, und zeigt sie live an.
+**COLOR** (mit Power-Schalter)
+- **Saturation**: Tape · Tube · Console · Crunch · Pop Edge (moderne Pop-Schärfe)
+- **LOFI**: Phone · Radio · Haunted Radio · Distant Void · Comms (Funk mit Squelch am Phrasenende)
+- **Doubler**
 
-**COLOR**
-- **SATURATION**: Tape · Tube · Console · Crunch · Fuzz, mit automatischem Pegelausgleich
-- **LOFI**: Phone · Radio · Megaphone · Vintage · Bitcrush · Destroy. Ein erneuter Klick auf den aktiven Typ schaltet LOFI aus.
-- **DOUBLER**: künstliche Doppelung, macht die Stimme breiter
+**SPACE** (mit Power-Schalter)
+- **Delay**: Stereo · Ping-Pong · Wide · Dub · Tape · Slapback. Synchron zum Tempo, mit Feedback, Mix, Ducking und Width.
+- **Reverb**: Room · Plate · Hall · Chamber · Cathedral, mit Size, Mix und Ducking
 
-**SPACE**
-- **DELAY**: Stereo · Ping-Pong · Wide · Dub · Tape · Slapback. Synchron zum DAW-Tempo (1/1 bis 1/16, punktiert und triolisch), mit Feedback, Mix und Ducking.
-- **REVERB**: Room · Plate · Hall · Chamber · Cathedral, mit Size, Mix und Ducking
-- **Ducking**: drückt Delay und Hall herunter, solange gesungen wird. In den Pausen blühen sie auf.
+## Seite CREATIVE (alle Fader starten auf 0)
+- **Wide Sub-Octave**: eine Oktave tiefer, die Formanten bleiben (PSOLA). Breit verteilt, Filter 200 Hz – 4,5 kHz.
+- **Kinderchor**: 6 Stimmen eine Oktave höher, die Formanten werden nur leicht angehoben. Jede Stimme glättet ihre Tonhöhe selbst und folgt so nicht jedem Wackler.
+- **Breathing Stereo**: der Hauchanteil der Stimme wird spektral nachgebildet und breit verteilt
+- **Spectral Freeze**: gehaltene Vokale werden automatisch eingefroren und schweben weiter
+- **Reverse Hall**: Rückwärtshall, der zum Wortanfang endet (1/2, 1/4, 1/8). Latenz entsteht nur, wenn er aktiv ist.
+- **Stadium Chant**: 16 Stimmen in Unisono und eine Oktave tiefer, mit Stadion-Raum
 
-Rechts sind immer sichtbar: das GR-Meter (Downward rot/orange nach unten, Upward gold nach oben) sowie IN/OUT-Meter. Kleine Punkte an den Tabs zeigen, welche Module aktiv sind. Das Fenster ist frei skalierbar.
-
-Presets: 24 Factory-Presets (Male, Female, Metal, Rap, FX, Utility) und eigene Presets über **SAVE** (gespeichert unter `Dokumente/KieseMusic/Vocal Push Presets`).
+Light-/Dark-Mode über das Symbol oben rechts. Das Fenster ist frei skalierbar. 27 Factory-Presets und eigene Presets (SAVE).
 
 ## Bauen ohne eigene Entwicklungsumgebung (GitHub, kostenlos)
 

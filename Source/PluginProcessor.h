@@ -5,35 +5,40 @@
 // Parameter-IDs
 namespace pid
 {
-    inline const juce::String push = "push", gain = "gain", tone = "tone", body = "body", mix = "mix",
-        rider = "rider", limiter = "limiter", deess = "deess", deharsh = "deharsh",
+    inline const juce::String push = "push", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
+        lift = "lift", tame = "tame", deess = "deess", deharsh = "deharsh", dereverb = "dereverb",
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
-        dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck",
-        revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck";
+        dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
+        revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck",
+        cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn",
+        cSub = "cSub", cChoir = "cChoir", cBreath = "cBreath", cFreeze = "cFreeze", cReverse = "cReverse", cStadium = "cStadium", cRevDiv = "cRevDiv";
 }
 
 namespace choices
 {
-    inline const juce::StringArray sat   { "TAPE", "TUBE", "CONSOLE", "CRUNCH", "FUZZ" };
-    inline const juce::StringArray lofi  { "OFF", "PHONE", "RADIO", "MEGAPHONE", "VINTAGE", "BITCRUSH", "DESTROY" };
-    inline const juce::StringArray dly   { "STEREO", "PING-PONG", "WIDE", "DUB", "TAPE", "SLAPBACK" };
-    inline const juce::StringArray div   { "1/1", "1/2", "1/2 D", "1/4", "1/4 D", "1/4 T", "1/8", "1/8 D", "1/8 T", "1/16" };
-    inline const juce::StringArray rev   { "ROOM", "PLATE", "HALL", "CHAMBER", "CATHEDRAL" };
+    inline const juce::StringArray sat    { "TAPE", "TUBE", "CONSOLE", "CRUNCH", "POP EDGE" };
+    inline const juce::StringArray lofi   { "OFF", "PHONE", "RADIO", "HAUNTED RADIO", "DISTANT VOID", "COMMS" };
+    inline const juce::StringArray dly    { "STEREO", "PING-PONG", "WIDE", "DUB", "TAPE", "SLAPBACK" };
+    inline const juce::StringArray div    { "1/1", "1/2", "1/2 D", "1/4", "1/4 D", "1/4 T", "1/8", "1/8 D", "1/8 T", "1/16" };
+    inline const juce::StringArray rev    { "ROOM", "PLATE", "HALL", "CHAMBER", "CATHEDRAL" };
+    inline const juce::StringArray revDiv { "1/2", "1/4", "1/8" };
 }
 
 // Messwerte für die GUI (lock-frei)
 struct MeterBus
 {
-    std::atomic<float> grDown { 0 }, up { 0 }, rider { 0 }, deess { 0 }, limit { 0 }, sat { 0 }, lofi { 0 },
+    std::atomic<float> grDown { 0 }, up { 0 }, rider { 0 }, deess { 0 }, dereverb { 0 }, limit { 0 }, sat { 0 }, lofi { 0 },
                        dly { 0 }, dlyDuck { 0 }, rev { 0 }, revDuck { 0 }, inPeak { 0 }, outPeak { 0 }, bpm { 120 };
+    std::atomic<float> cSub { 0 }, cChoir { 0 }, cBreath { 0 }, cFreeze { 0 }, cFreezeHold { 0 }, cReverse { 0 }, cStadium { 0 }, pitch { 0 };
+    std::atomic<int>   latencyMs { 0 };
     std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {};
 };
 
-class KMVocalPushProcessor : public juce::AudioProcessor
+class KMVocalPushProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     KMVocalPushProcessor();
-    ~KMVocalPushProcessor() override = default;
+    ~KMVocalPushProcessor() override { cancelPendingUpdate(); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -70,15 +75,24 @@ public:
     bool saveUserPreset (const juce::File& file);
     bool loadUserPreset (const juce::File& file);
 
+    bool isDarkMode() const { return (bool) apvts.state.getProperty ("darkMode", true); }
+    void setDarkMode (bool d) { apvts.state.setProperty ("darkMode", d, nullptr); }
+
     juce::AudioProcessorValueTreeState apvts;
     MeterBus meters;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     float get (const juce::String& id) const { return apvts.getRawParameterValue (id)->load(); }
+    void handleAsyncUpdate() override;
+    int totalLatency() const;
 
-    km::VocalChain chain;
+    km::CoreChain core;
+    km::PostChain post;
+    km::ChainMeters chainMeters;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
+    double baseRate = 48000.0;
+    std::atomic<int> postLatency { 0 };
     int currentProgram = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KMVocalPushProcessor)

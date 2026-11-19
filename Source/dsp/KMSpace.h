@@ -60,7 +60,7 @@ public:
 
     // in: Vocal (Stereo) -> addiert Delay-Signal in outL/outR
     inline void process (double inL, double inR, int numCh, double& outL, double& outR,
-                         double bpm, int division, double feedback, double mix, double duck)
+                         double bpm, int division, double feedback, double mix, double duck, double width = 1.0)
     {
         double secs = divisionQuarters (division) * 60.0 / std::clamp (bpm, 30.0, 300.0);
         if (type == Slapback) secs = 0.105;
@@ -99,8 +99,9 @@ public:
         fbL = yL; fbR = yR;
 
         const double g = mix * ducker.gain (std::abs (mono), duck);
-        outL += yL * g;
-        if (numCh > 1) outR += yR * g; else outL += 0.0;
+        const double mid = 0.5 * (yL + yR), side = 0.5 * (yL - yR) * width;   // Stereobreite des Delays
+        if (numCh > 1) { outL += (mid + side) * g; outR += (mid - side) * g; }
+        else outL += mid * g;
         level += 0.002 * (std::abs (yL + yR) * 0.5 * g - level);
     }
 
@@ -167,19 +168,24 @@ public:
         static const double rt60[] = { 0.6,  1.8,  2.8,  1.4,  5.5  };
         static const double dmpF[] = { 6000, 9000, 5000, 7000, 4000 };
         static const double preM[] = { 5,    0,    25,   12,   40   };
-        static const double base[N] = { 29.7, 37.1, 41.1, 43.7, 53.0, 59.9, 67.7, 73.1 };
+        configureCustom (size[t], rt60[t] * (0.35 + 1.3 * sizeKnob), dmpF[t], preM[t], t == Plate ? 0.7 : 0.6, t == Room ? 0.6 : 1.0);
+    }
 
-        const double rt = rt60[t] * (0.35 + 1.3 * sizeKnob);
+    // Freie Konfiguration (z. B. für LOFI-Räume, Chor, Reverse Hall)
+    void configureCustom (double sizeScale, double rt, double dampHz, double preMs, double diffusion = 0.6, double apScale = 1.0)
+    {
+        static const double base[N] = { 29.7, 37.1, 41.1, 43.7, 53.0, 59.9, 67.7, 73.1 };
+        sizeScale = std::min (sizeScale, 1.7);
         for (int i = 0; i < N; ++i)
         {
-            len[(size_t) i] = base[i] * 0.001 * size[t] * fs;
-            fbG[(size_t) i] = std::pow (10.0, -3.0 * len[(size_t) i] / (rt * fs));
+            len[(size_t) i] = base[i] * 0.001 * sizeScale * fs;
+            fbG[(size_t) i] = std::pow (10.0, -3.0 * len[(size_t) i] / (std::max (0.05, rt) * fs));
         }
-        dampC = 1.0 - std::exp (-2.0 * kPi * dmpF[t] / fs);
-        preSamples = std::max (1.0, preM[t] * 0.001 * fs);
-        apG = (t == Plate) ? 0.7 : 0.6;
+        dampC = 1.0 - std::exp (-2.0 * kPi * dampHz / fs);
+        preSamples = std::clamp (preMs * 0.001 * fs, 1.0, 0.055 * fs);
+        apG = diffusion;
         static const double apMs[4] = { 4.7, 3.6, 12.7, 9.3 };
-        for (int i = 0; i < 4; ++i) apLen[(size_t) i] = apMs[i] * 0.001 * fs * (t == Room ? 0.6 : 1.0);
+        for (int i = 0; i < 4; ++i) apLen[(size_t) i] = apMs[i] * 0.001 * fs * apScale;
     }
 
     inline void process (double inL, double inR, int numCh, double& outL, double& outR, double mix, double duck)

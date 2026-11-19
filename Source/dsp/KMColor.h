@@ -1,6 +1,6 @@
-// KieseMusic Vocal Push – Klangfarbe: TONE, BODY, Sättigung, 6 LOFI-Algorithmen, Doubler
+// KieseMusic Vocal Push – Klangfarbe: TONE, BODY, Sättigung, LOFI, Doubler
 #pragma once
-#include "KMDsp.h"
+#include "KMSpace.h"
 
 namespace km
 {
@@ -53,25 +53,32 @@ private:
 class BodyShelf
 {
 public:
-    void prepare (double sampleRate) { fs = sampleRate; applied = -1; update (0.0); shelf.reset(); }
+    // body: -1..+1   (+: Fülle/Wärme bei 120 Hz,  -: Boxiness/Dröhnen entfernen)
+    void prepare (double sampleRate) { fs = sampleRate; applied = 99; update (0.0); shelf.reset(); box.reset(); }
     void update (double body)
     {
         if (std::abs (body - applied) < 0.0005) return;
-        shelf.lowShelf (fs, 120.0, 9.0 * body);
         applied = body;
+        if (body >= 0.0) { shelf.lowShelf (fs, 120.0, 9.0 * body); box.peak (fs, 260.0, 1.1, 0.0); }
+        else             { shelf.lowShelf (fs, 100.0, 4.0 * body); box.peak (fs, 260.0, 1.1, 8.0 * body); }
     }
-    inline double process (double x, int ch) { return applied > 0.0005 ? shelf.process (x, ch) : x; }
+    inline double process (double x, int ch)
+    {
+        if (std::abs (applied) < 0.0005) return x;
+        return box.process (shelf.process (x, ch), ch);
+    }
 private:
-    double fs = 48000, applied = -1;
-    Biquad shelf;
+    double fs = 48000, applied = 99;
+    Biquad shelf, box;
 };
 
 //==============================================================================
-// Sättigung / Distortion mit 5 Algorithmen und automatischem Pegelausgleich
+// Sättigung mit 5 Algorithmen und automatischem Pegelausgleich
+//   POP EDGE: moderne Pop-Schärfe – nur der Präsenz-/Höhenbereich wird angezerrt
 class Saturator
 {
 public:
-    enum Type { Tape = 0, Tube, Console, Crunch, Fuzz, NumTypes };
+    enum Type { Tape = 0, Tube, Console, Crunch, PopEdge, NumTypes };
 
     void prepare (double sampleRate)
     {
@@ -79,10 +86,11 @@ public:
         for (auto& a : agc) a.prepare (fs);
         dc.highPass (fs, 15.0);
         tapeLP.lowPass (fs, 12000.0);
-        fuzzLP.lowPass (fs, 7000.0);
+        edgeHP1.highPass (fs, 2800.0); edgeHP2.highPass (fs, 4500.0);
+        edgeAir.highShelf (fs, 9000.0, 2.0);
         reset();
     }
-    void reset() { for (auto& a : agc) a.reset(); dc.reset(); tapeLP.reset(); fuzzLP.reset(); drive = 0.0; }
+    void reset() { for (auto& a : agc) a.reset(); dc.reset(); tapeLP.reset(); edgeHP1.reset(); edgeHP2.reset(); edgeAir.reset(); drive = 0.0; }
 
     static double shape (int type, double x)
     {
@@ -92,19 +100,30 @@ public:
             case Tube:    return x >= 0.0 ? 1.0 - std::exp (-x) : -(1.0 - std::exp (1.2 * x)) / 1.2;
             case Console: { const double y = std::clamp (x * 0.75, -1.0, 1.0); return 1.5 * (y - y * y * y / 3.0); }
             case Crunch:  return x / std::pow (1.0 + std::pow (std::abs (x), 6.0), 1.0 / 6.0);
-            case Fuzz:    { const double y = x + 0.25; return (y >= 0 ? 1.0 : -1.0) * (1.0 - std::exp (-3.0 * std::abs (y))); }
-            default:      return x;
+            default:      return std::tanh (x);
         }
     }
 
     inline double process (double x, int ch, int type, double amount)
     {
         if (amount <= 0.0005) return x;
-        static const double maxDriveDb[NumTypes] = { 24.0, 24.0, 18.0, 30.0, 40.0 };
-        const double g = dbToGain (maxDriveDb[type] * amount);
-        double y = shape (type, x * g);
-        if (type == Tape) y = tapeLP.process (y, ch);
-        if (type == Fuzz) y = fuzzLP.process (y, ch);
+        double y;
+        if (type == PopEdge)
+        {
+            const double hi = edgeHP1.process (x, ch);
+            const double g = dbToGain (6.0 + 24.0 * amount);
+            double h = std::tanh (hi * g + 0.15) - std::tanh (0.15);       // asymmetrisch -> dichte Obertöne
+            h = edgeHP2.process (h, ch) / std::sqrt (g);
+            y = edgeAir.process (x + h * (0.6 + 1.4 * amount), ch);
+            y = std::tanh (y * 1.05) / std::tanh (1.05);
+        }
+        else
+        {
+            static const double maxDriveDb[] = { 24.0, 24.0, 18.0, 30.0 };
+            const double g = dbToGain (maxDriveDb[type] * amount);
+            y = shape (type, x * g);
+            if (type == Tape) y = tapeLP.process (y, ch);
+        }
         y = dc.process (y, ch);
         y *= agc[(size_t) ch].gain (x, y);
         if (ch == 0) drive += 0.001 * (std::abs (y - x) - drive);
@@ -116,43 +135,43 @@ public:
 private:
     double fs = 48000, drive = 0;
     std::array<AutoGain, 2> agc;
-    Biquad dc, tapeLP, fuzzLP;
+    Biquad dc, tapeLP, edgeHP1, edgeHP2, edgeAir;
 };
 
 //==============================================================================
-// LOFI: 6 Algorithmen, AMOUNT regelt die Intensität, klickfreies Umschalten
+// LOFI: 5 Algorithmen, AMOUNT regelt die Intensität, klickfreies Umschalten
+//   PHONE · RADIO · HAUNTED RADIO · DISTANT VOID · COMMS (Funk mit Squelch am Phrasenende)
 class Lofi
 {
 public:
-    enum Type { Off = 0, Phone, Radio, Megaphone, Vintage, Bitcrush, Destroy, NumTypes };
+    enum Type { Off = 0, Phone, Radio, Haunted, Void, Comms, NumTypes };
 
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        wow.prepare ((int) (0.02 * fs));
         for (auto& w : wowLine) w.prepare ((int) (0.02 * fs));
         for (auto& a : agc) a.prepare (fs);
+        room.prepare (fs);
         fadeStep = 1.0 / (0.012 * fs);
+        envAtt = timeCoef (3.0, fs); envRel = timeCoef (60.0, fs);
         configure (active);
         reset();
     }
 
     void reset()
     {
-        for (auto* f : { &hp1, &hp2, &lp1, &lp2, &pk }) f->reset();
+        for (auto* f : { &hp1, &hp2, &lp1, &lp2, &pk, &nHP, &nLP }) f->reset();
         for (auto& w : wowLine) w.reset();
         for (auto& a : agc) a.reset();
-        holdL = holdR = 0.0; holdCount = 0.0; phase1 = phase2 = 0.0;
+        room.reset();
+        phase1 = phase2 = 0.0; env = 0; activeTime = 0; squelch = 0; voiced = false;
     }
 
     void setType (int t) { pending = std::clamp (t, 0, (int) NumTypes - 1); }
-    int  activeType() const { return active; }
     double level() const { return meter; }
 
-    // Stereo in place
     inline void process (double& l, double& r, int numCh, double amount)
     {
-        // Umschalten: ausblenden -> wechseln -> einblenden
         if (pending != active)
         {
             fade -= fadeStep;
@@ -163,11 +182,21 @@ public:
         if (active == Off) { meter *= 0.999; return; }
 
         const double dl = l, dr = r;
+        const double m = numCh > 1 ? 0.5 * (l + r) : l;
         double wl = algo (l, 0, amount), wr = numCh > 1 ? algo (r, 1, amount) : wl;
-        if (active == Bitcrush || active == Destroy) crushAdvance (amount);
 
         wl *= agc[0].gain (dl, wl);
         if (numCh > 1) wr *= agc[1].gain (dr, wr);
+
+        if (active == Haunted || active == Void)
+        {
+            double rl = 0, rr = 0;
+            room.process (wl, wr, numCh, rl, rr, 1.0, 0.0);
+            const double wet = (active == Haunted) ? 0.5 + 0.6 * amount : 1.2 + 0.8 * amount;
+            const double dryK = (active == Haunted) ? 1.0 : 0.55;
+            wl = wl * dryK + rl * wet; wr = wr * dryK + rr * wet;
+        }
+        if (active == Comms) addSquelch (m, wl, wr, amount);
 
         const double wet = fade * (0.5 + 0.5 * amount);
         l = dl + wet * (wl - dl);
@@ -180,12 +209,14 @@ private:
     {
         switch (t)
         {
-            case Phone:     hp1.highPass (fs, 450); hp2.highPass (fs, 450); lp1.lowPass (fs, 3000); lp2.lowPass (fs, 3000); pk.peak (fs, 1500, 1.0, 2.0); break;
-            case Radio:     hp1.highPass (fs, 300); hp2.highPass (fs, 300); lp1.lowPass (fs, 4500); lp2.lowPass (fs, 5000); pk.peak (fs, 1500, 1.2, 6.0); break;
-            case Megaphone: hp1.highPass (fs, 700, 1.0); hp2.highPass (fs, 700); lp1.lowPass (fs, 2600, 1.0); lp2.lowPass (fs, 2600); pk.peak (fs, 1800, 2.0, 9.0); break;
-            case Vintage:   hp1.highPass (fs, 120); hp2.highPass (fs, 120); lp1.lowPass (fs, 5500); lp2.lowPass (fs, 5500); pk.peak (fs, 800, 0.7, 2.0); break;
-            case Bitcrush:  hp1.highPass (fs, 80);  hp2.highPass (fs, 80);  lp1.lowPass (fs, 12000); lp2.lowPass (fs, 12000); pk.peak (fs, 2000, 1.0, 0.0); break;
-            case Destroy:   hp1.highPass (fs, 500); hp2.highPass (fs, 500); lp1.lowPass (fs, 3500); lp2.lowPass (fs, 3500); pk.peak (fs, 1200, 1.5, 5.0); break;
+            case Phone:   hp1.highPass (fs, 450); hp2.highPass (fs, 450); lp1.lowPass (fs, 3000); lp2.lowPass (fs, 3000); pk.peak (fs, 1500, 1.0, 2.0); break;
+            case Radio:   hp1.highPass (fs, 300); hp2.highPass (fs, 300); lp1.lowPass (fs, 4500); lp2.lowPass (fs, 5000); pk.peak (fs, 1500, 1.2, 6.0); break;
+            case Haunted: hp1.highPass (fs, 350); hp2.highPass (fs, 350); lp1.lowPass (fs, 3800); lp2.lowPass (fs, 4200); pk.peak (fs, 1300, 1.0, 5.0);
+                          room.configureCustom (0.9, 1.9, 2800.0, 12.0, 0.65); break;
+            case Void:    hp1.highPass (fs, 500); hp2.highPass (fs, 500); lp1.lowPass (fs, 2200); lp2.lowPass (fs, 2400); pk.peak (fs, 1000, 0.8, 2.0);
+                          room.configureCustom (1.6, 4.5, 2200.0, 40.0, 0.7); break;
+            case Comms:   hp1.highPass (fs, 650, 1.0); hp2.highPass (fs, 650); lp1.lowPass (fs, 2600, 1.0); lp2.lowPass (fs, 2600); pk.peak (fs, 1800, 1.4, 6.0);
+                          nHP.highPass (fs, 900); nLP.lowPass (fs, 3500); break;
             default: break;
         }
     }
@@ -196,53 +227,51 @@ private:
     {
         switch (active)
         {
-            case Phone:     return std::tanh (band (x, ch) * (1.0 + 4.0 * a));
-            case Radio:     return std::tanh (band (x, ch) * (1.0 + 3.0 * a));
-            case Megaphone: return Saturator::shape (Saturator::Crunch, band (x, ch) * (2.0 + 10.0 * a));
-            case Vintage:
+            case Phone:   return std::tanh (band (x, ch) * (1.0 + 4.0 * a));
+            case Radio:   return std::tanh (band (x, ch) * (1.0 + 3.0 * a));
+            case Haunted:
             {
-                if (ch == 0) { phase1 += 0.4 / fs; phase2 += 6.0 / fs; phase1 -= std::floor (phase1); phase2 -= std::floor (phase2); }
-                const double d = (0.004 + 0.0006 * a * std::sin (2 * kPi * phase1) + 0.00008 * std::sin (2 * kPi * phase2)) * fs;
+                if (ch == 0) { phase1 += 0.15 / fs; phase2 += 4.7 / fs; phase1 -= std::floor (phase1); phase2 -= std::floor (phase2); }
+                const double d = (0.006 + 0.0009 * a * std::sin (2 * kPi * phase1) + 0.00012 * std::sin (2 * kPi * phase2)) * fs;
                 wowLine[(size_t) ch].push (x);
-                return std::tanh (band (wowLine[(size_t) ch].read (d), ch) * (1.0 + 2.0 * a));
+                return std::tanh (band (wowLine[(size_t) ch].read (d), ch) * (1.2 + 2.5 * a));
             }
-            case Bitcrush:
-            {
-                double& h = (ch == 0) ? holdL : holdR;
-                if (holdCount <= 0.0) h = quantize (x, 12.0 - 7.0 * a);
-                return band (h, ch);
-            }
-            case Destroy:
-            {
-                double& h = (ch == 0) ? holdL : holdR;
-                const double y = Saturator::shape (Saturator::Fuzz, band (x, ch) * (4.0 + 20.0 * a)) * 0.6;
-                if (holdCount <= 0.0) h = quantize (y, 9.0);
-                return h;
-            }
-            default: return x;
+            case Void:    return std::tanh (band (x, ch) * (1.0 + 1.5 * a));
+            case Comms:   return Saturator::shape (Saturator::Crunch, band (x, ch) * (3.0 + 10.0 * a)) * 0.7;
+            default:      return x;
         }
     }
 
-    inline void crushAdvance (double a)
+    // Funk-Squelch: kurzes gefiltertes Rauschen, wenn eine Phrase endet
+    inline void addSquelch (double m, double& wl, double& wr, double a)
     {
-        const double targetRate = (active == Bitcrush) ? (16000.0 - 10000.0 * a) : 11025.0;
-        if (holdCount <= 0.0) holdCount += fs / targetRate;
-        holdCount -= 1.0;
-    }
-
-    static double quantize (double x, double bits)
-    {
-        const double steps = std::pow (2.0, bits - 1.0);
-        return std::round (x * steps) / steps;
+        const double s = std::abs (m);
+        env += (s > env ? envAtt : envRel) * (s - env);
+        const double lv = gainToDb (env);
+        if (! voiced && lv > -38.0) { voiced = true; activeTime = 0; }
+        if (voiced)
+        {
+            activeTime += 1.0 / fs;
+            if (lv < -46.0) { voiced = false; if (activeTime > 0.15) squelch = 1.0; }
+        }
+        if (! voiced && lv < -50.0) { wl *= 0.0; wr *= 0.0; }          // Gate zwischen den Phrasen
+        if (squelch > 0.0005)
+        {
+            const double n = nLP.process (nHP.process (noise.next(), 0), 0) * squelch * (0.25 + 0.25 * a);
+            wl += n; wr += n;
+            squelch *= std::exp (-1.0 / (0.03 * fs));
+        }
     }
 
     double fs = 48000, fade = 1.0, fadeStep = 0.001, meter = 0;
     int active = Off, pending = Off;
-    Biquad hp1, hp2, lp1, lp2, pk;
-    DelayLine wow;
+    Biquad hp1, hp2, lp1, lp2, pk, nHP, nLP;
     std::array<DelayLine, 2> wowLine;
     std::array<AutoGain, 2> agc;
-    double holdL = 0, holdR = 0, holdCount = 0, phase1 = 0, phase2 = 0;
+    FdnReverb room;
+    Noise noise { 1234567u };
+    double phase1 = 0, phase2 = 0, env = 0, envAtt = 0, envRel = 0, activeTime = 0, squelch = 0;
+    bool voiced = false;
 };
 
 //==============================================================================

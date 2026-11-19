@@ -1,4 +1,4 @@
-// KieseMusic Vocal Push – GUI-Bausteine: Farben, LookAndFeel (3D-Knobs), Widgets, Mini-Visualisierungen
+// KieseMusic Vocal Push – GUI-Bausteine v3: Light/Dark-Theme, Karten, 3D-Knobs, Fader, Screens
 #pragma once
 #include <JuceHeader.h>
 
@@ -7,507 +7,495 @@ namespace kmui
 using namespace juce;
 
 //==============================================================================
-// KieseMusic-Farben (aus dem Logo)
+// Theme
+struct Theme
+{
+    Colour bg, card, cardHi, shadow, highlight, text, dim, faceTop, faceBottom, edge, track, well;
+};
+
+inline const Theme& darkTheme()
+{
+    static const Theme t { Colour (0xff111114), Colour (0xff1c1c21), Colour (0xff25252c), Colours::black.withAlpha (0.65f), Colours::white.withAlpha (0.03f),
+                           Colour (0xfff2f2f2), Colour (0xff8a8a94), Colour (0xff3a3a43), Colour (0xff15151a), Colour (0xff2c2c35), Colour (0xff2a2a31), Colour (0xff141418) };
+    return t;
+}
+inline const Theme& lightTheme()
+{
+    static const Theme t { Colour (0xffe4e5e9), Colour (0xfff1f2f5), Colour (0xfffafbfc), Colours::black.withAlpha (0.16f), Colours::white.withAlpha (0.9f),
+                           Colour (0xff2a2a30), Colour (0xff8c8d96), Colour (0xfffdfdfe), Colour (0xffd9dadf), Colour (0xffcfd0d6), Colour (0xffd3d4da), Colour (0xffe9eaee) };
+    return t;
+}
+inline bool& darkFlag() { static bool d = true; return d; }
+inline const Theme& th() { return darkFlag() ? darkTheme() : lightTheme(); }
+
+// Markenfarben (aus dem Logo)
 namespace col
 {
-    const Colour bg      { 0xff101013 };
-    const Colour panel   { 0xff18181d };
-    const Colour panel2  { 0xff202027 };
-    const Colour edge    { 0xff2c2c35 };
     const Colour gold    { 0xffffb435 };
     const Colour orange  { 0xffea7321 };
     const Colour red     { 0xffc40c0c };
-    const Colour text    { 0xfff2f2f2 };
-    const Colour dim     { 0xff8a8a94 };
+    const Colour screen  { 0xff101013 };
+    const Colour screen2 { 0xff1c1c22 };
+    const Colour sText   { 0xffeeeeee };
+    const Colour sDim    { 0xff7c7c86 };
 }
 
 inline Font font (float h, bool bold = true) { return Font (FontOptions (h, bold ? Font::bold : Font::plain)); }
 
-// Verlauf Gold -> Orange -> Rot (t = 0..1)
 inline Colour brand (float t)
 {
     t = jlimit (0.0f, 1.0f, t);
-    return t < 0.5f ? col::gold.interpolatedWith (col::orange, t * 2.0f)
-                    : col::orange.interpolatedWith (col::red, (t - 0.5f) * 2.0f);
+    return t < 0.5f ? col::gold.interpolatedWith (col::orange, t * 2.0f) : col::orange.interpolatedWith (col::red, (t - 0.5f) * 2.0f);
 }
 
-inline void fillPanel (Graphics& g, Rectangle<float> r, float radius = 10.0f)
+// Erhabene Karte
+inline void drawCard (Graphics& g, Rectangle<float> r, float radius = 14.0f)
 {
-    g.setGradientFill (ColourGradient (col::panel2, r.getX(), r.getY(), col::panel, r.getX(), r.getBottom(), false));
-    g.fillRoundedRectangle (r, radius);
-    g.setColour (Colours::white.withAlpha (0.05f));
+    const auto& t = th();
+    Path p; p.addRoundedRectangle (r, radius);
+    DropShadow (t.shadow, 22, { 6, 9 }).drawForPath (g, p);
+    if (! darkFlag()) DropShadow (t.highlight, 16, { -5, -6 }).drawForPath (g, p);
+    g.setGradientFill (ColourGradient (t.cardHi, r.getX(), r.getY(), t.card, r.getX(), r.getY() + r.getHeight() * 0.35f, false));
+    g.fillPath (p);
+    g.setColour (darkFlag() ? Colours::white.withAlpha (0.06f) : Colours::white.withAlpha (0.8f));
     g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
-    g.setColour (Colours::black.withAlpha (0.5f));
-    g.drawRoundedRectangle (r.expanded (0.5f), radius, 1.0f);
 }
 
-inline void sectionTitle (Graphics& g, Rectangle<float> r, const String& t)
+// Eingelassene Mulde
+inline void drawWell (Graphics& g, Rectangle<float> r, float radius)
 {
-    g.setColour (col::dim);
-    g.setFont (font (11.0f));
-    g.drawText (t, r, Justification::centredLeft);
+    const auto& t = th();
+    g.setColour (t.well); g.fillRoundedRectangle (r, radius);
+    g.setGradientFill (ColourGradient (Colours::black.withAlpha (darkFlag() ? 0.45f : 0.10f), r.getX(), r.getY(),
+                                       Colours::transparentBlack, r.getX(), r.getY() + 24, false));
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (darkFlag() ? Colours::white.withAlpha (0.04f) : Colours::white.withAlpha (0.9f));
+    g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+}
+
+// Dunkler Glas-Screen (in beiden Modi dunkel)
+inline void drawScreen (Graphics& g, Rectangle<float> r, float radius = 10.0f)
+{
+    Path p; p.addRoundedRectangle (r, radius);
+    DropShadow (Colours::black.withAlpha (darkFlag() ? 0.6f : 0.25f), 10, { 0, 3 }).drawForPath (g, p);
+    g.setGradientFill (ColourGradient (col::screen2, r.getX(), r.getY(), col::screen, r.getX(), r.getBottom(), false));
+    g.fillPath (p);
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.07f), r.getCentreX(), r.getY(), Colours::transparentWhite, r.getCentreX(), r.getY() + r.getHeight() * 0.5f, false));
+    g.fillRoundedRectangle (r.reduced (2).withHeight (r.getHeight() * 0.45f), radius);
+    g.setColour (Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+}
+
+inline void drawPowerIcon (Graphics& g, Rectangle<float> r, bool on)
+{
+    const auto c = r.getCentre(); const float rad = r.getWidth() * 0.28f;
+    Path arc; arc.addCentredArc (c.x, c.y, rad, rad, 0, 0.75f, MathConstants<float>::twoPi - 0.75f, true);
+    g.setColour (on ? col::orange : th().dim);
+    g.strokePath (arc, PathStrokeType (1.8f, PathStrokeType::curved, PathStrokeType::rounded));
+    g.drawLine (c.x, c.y - rad - 1.5f, c.x, c.y - rad * 0.15f, 1.8f);
 }
 
 //==============================================================================
 class LookAndFeel : public LookAndFeel_V4
 {
 public:
-    LookAndFeel()
+    LookAndFeel() { applyTheme(); }
+
+    void applyTheme()
     {
-        setColour (Slider::textBoxTextColourId,       col::text);
-        setColour (Slider::textBoxOutlineColourId,    Colours::transparentBlack);
+        const auto& t = th();
+        setColour (Slider::textBoxTextColourId, t.dim);
+        setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
         setColour (Slider::textBoxBackgroundColourId, Colours::transparentBlack);
-        setColour (Slider::textBoxHighlightColourId,  col::orange.withAlpha (0.4f));
-        setColour (Label::textColourId,               col::text);
-        setColour (ComboBox::backgroundColourId,      col::panel2);
-        setColour (ComboBox::outlineColourId,         col::edge);
-        setColour (ComboBox::textColourId,            col::text);
-        setColour (ComboBox::arrowColourId,           col::gold);
-        setColour (PopupMenu::backgroundColourId,     col::panel);
-        setColour (PopupMenu::textColourId,           col::text);
-        setColour (PopupMenu::headerTextColourId,     col::gold);
+        setColour (Slider::textBoxHighlightColourId, col::orange.withAlpha (0.4f));
+        setColour (Label::textColourId, t.text);
+        setColour (ComboBox::backgroundColourId, t.card);
+        setColour (ComboBox::outlineColourId, t.edge);
+        setColour (ComboBox::textColourId, t.text);
+        setColour (ComboBox::arrowColourId, col::orange);
+        setColour (PopupMenu::backgroundColourId, t.card);
+        setColour (PopupMenu::textColourId, t.text);
+        setColour (PopupMenu::headerTextColourId, col::orange);
         setColour (PopupMenu::highlightedBackgroundColourId, col::orange);
-        setColour (PopupMenu::highlightedTextColourId,       Colours::black);
-        setColour (TextButton::textColourOffId,       col::text);
-        setColour (TextButton::textColourOnId,        Colours::black);
-        setColour (TextEditor::backgroundColourId,    col::panel2);
-        setColour (TextEditor::textColourId,          col::text);
+        setColour (PopupMenu::highlightedTextColourId, Colours::black);
+        setColour (TextButton::textColourOffId, t.text);
+        setColour (TextButton::textColourOnId, Colours::black);
+        setColour (TooltipWindow::backgroundColourId, t.card);
+        setColour (TooltipWindow::textColourId, t.text);
+        setColour (TooltipWindow::outlineColourId, t.edge);
+        setColour (TextEditor::backgroundColourId, t.card);
+        setColour (TextEditor::textColourId, t.text);
     }
 
-    // 3D-Knob: Schatten, Bevel, Glanzlicht, Verlaufsring Gold->Rot
-    void drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos,
-                           float a0, float a1, Slider& s) override
+    // 3D-Knob: Körper mit Schatten, Skalenpunkte im Markenverlauf
+    void drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, Slider& s) override
     {
-        auto b = Rectangle<int> (x, y, w, h).toFloat().reduced (4.0f);
+        const auto& t = th();
+        auto b = Rectangle<int> (x, y, w, h).toFloat().reduced (3.0f);
         const float R = jmin (b.getWidth(), b.getHeight()) * 0.5f;
         const auto c = b.getCentre();
         const float ang = a0 + pos * (a1 - a0);
-        const float ringW = jmax (3.0f, R * 0.10f);
-        const float ringR = R - ringW * 0.5f;
+        const float ringW = jmax (2.5f, R * 0.075f);
+        const float ringR = R - ringW;
         const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
+        const float mid = (a0 + a1) * 0.5f;
 
-        // Bahn (eingelassen)
-        Path track; track.addCentredArc (c.x, c.y, ringR, ringR, 0, a0, a1, true);
-        g.setColour (Colours::black.withAlpha (0.55f));
-        g.strokePath (track, PathStrokeType (ringW + 2.0f, PathStrokeType::curved, PathStrokeType::rounded));
-        g.setColour (col::edge);
-        g.strokePath (track, PathStrokeType (ringW, PathStrokeType::curved, PathStrokeType::rounded));
-
-        // Wertebogen als Farbverlauf in Segmenten + Glow
-        const float from = bipolar ? (a0 + a1) * 0.5f : a0;
-        const float lo = jmin (from, ang), hi = jmax (from, ang);
-        const int segs = jmax (1, (int) ((hi - lo) / 0.06f));
-        for (int i = 0; i < segs; ++i)
+        const int dots = 31;
+        for (int i = 0; i < dots; ++i)
         {
-            const float s0 = lo + (hi - lo) * i / segs, s1 = lo + (hi - lo) * (i + 1) / segs;
-            const float t = (s1 - a0) / (a1 - a0);
-            Path seg; seg.addCentredArc (c.x, c.y, ringR, ringR, 0, s0, s1 + 0.01f, true);
-            g.setColour (brand (t).withAlpha (0.22f));
-            g.strokePath (seg, PathStrokeType (ringW * 2.4f, PathStrokeType::curved, PathStrokeType::butt));
-            g.setColour (brand (t));
-            g.strokePath (seg, PathStrokeType (ringW, PathStrokeType::curved, PathStrokeType::butt));
+            const float a = a0 + (a1 - a0) * i / (dots - 1);
+            const float rr = R - ringW * 0.2f;
+            const bool lit = bipolar ? (a >= jmin (ang, mid) - 0.001f && a <= jmax (ang, mid) + 0.001f) : a <= ang + 0.001f;
+            g.setColour (lit ? brand ((a - a0) / (a1 - a0)) : t.edge);
+            const float ds = lit ? ringW * 0.62f : ringW * 0.42f;
+            g.fillEllipse (c.x + std::sin (a) * rr - ds * 0.5f, c.y - std::cos (a) * rr - ds * 0.5f, ds, ds);
         }
 
-        // Knopf-Körper
-        const float kr = R - ringW * 2.2f;
+        const float kr = ringR - ringW * 1.6f;
         auto kb = Rectangle<float> (kr * 2, kr * 2).withCentre (c);
         Path body; body.addEllipse (kb);
-        DropShadow (Colours::black.withAlpha (0.8f), (int) (kr * 0.35f), { 0, (int) (kr * 0.12f) }).drawForPath (g, body);
+        DropShadow (t.shadow, (int) (kr * 0.45f), { (int) (kr * 0.08f), (int) (kr * 0.16f) }).drawForPath (g, body);
+        if (! darkFlag()) DropShadow (t.highlight, (int) (kr * 0.35f), { -(int) (kr * 0.08f), -(int) (kr * 0.1f) }).drawForPath (g, body);
 
-        ColourGradient bevel (Colour (0xff4a4a54), kb.getX(), kb.getY(), Colour (0xff0b0b0e), kb.getRight(), kb.getBottom(), false);
-        g.setGradientFill (bevel); g.fillEllipse (kb);
-
-        auto face = kb.reduced (kr * 0.10f);
-        ColourGradient fg (Colour (0xff34343d), face.getCentreX(), face.getY(), Colour (0xff17171c), face.getCentreX(), face.getBottom(), false);
-        g.setGradientFill (fg); g.fillEllipse (face);
-
-        // feine Rillen
-        g.setColour (Colours::white.withAlpha (0.035f));
-        for (int i = 0; i < 36; ++i)
-        {
-            const float a = i * MathConstants<float>::twoPi / 36.0f;
-            g.drawLine (c.x + std::sin (a) * face.getWidth() * 0.38f, c.y - std::cos (a) * face.getWidth() * 0.38f,
-                        c.x + std::sin (a) * face.getWidth() * 0.48f, c.y - std::cos (a) * face.getWidth() * 0.48f, 1.0f);
-        }
-
-        // Glanzlicht oben
-        g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.16f), face.getCentreX(), face.getY(),
+        g.setGradientFill (ColourGradient (t.faceTop, kb.getX(), kb.getY(), t.faceBottom, kb.getRight(), kb.getBottom(), false));
+        g.fillEllipse (kb);
+        auto face = kb.reduced (kr * 0.08f);
+        g.setGradientFill (ColourGradient (t.faceTop.interpolatedWith (t.faceBottom, 0.25f), face.getCentreX(), face.getY(),
+                                           t.faceBottom.interpolatedWith (t.faceTop, 0.15f), face.getCentreX(), face.getBottom(), false));
+        g.fillEllipse (face);
+        g.setGradientFill (ColourGradient (Colours::white.withAlpha (darkFlag() ? 0.12f : 0.7f), face.getCentreX(), face.getY(),
                                            Colours::transparentWhite, face.getCentreX(), face.getCentreY(), false));
-        g.fillEllipse (face.withHeight (face.getHeight() * 0.55f).reduced (face.getWidth() * 0.08f, 0));
+        g.fillEllipse (face.withHeight (face.getHeight() * 0.5f).reduced (face.getWidth() * 0.1f, 0));
 
-        // Zeiger mit Glow
-        const float pi0 = face.getWidth() * 0.12f, pi1 = face.getWidth() * 0.44f;
-        const Point<float> p0 (c.x + std::sin (ang) * pi0, c.y - std::cos (ang) * pi0);
-        const Point<float> p1 (c.x + std::sin (ang) * pi1, c.y - std::cos (ang) * pi1);
+        const float p0 = face.getWidth() * 0.18f, p1 = face.getWidth() * 0.42f;
+        const Point<float> a (c.x + std::sin (ang) * p0, c.y - std::cos (ang) * p0), e (c.x + std::sin (ang) * p1, c.y - std::cos (ang) * p1);
         const Colour ic = brand (pos);
-        g.setColour (ic.withAlpha (0.35f)); g.drawLine ({ p0, p1 }, jmax (4.0f, kr * 0.16f));
-        g.setColour (ic.brighter (0.4f));   g.drawLine ({ p0, p1 }, jmax (2.0f, kr * 0.07f));
+        g.setColour (ic.withAlpha (0.3f)); g.drawLine ({ a, e }, jmax (4.0f, kr * 0.14f));
+        g.setColour (ic); g.drawLine ({ a, e }, jmax (2.2f, kr * 0.065f));
+    }
+
+    // Vertikaler Fader
+    void drawLinearSlider (Graphics& g, int x, int y, int w, int h, float pos, float minP, float maxP, Slider::SliderStyle style, Slider& s) override
+    {
+        if (style != Slider::LinearVertical) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, minP, maxP, style, s); return; }
+        const auto& t = th();
+        auto r = Rectangle<int> (x, y, w, h).toFloat();
+        const float cx = r.getCentreX();
+        auto groove = Rectangle<float> (cx - 3.0f, r.getY(), 6.0f, r.getHeight());
+        g.setColour (darkFlag() ? Colours::black.withAlpha (0.55f) : Colour (0xffc9cad0)); g.fillRoundedRectangle (groove, 3.0f);
+        auto fill = groove.withTop (pos);
+        g.setGradientFill (ColourGradient (col::red, 0, r.getY(), col::gold, 0, r.getBottom(), false));
+        g.fillRoundedRectangle (fill.reduced (1.0f, 0), 2.0f);
+        for (int i = 0; i <= 10; ++i)
+        {
+            const float yy = r.getY() + r.getHeight() * i / 10.0f;
+            g.setColour (t.edge);
+            g.fillRect (cx - 15.0f, yy, i % 5 == 0 ? 7.0f : 4.0f, 1.0f);
+            g.fillRect (cx + 9.0f, yy, i % 5 == 0 ? 7.0f : 4.0f, 1.0f);
+        }
+        auto thumb = Rectangle<float> (28.0f, 12.0f).withCentre ({ cx, pos });
+        Path tp; tp.addRoundedRectangle (thumb, 4.0f);
+        DropShadow (t.shadow, 6, { 0, 2 }).drawForPath (g, tp);
+        g.setGradientFill (ColourGradient (t.faceTop, 0, thumb.getY(), t.faceBottom, 0, thumb.getBottom(), false));
+        g.fillPath (tp);
+        g.setColour (brand (1.0f - (pos - r.getY()) / jmax (1.0f, r.getHeight())));
+        g.fillRect (thumb.getX() + 5, thumb.getCentreY() - 1, thumb.getWidth() - 10, 2.0f);
     }
 
     void drawToggleButton (Graphics& g, ToggleButton& b, bool hi, bool) override
     {
+        const auto& t = th();
         auto r = b.getLocalBounds().toFloat().reduced (1.5f);
         const bool on = b.getToggleState();
-        if (on)
-        {
-            g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getX(), r.getBottom(), false));
-            g.fillRoundedRectangle (r, r.getHeight() * 0.3f);
-        }
-        else
-        {
-            g.setColour (col::panel2); g.fillRoundedRectangle (r, r.getHeight() * 0.3f);
-        }
-        g.setColour (on ? col::gold.brighter (0.3f) : (hi ? col::orange : col::edge));
-        g.drawRoundedRectangle (r, r.getHeight() * 0.3f, 1.2f);
-        g.setColour (on ? Colours::black : col::text);
-        g.setFont (font (jmin (13.0f, r.getHeight() * 0.5f)));
+        if (on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getX(), r.getBottom(), false)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
+        else    { g.setColour (t.well); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
+        g.setColour (on ? col::gold.brighter (0.2f) : (hi ? col::orange : t.edge));
+        g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        g.setColour (on ? Colours::black : t.text);
+        g.setFont (font (jmin (11.5f, r.getHeight() * 0.5f)));
         g.drawText (b.getButtonText(), r, Justification::centred);
     }
 
     void drawButtonBackground (Graphics& g, Button& b, const Colour&, bool hi, bool down) override
     {
+        const auto& t = th();
         auto r = b.getLocalBounds().toFloat().reduced (1.0f);
         const bool on = b.getToggleState();
-        g.setColour (down || on ? col::orange : col::panel2);
-        g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (hi ? col::gold : col::edge);
-        g.drawRoundedRectangle (r, 5.0f, 1.0f);
+        g.setColour (down || on ? col::orange : t.well);
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (hi ? col::orange : t.edge);
+        g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+    }
+    void drawButtonText (Graphics& g, TextButton& b, bool, bool) override
+    {
+        g.setColour (b.getToggleState() ? Colours::black : th().text);
+        g.setFont (font (11.5f));
+        g.drawText (b.getButtonText(), b.getLocalBounds(), Justification::centred);
     }
 
     void drawComboBox (Graphics& g, int w, int h, bool, int, int, int, int, ComboBox& cb) override
     {
+        const auto& t = th();
         auto r = Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-        g.setColour (col::panel2); g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (cb.hasKeyboardFocus (false) ? col::orange : col::edge); g.drawRoundedRectangle (r, 5.0f, 1.0f);
+        g.setColour (t.well); g.fillRoundedRectangle (r, h * 0.5f);
+        g.setColour (cb.hasKeyboardFocus (false) ? col::orange : t.edge); g.drawRoundedRectangle (r, h * 0.5f, 1.0f);
         Path arrow; const float ax = (float) w - 14.0f, ay = h * 0.5f;
         arrow.addTriangle (ax - 4, ay - 2, ax + 4, ay - 2, ax, ay + 3);
-        g.setColour (cb.isEnabled() ? col::gold : col::dim); g.fillPath (arrow);
+        g.setColour (cb.isEnabled() ? col::orange : t.dim); g.fillPath (arrow);
     }
-    Font getComboBoxFont (ComboBox&) override { return font (13.0f); }
+    Font getComboBoxFont (ComboBox&) override { return font (12.0f); }
     Font getPopupMenuFont() override { return font (14.0f, false); }
     void positionComboBoxText (ComboBox& cb, Label& l) override
     {
-        l.setBounds (6, 1, cb.getWidth() - 26, cb.getHeight() - 2);
+        l.setBounds (10, 1, cb.getWidth() - 28, cb.getHeight() - 2);
         l.setFont (getComboBoxFont (cb));
-        l.setJustificationType (Justification::centredLeft);
+        l.setJustificationType (Justification::centred);
     }
     Label* createSliderTextBox (Slider& s) override
     {
         auto* l = LookAndFeel_V4::createSliderTextBox (s);
-        l->setFont (font (12.0f, false));
-        l->setColour (Label::textColourId, col::dim);
+        l->setFont (font (10.5f, false));
+        l->setColour (Label::textColourId, th().dim);
         return l;
     }
 };
 
 //==============================================================================
-// Knob mit Titel und Wertanzeige
+// Knob mit Titel unten und Wertanzeige
 class Knob : public Component
 {
 public:
-    Knob (AudioProcessorValueTreeState& s, const String& paramId, const String& title, float titleSize = 13.0f)
+    Knob (AudioProcessorValueTreeState& s, const String& paramId, const String& title, float titleSize = 11.0f, bool showValue = true)
+        : name (title), tsize (titleSize)
     {
         slider.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
-        slider.setTextBoxStyle (Slider::TextBoxBelow, false, 100, 18);
+        slider.setTextBoxStyle (showValue ? Slider::TextBoxBelow : Slider::NoTextBox, false, 90, 14);
         slider.setRotaryParameters (MathConstants<float>::pi * 1.22f, MathConstants<float>::pi * 2.78f, true);
-        slider.setDoubleClickReturnValue (true, (double) s.getParameter (paramId)->convertFrom0to1 (s.getParameter (paramId)->getDefaultValue()));
+        auto* p = s.getParameter (paramId);
+        slider.setDoubleClickReturnValue (true, (double) p->convertFrom0to1 (p->getDefaultValue()));
         addAndMakeVisible (slider);
         att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (s, paramId, slider);
-        label.setText (title, dontSendNotification);
-        label.setJustificationType (Justification::centred);
-        label.setFont (font (titleSize));
-        label.setInterceptsMouseClicks (false, false);
-        addAndMakeVisible (label);
-        titleH = (int) (titleSize + 6);
-    }
-    void resized() override
-    {
-        auto r = getLocalBounds();
-        label.setBounds (r.removeFromTop (titleH));
-        slider.setBounds (r);
     }
     void setTooltip (const String& t) { slider.setTooltip (t); }
+    void paint (Graphics& g) override
+    {
+        g.setColour (th().text.withAlpha (0.88f));
+        g.setFont (font (tsize));
+        g.drawText (name, getLocalBounds().removeFromBottom ((int) tsize + 4), Justification::centred);
+    }
+    void resized() override { slider.setBounds (getLocalBounds().withTrimmedBottom ((int) tsize + 3)); }
     Slider slider;
 private:
-    Label label;
-    int titleH = 18;
+    String name; float tsize;
     std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
 };
 
-//==============================================================================
-// Pill-Toggle an einen Bool-Parameter gebunden
-class Toggle : public ToggleButton
+// Vertikaler Fader mit Wert-Pille oben und Titel unten
+class Fader : public Component
 {
 public:
-    Toggle (AudioProcessorValueTreeState& s, const String& paramId, const String& text) : ToggleButton (text)
+    Fader (AudioProcessorValueTreeState& s, const String& paramId, const String& title) : name (title)
     {
+        slider.setSliderStyle (Slider::LinearVertical);
+        slider.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        auto* p = s.getParameter (paramId);
+        slider.setDoubleClickReturnValue (true, (double) p->convertFrom0to1 (p->getDefaultValue()));
+        addAndMakeVisible (slider);
+        att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (s, paramId, slider);
+        slider.onValueChange = [this] { repaint(); };
+    }
+    void setTooltip (const String& t) { slider.setTooltip (t); }
+    void paint (Graphics& g) override
+    {
+        const auto& t = th();
+        auto r = getLocalBounds().toFloat();
+        auto pill = r.removeFromTop (18).withSizeKeepingCentre (jmin (r.getWidth(), 54.0f), 16.0f);
+        g.setColour (t.well); g.fillRoundedRectangle (pill, 8.0f);
+        g.setColour (t.edge); g.drawRoundedRectangle (pill, 8.0f, 1.0f);
+        g.setColour (t.text); g.setFont (font (10.0f));
+        g.drawText (slider.getTextFromValue (slider.getValue()), pill, Justification::centred);
+        g.setColour (t.text.withAlpha (0.88f)); g.setFont (font (10.0f));
+        g.drawFittedText (name, r.removeFromBottom (26).toNearestInt(), Justification::centred, 2, 0.8f);
+    }
+    void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (24).withTrimmedBottom (28)); }
+    Slider slider;
+private:
+    String name;
+    std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
+};
+
+// Runder Power-Schalter (Bool-Parameter)
+class PowerButton : public Button
+{
+public:
+    PowerButton (AudioProcessorValueTreeState& s, const String& paramId) : Button ("power")
+    {
+        setClickingTogglesState (true);
         att = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (s, paramId, *this);
+    }
+    void paintButton (Graphics& g, bool hi, bool) override
+    {
+        const auto& t = th();
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (t.well); g.fillEllipse (r);
+        g.setColour (hi ? col::orange : t.edge); g.drawEllipse (r, 1.0f);
+        if (getToggleState()) { g.setColour (col::orange.withAlpha (0.16f)); g.fillEllipse (r.reduced (2)); }
+        drawPowerIcon (g, r, getToggleState());
     }
 private:
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> att;
 };
 
-//==============================================================================
-// Dropdown an einen Choice-Parameter gebunden
+class Toggle : public ToggleButton
+{
+public:
+    Toggle (AudioProcessorValueTreeState& s, const String& paramId, const String& text) : ToggleButton (text)
+    { att = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (s, paramId, *this); }
+private:
+    std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> att;
+};
+
 class Choice : public ComboBox
 {
 public:
     Choice (AudioProcessorValueTreeState& s, const String& paramId, const StringArray& items)
-    {
-        addItemList (items, 1);
-        att = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (s, paramId, *this);
-    }
+    { addItemList (items, 1); att = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (s, paramId, *this); }
 private:
     std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> att;
 };
 
 //==============================================================================
-// Segment-Schalter (Buttons nebeneinander) für Choice-Parameter
-// offset: erster Button entspricht Index 'offset'; allowOff: erneuter Klick -> Index 0
+// Screen mit Typ-Karussell (< NAME >, Punkte) und eigener Live-Grafik
+class CarouselScreen : public Component
+{
+public:
+    std::function<void (Graphics&, Rectangle<float>, int)> drawVisual;
+
+    CarouselScreen (AudioProcessorValueTreeState& s, const String& paramId, const StringArray& labels) : names (labels)
+    {
+        att = std::make_unique<ParameterAttachment> (*s.getParameter (paramId), [this] (float v) { current = roundToInt (v); repaint(); }, nullptr);
+        att->sendInitialUpdate();
+    }
+    void paint (Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        drawScreen (g, r);
+        auto inner = r.reduced (24, 6);
+        auto bottom = inner.removeFromBottom (24);
+        if (drawVisual) { Graphics::ScopedSaveState ss (g); g.reduceClipRegion (inner.toNearestInt()); drawVisual (g, inner, current); }
+
+        g.setColour (col::sText); g.setFont (font (11.0f));
+        g.drawText (names[current], bottom.removeFromTop (14), Justification::centred);
+        const int n = names.size();
+        const float total = n * 6.0f + (n - 1) * 3.0f;
+        float dx = bottom.getCentreX() - total * 0.5f;
+        for (int i = 0; i < n; ++i, dx += 9.0f)
+        {
+            g.setColour (i == current ? col::orange : col::sDim.withAlpha (0.6f));
+            const float d = i == current ? 6.0f : 4.0f;
+            g.fillEllipse (dx + (6.0f - d) * 0.5f, bottom.getCentreY() - d * 0.5f, d, d);
+        }
+        g.setFont (font (16.0f));
+        g.setColour (hoverSide < 0 ? col::orange : col::sDim);
+        g.drawText ("<", r.withWidth (24).withTrimmedBottom (20), Justification::centred);
+        g.setColour (hoverSide > 0 ? col::orange : col::sDim);
+        g.drawText (">", r.withLeft (r.getRight() - 24).withTrimmedBottom (20), Justification::centred);
+    }
+    void mouseMove (const MouseEvent& e) override { const int s = side (e.x); if (s != hoverSide) { hoverSide = s; repaint(); } }
+    void mouseExit (const MouseEvent&) override   { hoverSide = 0; repaint(); }
+    void mouseUp (const MouseEvent& e) override
+    {
+        const int s = side (e.x);
+        if (s == 0) return;
+        const int n = names.size();
+        att->setValueAsCompleteGesture ((float) ((current + s + n) % n));
+    }
+    int index() const { return current; }
+private:
+    int side (int x) const { return x < 30 ? -1 : (x > getWidth() - 30 ? 1 : 0); }
+    StringArray names; int current = 0, hoverSide = 0;
+    std::unique_ptr<ParameterAttachment> att;
+};
+
+// Screen mit Titel und Live-Grafik
+class VisualScreen : public Component
+{
+public:
+    explicit VisualScreen (const String& t) : title (t) {}
+    std::function<void (Graphics&, Rectangle<float>)> drawVisual;
+    void paint (Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        drawScreen (g, r);
+        auto inner = r.reduced (8, 6);
+        auto label = inner.removeFromBottom (14);
+        if (drawVisual) { Graphics::ScopedSaveState ss (g); g.reduceClipRegion (inner.toNearestInt()); drawVisual (g, inner); }
+        g.setColour (col::sText); g.setFont (font (10.5f));
+        g.drawText (title, label, Justification::centred);
+    }
+private:
+    String title;
+};
+
+// Segment-Schalter
 class Segments : public Component
 {
 public:
-    Segments (AudioProcessorValueTreeState& s, const String& paramId, const StringArray& labels, int offsetIndex, bool allowOffClick)
-        : names (labels), offset (offsetIndex), allowOff (allowOffClick)
+    Segments (AudioProcessorValueTreeState& s, const String& paramId, const StringArray& labels) : names (labels)
     {
-        auto* p = s.getParameter (paramId);
-        att = std::make_unique<ParameterAttachment> (*p, [this] (float v) { current = roundToInt (v); repaint(); }, nullptr);
+        att = std::make_unique<ParameterAttachment> (*s.getParameter (paramId), [this] (float v) { current = roundToInt (v); repaint(); }, nullptr);
         att->sendInitialUpdate();
     }
-
     void paint (Graphics& g) override
     {
-        const int n = names.size();
-        const float w = (float) getWidth() / (float) n;
-        for (int i = 0; i < n; ++i)
+        const auto& t = th();
+        const float w = (float) getWidth() / (float) names.size();
+        for (int i = 0; i < names.size(); ++i)
         {
             auto r = Rectangle<float> (i * w, 0, w, (float) getHeight()).reduced (2.0f, 1.0f);
-            const bool on = (i + offset) == current;
-            if (on)
-            {
-                g.setGradientFill (ColourGradient (brand ((float) i / jmax (1, n - 1)), r.getX(), r.getY(),
-                                                   brand ((float) i / jmax (1, n - 1)).darker (0.4f), r.getX(), r.getBottom(), false));
-                g.fillRoundedRectangle (r, 5.0f);
-            }
-            else
-            {
-                g.setColour (col::panel2); g.fillRoundedRectangle (r, 5.0f);
-                g.setColour (i == hover ? col::orange : col::edge); g.drawRoundedRectangle (r, 5.0f, 1.0f);
-            }
-            g.setColour (on ? Colours::black : col::text);
-            g.setFont (font (jmin (12.0f, r.getHeight() * 0.42f)));
-            g.drawFittedText (names[i], r.toNearestInt(), Justification::centred, 1, 0.7f);
+            const bool on = i == current;
+            if (on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getX(), r.getBottom(), false)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
+            else    { g.setColour (t.well); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); g.setColour (t.edge); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f); }
+            g.setColour (on ? Colours::black : t.text); g.setFont (font (11.0f));
+            g.drawText (names[i], r, Justification::centred);
         }
     }
-    void mouseMove (const MouseEvent& e) override { hover = indexAt (e.x); repaint(); }
-    void mouseExit (const MouseEvent&) override   { hover = -1; repaint(); }
     void mouseUp (const MouseEvent& e) override
     {
-        const int idx = indexAt (e.x) + offset;
-        const int value = (allowOff && idx == current) ? 0 : idx;
-        att->setValueAsCompleteGesture ((float) value);
+        att->setValueAsCompleteGesture ((float) jlimit (0, names.size() - 1, (int) (e.x / ((float) getWidth() / (float) names.size()))));
     }
-    int value() const { return current; }
-
 private:
-    int indexAt (int x) const { return jlimit (0, names.size() - 1, (int) (x / ((float) getWidth() / names.size()))); }
-    StringArray names;
-    int offset = 0, current = 0, hover = -1;
-    bool allowOff = false;
+    StringArray names; int current = 0;
     std::unique_ptr<ParameterAttachment> att;
 };
 
 //==============================================================================
-// Großes GR-Meter: Downward (nach unten, Gold->Rot) + Upward (nach oben, Gold)
-class GainReductionMeter : public Component
+// Hilfsfunktionen für Screen-Grafiken
+inline void drawBar (Graphics& g, Rectangle<float> r, float t)
 {
-public:
-    void setValues (float downDb, float upDb, float limitDb)
-    {
-        down = down * 0.55f + downDb * 0.45f; up = up * 0.7f + upDb * 0.3f; lim = limitDb;
-        hold = jmax (down, hold - 0.3f);
-        repaint();
-    }
-    void paint (Graphics& g) override
-    {
-        auto r = getLocalBounds().toFloat();
-        g.setColour (col::dim); g.setFont (font (11.0f));
-        g.drawText ("GAIN REDUCTION", r.removeFromTop (16), Justification::centred);
-        auto txt = r.removeFromBottom (36);
-
-        auto bar = r.reduced (r.getWidth() * 0.30f, 4.0f).withTrimmedLeft (-6);
-        g.setColour (Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (bar.expanded (2), 6.0f);
-        g.setColour (col::panel2); g.fillRoundedRectangle (bar, 5.0f);
-
-        // Null-Linie bei 25 % Höhe: oben Upward (bis +20 dB), unten Downward (bis -40 dB)
-        const float zeroY = bar.getY() + bar.getHeight() * 0.25f;
-        const float upPx = bar.getHeight() * 0.25f / 20.0f, dnPx = bar.getHeight() * 0.75f / 40.0f;
-
-        g.setFont (font (9.0f, false));
-        for (float d : { -10.f, -20.f, -30.f, -40.f, 10.f, 20.f, 0.f })
-        {
-            const float yy = d >= 0 ? zeroY - d * upPx : zeroY - d * dnPx;
-            g.setColour (d == 0 ? col::dim : col::edge);
-            g.drawHorizontalLine ((int) yy, bar.getX(), bar.getRight());
-            g.setColour (col::dim);
-            g.drawText ((d > 0 ? "+" : "") + String ((int) d), Rectangle<float> (bar.getRight() + 3, yy - 6, 26, 12), Justification::left);
-        }
-
-        if (up > 0.05f)
-        {
-            auto ub = Rectangle<float> (bar.getX() + 3, zeroY - jmin (20.0f, up) * upPx, bar.getWidth() - 6, jmin (20.0f, up) * upPx);
-            g.setGradientFill (ColourGradient (col::gold.brighter (0.3f), ub.getX(), ub.getY(), col::gold.darker (0.3f), ub.getX(), ub.getBottom(), false));
-            g.fillRoundedRectangle (ub, 3.0f);
-        }
-        if (down > 0.05f)
-        {
-            auto db = Rectangle<float> (bar.getX() + 3, zeroY, bar.getWidth() - 6, jmin (40.0f, down) * dnPx);
-            ColourGradient gr (col::gold, 0, zeroY, col::red, 0, zeroY + 40.0f * dnPx, false);
-            gr.addColour (0.4, col::orange);
-            g.setGradientFill (gr); g.fillRoundedRectangle (db, 3.0f);
-        }
-        const float hy = zeroY + jmin (40.0f, hold) * dnPx;
-        g.setColour (col::text); g.fillRect (bar.getX() + 2, hy - 1, bar.getWidth() - 4, 2.0f);
-
-        g.setColour (col::text); g.setFont (font (16.0f));
-        g.drawText ("-" + String (down, 1), txt.removeFromTop (20), Justification::centred);
-        g.setColour (col::gold); g.setFont (font (11.0f, false));
-        g.drawText ("UP +" + String (up, 1) + (lim > 0.1f ? "   LIM " + String (lim, 1) : String()), txt, Justification::centred);
-    }
-private:
-    float down = 0, up = 0, hold = 0, lim = 0;
-};
-
-// Kleiner horizontaler Balken (z. B. De-Esser-Arbeit, Ducking)
-class MiniBar : public Component
+    g.setColour (Colours::white.withAlpha (0.08f)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.setGradientFill (ColourGradient (col::gold, r.getX(), 0, col::red, r.getRight(), 0, false));
+    g.fillRoundedRectangle (r.withWidth (r.getWidth() * jlimit (0.0f, 1.0f, t)), r.getHeight() * 0.5f);
+}
+inline void screenText (Graphics& g, Rectangle<float> r, const String& s, Justification j, float size = 9.5f, Colour c = col::sDim)
 {
-public:
-    MiniBar (const String& t, float maxValue) : title (t), maxV (maxValue) {}
-    void setValue (float v) { value = value * 0.6f + v * 0.4f; repaint(); }
-    void paint (Graphics& g) override
-    {
-        auto r = getLocalBounds().toFloat();
-        g.setColour (col::dim); g.setFont (font (10.0f));
-        g.drawText (title, r.removeFromLeft (r.getWidth() * 0.32f), Justification::centredLeft);
-        auto bar = r.reduced (0, r.getHeight() * 0.3f);
-        g.setColour (col::panel2); g.fillRoundedRectangle (bar, 3.0f);
-        const float t = jlimit (0.0f, 1.0f, value / maxV);
-        g.setGradientFill (ColourGradient (col::gold, bar.getX(), 0, col::red, bar.getRight(), 0, false));
-        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * t), 3.0f);
-    }
-private:
-    String title; float maxV = 1, value = 0;
-};
+    g.setColour (c); g.setFont (font (size, false)); g.drawText (s, r, j);
+}
 
-// De-Harsh: 24-Band-Anzeige der aktuellen Resonanz-Absenkungen
-class HarshDisplay : public Component
+// Glatte Kurve aus Werten (0..1)
+inline Path smoothCurve (const float* v, int n, Rectangle<float> r, bool closed)
 {
-public:
-    void setCuts (const float* c, int n) { for (int i = 0; i < jmin (n, 24); ++i) cuts[(size_t) i] = cuts[(size_t) i] * 0.5f + c[i] * 0.5f; repaint(); }
-    void paint (Graphics& g) override
+    Path p;
+    auto pt = [&] (int i) { return Point<float> (r.getX() + r.getWidth() * i / (float) (n - 1), r.getBottom() - r.getHeight() * jlimit (0.0f, 1.0f, v[i])); };
+    if (closed) { p.startNewSubPath (r.getX(), r.getBottom()); p.lineTo (pt (0)); }
+    else p.startNewSubPath (pt (0));
+    for (int i = 1; i < n; ++i)
     {
-        auto r = getLocalBounds().toFloat();
-        g.setColour (Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r, 6.0f);
-        auto labels = r.removeFromBottom (13);
-        auto area = r.reduced (6, 5);
-        const float w = area.getWidth() / 24.0f;
-        for (int i = 0; i < 24; ++i)
-        {
-            const float t = jlimit (0.0f, 1.0f, cuts[(size_t) i] / 12.0f);
-            auto b = Rectangle<float> (area.getX() + i * w + 1, area.getY(), w - 2, area.getHeight() * t);
-            g.setColour (col::edge); g.fillRect (area.getX() + i * w + 1, area.getY(), w - 2, 1.5f);
-            if (t > 0.01f) { g.setColour (brand (0.3f + 0.7f * t)); g.fillRoundedRectangle (b, 1.5f); }
-        }
-        g.setColour (col::dim); g.setFont (font (9.0f, false));
-        g.drawText ("1.2k", labels.withTrimmedLeft (6), Justification::centredLeft);
-        g.drawText ("4k", labels, Justification::centred);
-        g.drawText ("14k", labels.withTrimmedRight (6), Justification::centredRight);
+        const auto a = pt (i - 1), b = pt (i);
+        const float mx = (a.x + b.x) * 0.5f;
+        p.cubicTo (mx, a.y, mx, b.y, b.x, b.y);
     }
-private:
-    std::array<float, 24> cuts {};
-};
-
-// Delay: animierte Echo-Taps (Abstand = Notenwert, Höhe = Feedback)
-class DelayDisplay : public Component
-{
-public:
-    void setState (bool isOn, float fb, float level, float duck) { on = isOn; feedback = fb; lvl = lvl * 0.7f + level * 0.3f; duckDb = duck; phase += 0.04f; repaint(); }
-    void paint (Graphics& g) override
-    {
-        auto r = getLocalBounds().toFloat();
-        g.setColour (Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r, 6.0f);
-        auto a = r.reduced (8, 6);
-        const int taps = 7;
-        for (int i = 0; i < taps; ++i)
-        {
-            const float amp = std::pow (jmax (0.05f, feedback * 0.9f), (float) i) * (on ? 1.0f : 0.25f);
-            const float x = a.getX() + a.getWidth() * (i + 0.5f) / taps;
-            const float h = a.getHeight() * amp * (0.75f + 0.25f * jlimit (0.0f, 1.0f, lvl * 20.0f));
-            g.setColour (brand ((float) i / taps).withAlpha (on ? 0.95f : 0.3f));
-            g.fillRoundedRectangle (x - 3, a.getBottom() - h, 6, h, 2.0f);
-        }
-        if (on && duckDb > 0.5f)
-        {
-            g.setColour (col::text.withAlpha (0.7f)); g.setFont (font (9.0f, false));
-            g.drawText ("DUCK -" + String (duckDb, 0) + " dB", r.reduced (6, 3), Justification::topRight);
-        }
-    }
-private:
-    bool on = false; float feedback = 0, lvl = 0, duckDb = 0, phase = 0;
-};
-
-// Reverb: Abklingkurve, Breite = Size, Füllung = aktueller Pegel
-class ReverbDisplay : public Component
-{
-public:
-    void setState (bool isOn, float size, float level, float duck) { on = isOn; sz = size; lvl = lvl * 0.7f + level * 0.3f; duckDb = duck; repaint(); }
-    void paint (Graphics& g) override
-    {
-        auto r = getLocalBounds().toFloat();
-        g.setColour (Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r, 6.0f);
-        auto a = r.reduced (8, 6);
-        Path p; p.startNewSubPath (a.getX(), a.getBottom());
-        const float len = 0.35f + 0.65f * sz;
-        for (int i = 0; i <= 60; ++i)
-        {
-            const float t = i / 60.0f;
-            const float y = std::exp (-t / (0.18f * len)) * (0.6f + 0.4f * jlimit (0.0f, 1.0f, lvl * 30.0f));
-            p.lineTo (a.getX() + t * a.getWidth(), a.getBottom() - y * a.getHeight());
-        }
-        p.lineTo (a.getRight(), a.getBottom()); p.closeSubPath();
-        g.setGradientFill (ColourGradient (col::gold.withAlpha (on ? 0.85f : 0.2f), a.getX(), a.getY(),
-                                           col::red.withAlpha (on ? 0.15f : 0.05f), a.getRight(), a.getBottom(), false));
-        g.fillPath (p);
-        if (on && duckDb > 0.5f)
-        {
-            g.setColour (col::text.withAlpha (0.7f)); g.setFont (font (9.0f, false));
-            g.drawText ("DUCK -" + String (duckDb, 0) + " dB", r.reduced (6, 3), Justification::topRight);
-        }
-    }
-private:
-    bool on = false; float sz = 0.5f, lvl = 0, duckDb = 0;
-};
-
-// Kleiner Pegelmesser IN/OUT
-class LevelMeter : public Component
-{
-public:
-    explicit LevelMeter (const String& t) : title (t) {}
-    void setPeak (float lin) { const float db = Decibels::gainToDecibels (lin, -60.0f); level = jmax (db, level - 1.2f); repaint(); }
-    void paint (Graphics& g) override
-    {
-        auto r = getLocalBounds().toFloat();
-        g.setColour (col::dim); g.setFont (font (9.0f));
-        g.drawText (title, r.removeFromBottom (12), Justification::centred);
-        auto bar = r.reduced (r.getWidth() * 0.3f, 0);
-        g.setColour (col::panel2); g.fillRoundedRectangle (bar, 2.0f);
-        const float t = jlimit (0.0f, 1.0f, (level + 60.0f) / 60.0f);
-        auto f = bar.withTop (bar.getBottom() - bar.getHeight() * t);
-        g.setGradientFill (ColourGradient (col::red, 0, bar.getY(), col::gold, 0, bar.getBottom(), false));
-        g.fillRoundedRectangle (f, 2.0f);
-    }
-private:
-    String title; float level = -60;
-};
+    if (closed) { p.lineTo (r.getRight(), r.getBottom()); p.closeSubPath(); }
+    return p;
+}
 
 } // namespace kmui

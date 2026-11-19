@@ -1,6 +1,7 @@
 // KieseMusic Vocal Push – DSP-Grundbausteine (JUCE-frei)
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -174,6 +175,38 @@ private:
     std::vector<long long> idx;
     int win = 1, cap = 1, head = 0, tail = 0;
     long long n = 0;
+};
+
+//==============================================================================
+// Weißes Rauschen (xorshift), -1..1
+class Noise
+{
+public:
+    explicit Noise (uint32_t seed = 0x9E3779B9u) : s (seed ? seed : 1u) {}
+    inline double next()
+    {
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        return (double) s / 2147483648.0 - 1.0;
+    }
+    inline double uni() { return 0.5 * (next() + 1.0); }   // 0..1
+private:
+    uint32_t s;
+};
+
+//==============================================================================
+// Linkwitz-Riley-Weiche 4. Ordnung (Summe = Allpass, phasengleich)
+class LR4
+{
+public:
+    void set (double fs, double f) { lp1.lowPass (fs, f); lp2.lowPass (fs, f); hp1.highPass (fs, f); hp2.highPass (fs, f); }
+    void reset() { lp1.reset(); lp2.reset(); hp1.reset(); hp2.reset(); }
+    inline void split (double x, int ch, double& lo, double& hi)
+    {
+        lo = lp2.process (lp1.process (x, ch), ch);
+        hi = hp2.process (hp1.process (x, ch), ch);
+    }
+private:
+    Biquad lp1, lp2, hp1, hp2;
 };
 
 //==============================================================================
