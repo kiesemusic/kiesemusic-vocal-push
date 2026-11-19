@@ -142,7 +142,7 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        for (auto& l : lines) l.prepare ((int) (0.075 * 1.7 * fs) + 64);
+        for (auto& l : lines) l.prepare ((int) (0.075 * 1.7 * fs) + (int) (0.004 * fs) + 64);
         for (auto& a : ap) a.prepare ((int) (0.02 * fs));
         pre.prepare ((int) (0.06 * fs));
         inHP.highPass (fs, 200.0);
@@ -172,8 +172,9 @@ public:
     }
 
     // Freie Konfiguration (z. B. für LOFI-Räume, Chor, Reverse Hall)
-    void configureCustom (double sizeScale, double rt, double dampHz, double preMs, double diffusion = 0.6, double apScale = 1.0)
+    void configureCustom (double sizeScale, double rt, double dampHz, double preMs, double diffusion = 0.6, double apScale = 1.0, double modMs = 0.3)
     {
+        modDepthMs = modMs;
         static const double base[N] = { 29.7, 37.1, 41.1, 43.7, 53.0, 59.9, 67.7, 73.1 };
         sizeScale = std::min (sizeScale, 1.7);
         for (int i = 0; i < N; ++i)
@@ -203,7 +204,7 @@ public:
         }
 
         modPh += 0.7 / fs; modPh -= std::floor (modPh);
-        const double mod = 0.0003 * fs * std::sin (2 * kPi * modPh);
+        const double mod = modDepthMs * 0.001 * fs * std::sin (2 * kPi * modPh);
 
         std::array<double, N> y {};
         double sum = 0.0;
@@ -235,7 +236,7 @@ public:
     double duckDb() const { return ducker.reductionDb(); }
 
 private:
-    double fs = 48000, applied = -1, dampC = 0.5, preSamples = 1, apG = 0.6, modPh = 0, level = 0;
+    double fs = 48000, applied = -1, dampC = 0.5, preSamples = 1, apG = 0.6, modPh = 0, level = 0, modDepthMs = 0.3;
     int type = -1;
     std::array<DelayLine, N> lines;
     std::array<DelayLine, 4> ap;

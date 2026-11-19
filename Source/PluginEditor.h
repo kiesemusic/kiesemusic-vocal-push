@@ -4,18 +4,18 @@
 #include "KMGui.h"
 
 //==============================================================================
-// Großes GR-Meter (Downward nach unten, Upward nach oben) + IN/OUT
 class MainMeters : public juce::Component
 {
 public:
-    void setValues (float downDb, float upDb, float limitDb, float inPk, float outPk);
+    bool setValues (float downDb, float upDb, float limitDb, float inPk, float outPk);   // true = neu zeichnen
     void paint (juce::Graphics&) override;
 private:
     float down = 0, up = 0, hold = 0, lim = 0, in = -60, out = -60;
+    float pDown = -1, pUp = -1, pIn = -1, pOut = -1, pHold = -1;
 };
 
 //==============================================================================
-// Seite 1: komplette Kette in Signalfluss-Reihenfolge
+// Seite 1: MAIN | CLEAN UP | COLOR | SPACE
 class ChainPage : public juce::Component
 {
 public:
@@ -25,40 +25,44 @@ public:
     void tick (float phase);
 
 private:
-    KMVocalPushProcessor& proc;
+    void renderStatic (juce::Graphics&);
+    void dim (std::initializer_list<juce::Component*>, bool on);
 
+    KMVocalPushProcessor& proc;
+    kmui::BackgroundCache cache;
+
+    // MAIN
+    kmui::Knob push, gain, tone, body, mix;
+    kmui::Toggle limiter;
+    MainMeters meters;
     // CLEAN UP
     kmui::PowerButton cleanPower;
     kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, harshScreen { "DE-HARSH  1k - 15k" }, dereverbScreen { "DE-REVERB" };
     kmui::Fader lift, tame;
     kmui::Knob deess, deharsh, dereverb;
-    // MAIN
-    kmui::Knob push, gain, tone, body, mix;
-    kmui::Toggle limiter;
-    MainMeters meters;
     // COLOR
-    kmui::PowerButton colorPower;
+    kmui::PowerButton satPower, lofiPower, dblPower;
     kmui::CarouselScreen satScreen, lofiScreen;
     kmui::Knob satAmt, lofiAmt, width;
     // SPACE
     kmui::PowerButton spacePower;
     kmui::Toggle dlyOn, revOn;
-    kmui::CarouselScreen dlyScreen, revScreen;
+    kmui::VisualScreen dlyScreen { "" }, revScreen { "" };
+    kmui::TileSelector dlyTypes, revTypes;
     kmui::Choice dlyDiv;
     kmui::Knob dlyFb, dlyMix, dlyDuck, dlyWidth, revSize, revMix, revDuck;
-    kmui::VisualScreen dlyDuckScreen { "DUCKING" }, revDuckScreen { "DUCKING" };
 
     std::array<float, 140> riderHist {};
     int riderPos = 0;
     std::array<float, km::DeHarsh::kBands> harsh {};
-    float deessV = 0, dereverbV = 0, satV = 0, lofiV = 0, dlyV = 0, dlyDuckV = 0, revV = 0, revDuckV = 0, ph = 0;
+    float deessV = 0, dereverbV = 0, satV = 0, lofiV = 0, dlyV = 0, dlyDuckV = 0, revV = 0, revDuckV = 0;
+    float pRider = 1e9f, pHarsh = 1e9f, pDeess = 1e9f, pDerev = 1e9f, pSat = 1e9f, pLofi = 1e9f, pDly = 1e9f, pRev = 1e9f;
 
-    juce::Rectangle<int> cardDyn, cardRes, cardMain, cardColor, cardDly, cardRev;
-    void dim (std::initializer_list<juce::Component*>, bool on);
+    juce::Rectangle<int> cardMain, cardDyn, cardRes, cardColor, cardDly, cardRev;
+    juce::Rectangle<int> boxSat, boxLofi, boxDbl;
 };
 
 //==============================================================================
-// Seite 2: CREATIVE
 class CreativePage : public juce::Component
 {
 public:
@@ -68,7 +72,9 @@ public:
     void tick (float phase);
 
 private:
+    void renderStatic (juce::Graphics&);
     KMVocalPushProcessor& proc;
+    kmui::BackgroundCache cache;
     struct Card
     {
         juce::String title, text;
@@ -76,11 +82,10 @@ private:
         std::unique_ptr<kmui::Fader> fader;
         juce::Rectangle<int> bounds;
     };
-    std::array<Card, 6> cards;
+    std::array<Card, km::cfCount> cards;
     kmui::Segments revDiv;
-    std::array<float, 6> lv {};
-    float freezeHold = 0, ph = 0, pitch = 0;
-    int latencyMs = 0;
+    std::array<float, km::cfCount> lv {};
+    float ph = 0;
 };
 
 //==============================================================================
@@ -120,6 +125,7 @@ private:
 
         KMVocalPushProcessor& proc;
         kmui::LookAndFeel& lnf;
+        kmui::BackgroundCache cache;
         juce::Image logo;
         ChainPage chain;
         CreativePage creative;

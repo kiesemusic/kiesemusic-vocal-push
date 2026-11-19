@@ -57,6 +57,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     bl (pid::colorOn, "Color On", true);
     ch (pid::satType, "Saturation Type", choices::sat, 0);
     fl (pid::satAmt,  "Saturation", 0, 100, 0, pct);
+    bl (pid::satOn,   "Saturation On", true);
+    bl (pid::lofiOn,  "Lofi On", false);
+    bl (pid::dblOn,   "Doubler On", true);
     ch (pid::lofiType,"Lofi Type", choices::lofi, 0);
     fl (pid::lofiAmt, "Lofi Amount", 0, 100, 70, pct);
     fl (pid::width,   "Doubler", 0, 100, 0, pct);
@@ -75,13 +78,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::revMix,  "Reverb Mix", 0, 100, 20, pct);
     fl (pid::revDuck, "Reverb Ducking", 0, 100, 50, pct);
     // CREATIVE
-    fl (pid::cSub,     "Wide Sub-Octave", 0, 100, 0, pct);
-    fl (pid::cChoir,   "Kinderchor", 0, 100, 0, pct);
-    fl (pid::cBreath,  "Breathing Stereo", 0, 100, 0, pct);
-    fl (pid::cFreeze,  "Spectral Freeze", 0, 100, 0, pct);
-    fl (pid::cReverse, "Reverse Hall", 0, 100, 0, pct);
-    ch (pid::cRevDiv,  "Reverse Hall Length", choices::revDiv, 1);
-    fl (pid::cStadium, "Stadium Chant", 0, 100, 0, pct);
+    const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Whisper Double", "Hum Pad", "Stadium Chant", "Infinite Pad", "Shimmer Reverb", "Reverse Delay" };
+    for (int i = 0; i < km::cfCount; ++i) fl (pid::creative[i], cNames[i], 0, 100, 0, pct);
+    ch (pid::cRevDiv,  "Reverse Delay Length", choices::revDiv, 1);
     ignoreUnused (bip);
     return L;
 }
@@ -132,6 +131,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.push = get (pid::push) / 100.0f;   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
     p.body = get (pid::body) / 100.0f;   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
     p.cleanOn = get (pid::cleanOn) > 0.5f; p.colorOn = get (pid::colorOn) > 0.5f; p.spaceOn = get (pid::spaceOn) > 0.5f;
+    p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
     p.lift = get (pid::lift) / 100.0f;   p.tame = get (pid::tame) / 100.0f;
     p.deess = get (pid::deess) / 100.0f; p.deharsh = get (pid::deharsh) / 100.0f; p.dereverb = get (pid::dereverb) / 100.0f;
     p.satType = (int) get (pid::satType); p.satAmt = get (pid::satAmt) / 100.0f;
@@ -141,9 +141,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.dlyWidth = get (pid::dlyWidth) / 50.0f;
     p.revOn = get (pid::revOn) > 0.5f; p.revType = (int) get (pid::revType); p.revSize = get (pid::revSize) / 100.0f;
     p.revMix = get (pid::revMix) / 100.0f; p.revDuck = get (pid::revDuck) / 100.0f;
-    p.creative.sub = get (pid::cSub) / 100.0f;       p.creative.choir = get (pid::cChoir) / 100.0f;
-    p.creative.breath = get (pid::cBreath) / 100.0f; p.creative.freeze = get (pid::cFreeze) / 100.0f;
-    p.creative.reverse = get (pid::cReverse) / 100.0f; p.creative.stadium = get (pid::cStadium) / 100.0f;
+    for (int i = 0; i < km::cfCount; ++i) p.creative.level[(size_t) i] = get (pid::creative[i]) / 100.0f;
     p.creative.reverseDiv = (int) get (pid::cRevDiv); p.creative.bpm = bpm;
     p.bpm = bpm;
     core.setParams (p);
@@ -170,9 +168,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     meters.limit = m.limitDb; meters.sat = m.satActivity; meters.lofi = m.lofiLevel;
     meters.dly = m.dlyLevel; meters.dlyDuck = m.dlyDuckDb; meters.rev = m.revLevel; meters.revDuck = m.revDuckDb;
     meters.inPeak = m.inPeak; meters.outPeak = m.outPeak; meters.bpm = (float) bpm;
-    meters.cSub = m.creative.sub; meters.cChoir = m.creative.choir; meters.cBreath = m.creative.breath;
-    meters.cFreeze = m.creative.freeze; meters.cFreezeHold = m.creative.freezeHold; meters.cReverse = m.creative.reverse;
-    meters.cStadium = m.creative.stadium; meters.pitch = m.creative.pitch;
+    for (int i = 0; i < km::cfCount; ++i) meters.creative[(size_t) i] = m.creative.level[(size_t) i];
+    meters.pitch = m.creative.pitch;
     meters.latencyMs = roundToInt (1000.0 * totalLatency() / baseRate);
     for (size_t b = 0; b < m.harshCuts.size(); ++b) meters.harsh[b] = m.harshCuts[b];
 }
@@ -193,46 +190,49 @@ const std::vector<KMVocalPushProcessor::Preset>& KMVocalPushProcessor::factoryPr
                                          { revOn, 1 }, { revType, 1 }, { revMix, 15 }, { revDuck, 50 } } },
         { "Male Warm Ballad", "MALE",  { { push, 45 }, { tone, -40 }, { body, 35 }, { lift, 30 }, { deess, 25 }, { deharsh, 20 }, { satType, 1 }, { satAmt, 10 },
                                          { revOn, 1 }, { revType, 2 }, { revSize, 60 }, { revMix, 22 }, { revDuck, 40 } } },
-        { "Male Pop Wide Octave", "MALE", { { push, 65 }, { tone, 45 }, { body, -20 }, { lift, 40 }, { tame, 35 }, { deess, 40 }, { deharsh, 40 }, { cSub, 45 }, { cBreath, 20 },
+        { "Male Pop Warm Octave", "MALE", { { push, 65 }, { tone, 45 }, { body, -20 }, { lift, 40 }, { tame, 35 }, { deess, 40 }, { deharsh, 40 }, { cOctave, 45 }, { cWhisper, 20 },
                                             { revOn, 1 }, { revType, 1 }, { revMix, 14 }, { revDuck, 55 } } },
 
         // --- FEMALE
         { "Female Pop Air", "FEMALE",  { { push, 62 }, { tone, 80 }, { body, -15 }, { lift, 45 }, { tame, 40 }, { deess, 55 }, { deharsh, 50 }, { width, 15 },
-                                         { satType, 4 }, { satAmt, 20 }, { cBreath, 30 },
+                                         { satType, 4 }, { satAmt, 20 }, { cWhisper, 30 },
                                          { dlyOn, 1 }, { dlyType, 1 }, { dlyDiv, 6 }, { dlyFb, 25 }, { dlyMix, 14 }, { dlyDuck, 70 },
                                          { revOn, 1 }, { revType, 1 }, { revMix, 18 }, { revDuck, 55 } } },
         { "Female Rock Belt", "FEMALE", { { push, 78 }, { gain, 2 }, { tone, 30 }, { body, -10 }, { tame, 45 }, { deess, 50 }, { deharsh, 60 },
                                           { satType, 0 }, { satAmt, 12 }, { revOn, 1 }, { revType, 3 }, { revMix, 12 }, { revDuck, 60 } } },
-        { "Female Soft Intimate", "FEMALE", { { push, 40 }, { tone, -25 }, { body, 15 }, { lift, 50 }, { deess, 45 }, { deharsh, 35 }, { mix, 70 }, { cBreath, 35 },
+        { "Female Soft Intimate", "FEMALE", { { push, 40 }, { tone, -25 }, { body, 15 }, { lift, 50 }, { deess, 45 }, { deharsh, 35 }, { mix, 70 }, { cWhisper, 35 },
                                               { revOn, 1 }, { revType, 0 }, { revSize, 40 }, { revMix, 15 }, { revDuck, 30 } } },
 
         // --- METAL / HEAVY
         { "Metal Scream - Slam It", "METAL", { { push, 100 }, { gain, 3 }, { tone, 20 }, { body, 35 }, { tame, 50 }, { deharsh, 70 }, { deess, 20 }, { dereverb, 30 },
                                                { satType, 3 }, { satAmt, 25 }, { revOn, 1 }, { revType, 2 }, { revMix, 10 }, { revDuck, 80 } } },
         { "Metalcore Clean Chorus Huge", "METAL", { { push, 88 }, { gain, 2 }, { tone, 55 }, { body, 15 }, { lift, 50 }, { tame, 45 }, { deess, 45 }, { deharsh, 60 }, { width, 30 },
-                                                    { cSub, 30 }, { cStadium, 20 },
+                                                    { cOctave, 30 }, { cStadium, 20 },
                                                     { dlyOn, 1 }, { dlyType, 2 }, { dlyDiv, 3 }, { dlyFb, 25 }, { dlyMix, 12 }, { dlyDuck, 80 }, { dlyWidth, 90 },
                                                     { revOn, 1 }, { revType, 2 }, { revSize, 65 }, { revMix, 18 }, { revDuck, 70 } } },
         { "Core Gang Shouts", "METAL", { { push, 95 }, { tone, 10 }, { body, 30 }, { satType, 3 }, { satAmt, 35 }, { width, 70 }, { deharsh, 50 }, { cStadium, 40 },
                                          { revOn, 1 }, { revType, 3 }, { revMix, 20 }, { revDuck, 30 } } },
-        { "Haunted Radio Intro", "METAL", { { push, 75 }, { lofiType, 3 }, { lofiAmt, 65 }, { cFreeze, 25 } } },
-        { "Distant Void Bridge", "METAL", { { push, 70 }, { lofiType, 4 }, { lofiAmt, 70 }, { cReverse, 40 }, { cRevDiv, 1 } } },
-        { "Comms Breakdown Callout", "METAL", { { push, 90 }, { lofiType, 5 }, { lofiAmt, 70 }, { tame, 40 } } },
+        { "Haunted Radio Intro", "METAL", { { push, 75 }, { lofiOn, 1 }, { lofiType, 2 }, { lofiAmt, 65 }, { cPad, 25 } } },
+        { "Distant Void Bridge", "METAL", { { push, 70 }, { lofiOn, 1 }, { lofiType, 3 }, { lofiAmt, 70 }, { cRevDelay, 40 }, { cRevDiv, 1 } } },
+        { "Comms Breakdown Callout", "METAL", { { push, 90 }, { lofiOn, 1 }, { lofiType, 4 }, { lofiAmt, 70 }, { tame, 40 } } },
 
         // --- RAP / URBAN
         { "Rap Upfront Dry", "RAP", { { push, 80 }, { gain, 2 }, { tone, 40 }, { body, 30 }, { lift, 50 }, { tame, 50 }, { deess, 45 }, { deharsh, 35 }, { dereverb, 40 } } },
-        { "Trap Adlibs", "RAP",     { { push, 85 }, { tone, 60 }, { width, 50 }, { lofiType, 2 }, { lofiAmt, 30 },
+        { "Trap Adlibs", "RAP",     { { push, 85 }, { tone, 60 }, { width, 50 }, { lofiOn, 1 }, { lofiType, 1 }, { lofiAmt, 30 },
                                       { dlyOn, 1 }, { dlyType, 1 }, { dlyDiv, 8 }, { dlyFb, 30 }, { dlyMix, 25 }, { dlyDuck, 60 }, { dlyWidth, 100 } } },
 
         // --- CREATIVE
         { "Arena Chant Chorus", "CREATIVE",  { { push, 80 }, { tone, 40 }, { deharsh, 40 }, { cStadium, 55 }, { revOn, 1 }, { revType, 2 }, { revMix, 15 }, { revDuck, 60 } } },
         { "Kids Choir Bridge", "CREATIVE",   { { push, 65 }, { tone, 30 }, { deess, 40 }, { cChoir, 50 }, { revOn, 1 }, { revType, 4 }, { revMix, 18 }, { revDuck, 50 } } },
-        { "Reverse Intro Swell", "CREATIVE", { { push, 60 }, { cReverse, 60 }, { cRevDiv, 0 }, { revOn, 1 }, { revType, 2 }, { revMix, 15 } } },
-        { "Frozen Ambient Ballad", "CREATIVE", { { push, 50 }, { tone, -20 }, { cFreeze, 55 }, { cBreath, 25 }, { revOn, 1 }, { revType, 2 }, { revSize, 70 }, { revMix, 22 }, { revDuck, 50 } } },
-        { "Whisper Air Pop", "CREATIVE",     { { push, 60 }, { tone, 60 }, { deess, 45 }, { cBreath, 50 }, { satType, 4 }, { satAmt, 20 } } },
+        { "Reverse Delay Hook", "CREATIVE", { { push, 60 }, { cRevDelay, 55 }, { cRevDiv, 1 }, { revOn, 1 }, { revType, 2 }, { revMix, 15 } } },
+        { "Shimmer Ballad Bridge", "CREATIVE", { { push, 55 }, { tone, 30 }, { cShimmer, 50 }, { cDouble, 30 } } },
+        { "Humming Choir Pad", "CREATIVE", { { push, 60 }, { cHum, 45 }, { cPad, 25 } } },
+        { "Real Double Lead", "CREATIVE", { { push, 70 }, { tone, 35 }, { cDouble, 55 }, { deess, 40 } } },
+        { "Infinite Ambient Ballad", "CREATIVE", { { push, 50 }, { tone, -20 }, { cPad, 55 }, { cWhisper, 25 }, { revOn, 1 }, { revType, 2 }, { revSize, 70 }, { revMix, 22 }, { revDuck, 50 } } },
+        { "Whisper Air Pop", "CREATIVE",     { { push, 60 }, { tone, 60 }, { deess, 45 }, { cWhisper, 50 }, { satType, 4 }, { satAmt, 20 } } },
         { "Dub Delay Throw", "CREATIVE",     { { push, 65 }, { dlyOn, 1 }, { dlyType, 3 }, { dlyDiv, 4 }, { dlyFb, 70 }, { dlyMix, 35 }, { dlyDuck, 85 }, { dlyWidth, 70 },
                                                { revOn, 1 }, { revType, 1 }, { revMix, 12 } } },
-        { "Telephone Bridge", "CREATIVE",    { { push, 75 }, { lofiType, 1 }, { lofiAmt, 70 }, { revOn, 1 }, { revType, 0 }, { revMix, 10 } } },
+        { "Telephone Bridge", "CREATIVE",    { { push, 75 }, { lofiOn, 1 }, { lofiType, 0 }, { lofiAmt, 70 }, { revOn, 1 }, { revType, 0 }, { revMix, 10 } } },
 
         // --- UTILITY
         { "Parallel Glue", "UTILITY",       { { push, 85 }, { mix, 40 }, { gain, 3 } } },

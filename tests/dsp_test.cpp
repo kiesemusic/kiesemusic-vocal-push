@@ -135,7 +135,7 @@ int main()
     }
     for (int t = 1; t < Lofi::NumTypes; ++t)
     {
-        ChainParams p; p.lofiType = t; p.lofiAmt = 1;
+        ChainParams p; p.lofiOn = true; p.lofiType = t - 1; p.lofiAmt = 1;
         auto b = runCore (p, voice (200, fsCore, 0.4), nC);
         char msg[64]; std::snprintf (msg, sizeof msg, "LOFI-Typ %d stabil (Peak %.2f)", t, peakOf (b.L));
         check (finite (b) && peakOf (b.L) < 4.0, msg);
@@ -154,51 +154,52 @@ int main()
         const size_t a = (size_t) (1.5 * fsPost), len = 16384;
         return dft (b.L, a, len, f, fsPost) + dft (b.R, a, len, f, fsPost);
     };
+    auto fx = [] (int i, float v) { ChainParams p; p.limiter = false; p.creative.level[(size_t) i] = v; return p; };
     {
-        ChainParams p; p.limiter = false; p.creative.sub = 1.0f;
-        auto b = runPost (p, voice (220, fsPost), nP);
-        ChainParams q; q.limiter = false;
-        auto r = runPost (q, voice (220, fsPost), nP);
+        auto b = runPost (fx (cfOctave, 1), voice (220, fsPost), nP);
+        auto r = runPost (fx (cfOctave, 0), voice (220, fsPost), nP);
         const double withSub = layerAt (b, 110), without = layerAt (r, 110);
-        std::printf ("       Sub-Octave: Pegel bei 110 Hz %.1f dB über Original\n", gainToDb (withSub / (without + 1e-9)));
-        check (finite (b) && withSub > without * 10.0, "Wide Sub-Octave erzeugt die tiefe Oktave");
+        const double hiAdd = rmsDb (b.L, nP / 2, nP) - rmsDb (r.L, nP / 2, nP);
+        std::printf ("       Warm Octave: Pegel bei 110 Hz %.1f dB über Original\n", gainToDb (withSub / (without + 1e-9)));
+        check (finite (b) && withSub > without * 10.0 && hiAdd > 0.3, "Warm Octave erzeugt die tiefe Oktave");
     }
     {
         auto sig = [] (int i) { return 0.3 * std::sin (2 * kPi * 196 * i / fsPost) + 0.1 * std::sin (2 * kPi * 588 * i / fsPost); };
-        ChainParams p; p.limiter = false; p.creative.choir = 1.0f; auto b = runPost (p, sig, nP);
-        ChainParams q; q.limiter = false;                          auto r = runPost (q, sig, nP);
+        auto b = runPost (fx (cfChoir, 1), sig, nP); auto r = runPost (fx (cfChoir, 0), sig, nP);
         const double up = layerAt (b, 392), ref = layerAt (r, 392);
         std::printf ("       Kinderchor: Pegel bei 392 Hz %.1f dB über Original\n", gainToDb (up / (ref + 1e-9)));
         check (finite (b) && up > ref * 10.0, "Kinderchor singt eine Oktave höher");
     }
+    for (int i : { (int) cfDouble, (int) cfWhisper, (int) cfStadium, (int) cfHum })
     {
-        ChainParams p; p.limiter = false; p.creative.stadium = 1.0f; p.creative.breath = 1.0f;
-        auto b = runPost (p, voice (180, fsPost), nP);
-        double sd = 0, sm = 0; for (int i = nP / 2; i < nP; ++i) { sd += std::pow (b.L[(size_t) i] - b.R[(size_t) i], 2); sm += std::pow (b.L[(size_t) i] + b.R[(size_t) i], 2); }
-        std::printf ("       Stadium+Breath: Side/Mid = %.2f\n", std::sqrt (sd / sm));
-        check (finite (b) && sd > 0.01 * sm, "Stadium Chant + Breathing stabil und breit");
+        auto b = runPost (fx (i, 1), voice (180, fsPost), nP);
+        auto r = runPost (fx (i, 0), voice (180, fsPost), nP);
+        double sd = 0, sm = 0; for (int k = nP / 2; k < nP; ++k) { sd += std::pow (b.L[(size_t) k] - b.R[(size_t) k], 2); sm += std::pow (b.L[(size_t) k] + b.R[(size_t) k], 2); }
+        double diff = 0; for (int k = nP / 2; k < nP; ++k) diff += std::abs (b.L[(size_t) k] - r.L[(size_t) k]);
+        char msg[96]; std::snprintf (msg, sizeof msg, "Creative %d stabil, hörbar und breit (Side/Mid %.2f)", i, std::sqrt (sd / sm));
+        check (finite (b) && diff > 1.0 && sd > 0.001 * sm, msg);
     }
-    {
-        ChainMeters m; PostChain c; ChainParams p; p.limiter = false; p.creative.freeze = 1.0f;
+    {   // Infinite Pad / Shimmer: langer Ausklang nach Gesangsende
         auto sig = [] (int i) { return i < (int) (1.0 * fsPost) ? 0.3 * std::sin (2 * kPi * 262 * i / fsPost) : 0.0; };
-        auto b = runPost (p, sig, nP, &m, &c);
-        const double tail = rmsDb (b.L, (size_t) (1.3 * fsPost), (size_t) (1.8 * fsPost));
-        std::printf ("       Freeze: Nachklang nach Notenende %.1f dB\n", tail);
-        check (finite (b) && tail > -60.0, "Spectral Freeze friert gehaltenen Vokal ein und schwebt nach");
+        auto pd = runPost (fx (cfPad, 1), sig, (int) (fsPost * 5));
+        const double tail = rmsDb (pd.L, (size_t) (4.0 * fsPost), (size_t) (4.5 * fsPost));
+        std::printf ("       Infinite Pad: 3 s nach Gesangsende %.1f dB\n", tail);
+        check (finite (pd) && tail > -45.0, "Infinite Pad zieht sich sehr lange");
+        auto sh = runPost (fx (cfShimmer, 1), sig, (int) (fsPost * 4));
+        const size_t a0 = (size_t) (2.9 * fsPost);
+        const double oct = dft (sh.L, a0, 16384, 524, fsPost) + dft (sh.L, a0, 16384, 1048, fsPost), fund = dft (sh.L, a0, 16384, 262, fsPost);
+        std::printf ("       Shimmer: Oktaven/Grundton im Ausklang %.1f dB\n", gainToDb (oct / (fund + 1e-9)));
+        check (finite (sh) && oct > fund * 0.2 && peakOf (sh.L) < 3.0, "Shimmer steigt eine Oktave nach oben");
     }
-    {
-        PostChain c; ChainParams p; p.limiter = false; p.creative.reverse = 1.0f; p.creative.reverseDiv = 1; p.creative.bpm = 120; p.bpm = 120;
-        const int onset = (int) (1.0 * fsPost);
-        auto sig = [=] (int i) { return (i >= onset && i < onset + (int) (0.3 * fsPost)) ? 0.4 * std::sin (2 * kPi * 330 * i / fsPost) : 0.0; };
-        ChainMeters m; auto b = runPost (p, sig, (int) (fsPost * 4), &m, &c);
-        const int L = c.latencySamples();
-        const int wordOut = onset + L;
-        const double before = rmsDb (b.L, (size_t) (wordOut - 0.25 * fsPost), (size_t) (wordOut - 0.02 * fsPost));
-        const double early  = rmsDb (b.L, (size_t) (wordOut - 1.2 * fsPost), (size_t) (wordOut - 0.9 * fsPost));
-        std::printf ("       Reverse Hall: Latenz %.0f ms, Swell vor Wort %.1f dB (davor %.1f dB)\n", 1000.0 * L / fsPost, before, early);
-        check (L > (int) (0.5 * fsPost) && before > -45.0 && before > early + 10.0, "Reverse Hall schwillt vor dem Wort an");
-        PostChain c2; ChainParams q; ChainMeters m2; runPost (q, sig, 4096, &m2, &c2);
-        check (c2.latencySamples() < 100, "Ohne Reverse Hall keine Zusatzlatenz");
+    {   // Reverse Delay: Ausgang erst nach dem Wort
+        auto sig = [] (int i) { return (i >= (int) fsPost && i < (int) (1.2 * fsPost)) ? 0.4 * std::sin (2 * kPi * 330 * i / fsPost) : 0.0; };
+        ChainParams p = fx (cfRevDelay, 1); p.creative.reverseDiv = 1; p.creative.bpm = 120;
+        auto b = runPost (p, sig, (int) (fsPost * 3));
+        ChainParams q = fx (cfRevDelay, 0); auto r = runPost (q, sig, (int) (fsPost * 3));
+        double after = 0; for (int k = (int) (1.3 * fsPost); k < (int) (2.2 * fsPost); ++k) after += std::abs (b.L[(size_t) k] - r.L[(size_t) k]);
+        double before = 0; for (int k = 0; k < (int) (0.99 * fsPost); ++k) before += std::abs (b.L[(size_t) k] - r.L[(size_t) k]);
+        std::printf ("       Reverse Delay: Energie nach Wort %.2f, davor %.4f\n", after, before);
+        check (finite (b) && after > 1.0 && before < 1e-3, "Reverse Delay spielt rückwärts nach dem Wort, keine Latenz");
     }
     {
         ChainParams p; p.limiter = false; p.dlyOn = true; p.dlyType = TempoDelay::PingPong; p.dlyMix = 1; p.dlyDuck = 0; p.dlyFb = 0.5f; p.dlyWidth = 0.0f;
@@ -207,7 +208,7 @@ int main()
         check (sd < 1e-3, "Delay-Width 0 = mono");
     }
     {
-        ChainParams p; p.dlyOn = p.revOn = true; p.creative = { 1, 1, 1, 1, 1, 1, 1, 120 };
+        ChainParams p; p.dlyOn = p.revOn = true; p.creative.level.fill (1.0f);
         auto b = runPost (p, voice (200, fsPost, 0.9), nP);
         std::printf ("       Alles an: Peak %.3f\n", peakOf (b.L));
         check (finite (b) && peakOf (b.L) <= dbToGain (-0.5) + 1e-6, "Limiter hält -0,5 dBFS");

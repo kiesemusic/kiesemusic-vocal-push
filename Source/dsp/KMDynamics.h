@@ -18,8 +18,8 @@ public:
         fs = sampleRate;
         fastC = timeCoef (25.0, fs);
         slowC = timeCoef (2000.0, fs);
-        attC  = timeCoef (15.0, fs);
-        relC  = timeCoef (70.0, fs);
+        attC  = timeCoef (10.0, fs);
+        relC  = timeCoef (55.0, fs);
         reset();
     }
     void reset() { pwFast = pwSlow = 1.0e-6; gDb = 0.0; }
@@ -34,8 +34,9 @@ public:
             pwSlow += slowC * (monoIn * monoIn - pwSlow);
             const double ref = gainToDb (std::sqrt (pwSlow));
             const double d = lvl - ref;                         // >0: laute Silbe, <0: leise Silbe
-            if (d < 0.0) target = std::min (-d * 0.9 * lift, 14.0 * lift);
-            else         target = -std::min (d * 0.9 * tame, 14.0 * tame);
+            // kräftiger: bis Faktor 1,6 und max. 20 dB je Richtung
+            if (d < 0.0) target = std::min (-d * 1.6 * lift, 20.0 * lift);
+            else         target = -std::min (d * 1.6 * tame, 20.0 * tame);
         }
         gDb += (std::abs (target) > std::abs (gDb) ? attC : relC) * (target - gDb);
         return dbToGain (gDb);
@@ -131,6 +132,7 @@ public:
 
     inline void process (double& l, double& r, int numCh, double amount)
     {
+        if (amount <= 0.001 && ! active) return;            // aus: kein CPU-Verbrauch
         const double m = (numCh > 1) ? 0.5 * (l + r) : l;
         for (int b = 0; b < kBands; ++b)
         {

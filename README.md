@@ -1,38 +1,17 @@
-# KieseMusic Vocal Push v3
+# KieseMusic Vocal Push v4
 
-Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung.
+Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung. Design: „Studio Glass“ mit Dark- und Light-Mode.
 
-## Seite VOCAL CHAIN (alle Module, Signalfluss von links nach rechts)
+## Seite VOCAL CHAIN
+**MAIN** – PUSH (Upward- und Downward-Kompression mit Lookahead) · GAIN · TONE · BODY (bipolar) · MIX · LIMITER · GR-Meter · IN/OUT
+**CLEAN UP** – Input Rider (Lift Quiet / Tame Loud) · De-Esser · De-Harsh (40 Bänder) · De-Reverb
+**COLOR** – SATURATION (Tape, Tube, Console, Crunch, Pop Edge), LOFI (Phone, Radio, Haunted Radio, Distant Void, Comms) und DOUBLER, jeweils in einem eigenen Kästchen mit An/Aus
+**SPACE** – Delay (6 Typen als Kacheln, tempo-synchron, Feedback/Mix/Ducking/Width) · Reverb (5 Typen als Kacheln, Size/Mix/Ducking)
 
-**CLEAN UP** (mit Power-Schalter)
-- **Input Rider** mit zwei Fadern: *Lift Quiet Syllables* macht leise Silben lauter, *Tame Loud Syllables* macht laute Silben leiser. Eine Live-Kurve zeigt den Rider.
-- **De-Esser**: dynamisches High-Shelf, mit Arbeitsanzeige
-- **De-Harsh**: dynamischer Resonanz-Unterdrücker mit 40 Bändern (1–15 kHz), bis -18 dB
-- **De-Reverb**: nimmt Raumklang heraus. Arbeitet in 4 Bändern und kürzt die Ausklänge, der Direktschall bleibt.
+Die Werte stehen dezent im Knob und werden beim Bewegen oder Überfahren hervorgehoben. Doppelklick setzt den Standardwert.
 
-**MAIN**
-- **PUSH**: Upward- und Downward-Kompression mit Lookahead, verzerrungsfrei
-- **GAIN** · **TONE** (Warm bis Air) · **BODY** (-100 = Boxiness/Dröhnen raus, +100 = Fülle) · **MIX** · **LIMITER**
-- GR-Meter (Upward und Downward), IN/OUT
-
-**COLOR** (mit Power-Schalter)
-- **Saturation**: Tape · Tube · Console · Crunch · Pop Edge (moderne Pop-Schärfe)
-- **LOFI**: Phone · Radio · Haunted Radio · Distant Void · Comms (Funk mit Squelch am Phrasenende)
-- **Doubler**
-
-**SPACE** (mit Power-Schalter)
-- **Delay**: Stereo · Ping-Pong · Wide · Dub · Tape · Slapback. Synchron zum Tempo, mit Feedback, Mix, Ducking und Width.
-- **Reverb**: Room · Plate · Hall · Chamber · Cathedral, mit Size, Mix und Ducking
-
-## Seite CREATIVE (alle Fader starten auf 0)
-- **Wide Sub-Octave**: eine Oktave tiefer, die Formanten bleiben (PSOLA). Breit verteilt, Filter 200 Hz – 4,5 kHz.
-- **Kinderchor**: 6 Stimmen eine Oktave höher, die Formanten werden nur leicht angehoben. Jede Stimme glättet ihre Tonhöhe selbst und folgt so nicht jedem Wackler.
-- **Breathing Stereo**: der Hauchanteil der Stimme wird spektral nachgebildet und breit verteilt
-- **Spectral Freeze**: gehaltene Vokale werden automatisch eingefroren und schweben weiter
-- **Reverse Hall**: Rückwärtshall, der zum Wortanfang endet (1/2, 1/4, 1/8). Latenz entsteht nur, wenn er aktiv ist.
-- **Stadium Chant**: 16 Stimmen in Unisono und eine Oktave tiefer, mit Stadion-Raum
-
-Light-/Dark-Mode über das Symbol oben rechts. Das Fenster ist frei skalierbar. 27 Factory-Presets und eigene Presets (SAVE).
+## Seite CREATIVE (alle Fader starten auf 0, keine Zusatzlatenz)
+Warm Octave · Double Tracks · Kinderchor · Whisper Double · Hum Pad · Stadium Chant · Infinite Pad · Shimmer Reverb · Reverse Delay (1/2, 1/4, 1/8)
 
 ## Bauen ohne eigene Entwicklungsumgebung (GitHub, kostenlos)
 

@@ -5,7 +5,7 @@
 //      │   ─ [COLOR: TONE ─ BODY ─ SAT ─ LOFI ─ DOUBLER] ──────────────────────────────┐
 //      └──────────────── Dry (latenzausgeglichen) ─────────────────────────── MIX ─────┘
 // POST (Basis-Samplerate):
-//  ─ CREATIVE (Layer + Reverse-Hall-Lookahead) ─ [SPACE: Delay ┬ Reverb, Ducking] ─ Limiter ─ OUT
+//  ─ CREATIVE (Layer) ─ [SPACE: Delay ┬ Reverb, Ducking] ─ Limiter ─ OUT
 #pragma once
 #include "KMDynamics.h"
 #include "KMColor.h"
@@ -18,10 +18,10 @@ struct ChainParams
 {
     float push = 0.5f, gainDb = 0.0f, tone = 0.0f, body = 0.0f, mix = 1.0f;
     float lift = 0.0f, tame = 0.0f;
-    bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true;
+    bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
     float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f;
     int   satType = 0;  float satAmt = 0.0f;
-    int   lofiType = 0; float lofiAmt = 0.7f;
+    int   lofiType = 0; float lofiAmt = 0.7f;   // lofiType: 0 = PHONE ... 4 = COMMS
     float width = 0.0f;
     bool  dlyOn = false; int dlyType = 0, dlyDiv = 3; float dlyFb = 0.35f, dlyMix = 0.25f, dlyDuck = 0.5f, dlyWidth = 1.0f;
     bool  revOn = false; int revType = 1;             float revSize = 0.5f, revMix = 0.2f, revDuck = 0.5f;
@@ -67,7 +67,7 @@ public:
         numCh = std::min (numCh, 2);
         const auto& p = target;
         if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; snap = false; }
-        tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiType);
+        tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
 
         double inPk = 0;
         for (int i = 0; i < n; ++i)
@@ -103,10 +103,11 @@ public:
             {
                 double cl = body.process (tone.process (l, 0), 0);
                 double cr = numCh > 1 ? body.process (tone.process (r, 1), 1) : cl;
-                cl = sat.process (cl, 0, p.satType, p.satAmt);
-                if (numCh > 1) cr = sat.process (cr, 1, p.satType, p.satAmt);
+                const float sa = p.satOn ? p.satAmt : 0.0f;
+                cl = sat.process (cl, 0, p.satType, sa);
+                if (numCh > 1) cr = sat.process (cr, 1, p.satType, sa);
                 lofi.process (cl, cr, numCh, p.lofiAmt);
-                doubler.process (cl, cr, numCh, p.width);
+                doubler.process (cl, cr, numCh, p.dblOn ? p.width : 0.0f);
                 l += colorK * (cl - l); r += colorK * (cr - r);
             }
             l *= g; r *= g;
@@ -152,9 +153,7 @@ public:
     }
     void reset() { creative.reset(); delay.reset(); reverb.reset(); limiter.reset(); dlyFade = revFade = 0; }
 
-    // Latenz = Limiter + (nur wenn Reverse Hall aktiv) dessen Lookahead
-    int latencySamples() const { return limiter.latencySamples() + creative.currentLookahead(); }
-    int requiredLatency() const { return limiter.latencySamples() + creative.requiredLookahead(); }
+    int latencySamples() const { return limiter.latencySamples(); }
 
     void setParams (const ChainParams& p) { target = p; creative.setParams (p.creative); }
 
