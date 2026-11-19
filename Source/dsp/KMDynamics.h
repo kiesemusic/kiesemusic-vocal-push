@@ -142,6 +142,10 @@ public:
         counter = 0; active = false;
     }
 
+    // Frequenzbereich (Bypass-Schieber links/rechts in der Grafik)
+    void setRange (double loHz, double hiHz) { rangeLo = std::min (loHz, hiHz); rangeHi = std::max (loHz, hiHz); }
+    static double bandFreq (int b, double fs) { const double fHi = std::min (15000.0, 0.42 * fs); return 1000.0 * std::pow (fHi / 1000.0, b / double (kBands - 1)); }
+
     inline void process (double& l, double& r, int numCh, double amount)
     {
         if (amount <= 0.001 && ! active) return;            // aus: kein CPU-Verbrauch
@@ -178,7 +182,11 @@ private:
         for (int b = 0; b < kBands; ++b)
         {
             double target = 0.0;
-            if (amount > 0.001 && db[(size_t) b] > -60.0)
+            // Bandindex-basiert, damit es exakt zu den Schiebern in der Grafik passt
+            const double span = std::log (freq[kBands - 1] / freq[0]) / (kBands - 1);
+            const double bLo = std::log (rangeLo / freq[0]) / span, bHi = std::log (rangeHi / freq[0]) / span;
+            const double inRange = std::clamp (std::min (b - bLo, bHi - b) + 1.0, 0.0, 1.0);
+            if (amount > 0.001 && db[(size_t) b] > -60.0 && inRange > 0.0)
             {
                 double sum = 0.0; int n = 0;
                 for (int j = b - 6; j <= b + 6; ++j)
@@ -186,7 +194,7 @@ private:
                 const double baseline = sum / std::max (1, n);
                 const double excess = db[(size_t) b] - baseline - (5.0 - 4.5 * a);
                 if (excess > 0.0)
-                    target = std::min (excess * (0.7 + 1.6 * a), 4.0 + 14.0 * a);
+                    target = std::min (excess * (0.7 + 1.6 * a), 4.0 + 14.0 * a) * inRange;
             }
             auto& c = cutDb[(size_t) b];
             c += (target > c ? 0.6 : 0.08) * (target - c);
@@ -202,7 +210,7 @@ private:
         active = any;
     }
 
-    double fs = 48000, attC = 0, relC = 0;
+    double fs = 48000, attC = 0, relC = 0, rangeLo = 900.0, rangeHi = 16000.0;
     std::array<double, kBands> freq {}, env {}, cutDb {}, applied {};
     std::array<Biquad, kBands> det, eq;
     int counter = 0;
@@ -300,6 +308,11 @@ public:
         rmsC = timeCoef (10.0, fs);
         attC = timeCoef (kLookaheadMs / 5.0, fs);
         upDispC = timeCoef (80.0, fs);
+        avgC = timeCoef (600.0, fs);               // adaptives Make-up gleitet weich
+        inRmsC = timeCoef (30.0, fs);
+        holdDecay = 1.0 / fs;                     // Referenzpegel fallen ~1 dB pro Sekunde (nur beim Singen)
+        guardAtt = timeCoef (10.0, fs); guardRel = timeCoef (150.0, fs); netLoudC = timeCoef (400.0, fs);
+        tailFastC = timeCoef (15.0, fs); tailSlowC = timeCoef (250.0, fs); tailSmC = timeCoef (120.0, fs);
         reset();
     }
 
@@ -308,6 +321,8 @@ public:
         for (auto& d : delay) d.reset();
         minFilter.reset(); scHP1.reset(); scHP2.reset();
         env = 0.0; pw = 1.0e-9; upDisp = 0.0;
+        avgGr = 0.0; pkRefDb = -10.0; avgInit = false; netLoud = 0.0; inPw = 1.0e-9; inRefDb = -100.0; outRefDb = -100.0; guard = 0.0;
+        tFast = tSlow = 1.0e-9; tail = 0.0; net = 0.0;
     }
 
     int latencySamples() const { return look; }
@@ -323,15 +338,18 @@ public:
         if (2.0 * std::abs (d) <= W) return (1.0 / R - 1.0) * (d + W / 2.0) * (d + W / 2.0) / (2.0 * W);
         return (T + d / R) - xDb;
     }
-    static double upGain (double rmsDb, double push)
+    // refDb: Pegel der lauten Stellen dieser Spur. Angehoben wird nur Material, das höchstens
+    // ~30 dB darunter liegt – Raumanteile, Ausklänge und Rauschen bleiben unberührt.
+    static double upGain (double rmsDb, double push, double refDb = 0.0)
     {
         if (push <= 0.0) return 0.0;
         const double Tu = (-10.0 - 32.0 * push) - 4.0;                 // knapp unter der Downward-Schwelle
         const double Ru = 1.0 + 3.0 * push;
         if (rmsDb >= Tu) return 0.0;
-        const double boost = std::min ((Tu - rmsDb) * (1.0 - 1.0 / Ru), 20.0 * push);
-        const double gate  = clamp01 ((rmsDb + 72.0) / 10.0);           // Rauschen nicht hochziehen
-        return boost * gate;
+        const double boost = std::min ((Tu - rmsDb) * (1.0 - 1.0 / Ru), 12.0 * push);
+        const double gateAbs = clamp01 ((rmsDb + 60.0) / 10.0);
+        const double gateRel = clamp01 ((rmsDb - (refDb - 30.0)) / 10.0);
+        return boost * gateAbs * gateRel;
     }
     static double autoMakeup (double push) { return -1.0 * downGain (-10.0, push); }
 
@@ -343,8 +361,14 @@ public:
         const double pk = std::max (std::abs (sl), std::abs (sr));
         pw += rmsC * (0.5 * (sl * sl + sr * sr) - pw);
 
+        const double m2 = 0.5 * (l * l + (numCh > 1 ? r * r : l * l));
+        inPw += inRmsC * (m2 - inPw);
+        const double inDb = gainToDb (std::sqrt (inPw));
+        const bool singing = inDb > -45.0;
+        if (singing) inRefDb = std::max (inDb, inRefDb - holdDecay); else inRefDb = std::max (inRefDb, inDb);   // in Pausen eingefroren
+
         const double down = downGain (gainToDb (pk), push);
-        const double up   = upGain (gainToDb (std::sqrt (pw)), push);
+        const double up   = upGain (gainToDb (std::sqrt (pw)), push, inRefDb);
         const double target = down + up;
 
         const double held = minFilter.process (target);
@@ -354,18 +378,52 @@ public:
         upDisp += upDispC * (up - upDisp);
         downDisp = std::min (0.0, env - upDisp);
 
-        const double g = dbToGain (env + autoMakeup (push));
+        // ---- Make-up: adaptiv (Mittel der echten Gain Reduction beim Singen), nie mehr als der statische Wert
+        // Make-up passend zum Spitzenpegel DIESER Spur (statt fester -10-dB-Annahme)
+        const double pkDb = gainToDb (pk);
+        pkRefDb = singing ? std::max (pkDb, pkRefDb - holdDecay * 0.5) : std::max (pkRefDb, pkDb);
+        if (! avgInit) { pkRefDb = -10.0; avgInit = true; }
+        const double mkTarget = std::clamp (-downGain (pkRefDb, push) + 3.0 * push, 0.0, autoMakeup (push) + 3.0);
+        avgGr += avgC * (mkTarget - avgGr);
+        const double makeup = avgGr;
+
+        // ---- Anti-Umkipp: leise Passagen dürfen nicht lauter herauskommen als die lauten
+        // netLoud = typische Gesamtverstärkung auf lauten Stellen; leise Stellen werden so begrenzt,
+        // dass ihr Ausgangspegel mindestens 2 dB unter dem der lauten Stellen bleibt.
+        double proposed = env + makeup;
+        if (singing && inDb > inRefDb - 6.0) netLoud += netLoudC * (proposed - netLoud);
+        double over = 0.0;
+        if (singing && inDb < inRefDb - 6.0)
+        {
+            const double cap = (inRefDb + netLoud - 2.0) - inDb;     // maximal erlaubte Verstärkung
+            over = std::max (0.0, proposed - cap);
+        }
+        guard += (over > guard ? guardAtt : guardRel) * (over - guard);
+
+        // ---- Tail Guard (dezent): fallende Phrasenenden nicht hochziehen, max. 4 dB
+        tFast += tailFastC * (m2 - tFast); tSlow += tailSlowC * (m2 - tSlow);
+        const double fall = gainToDb (std::sqrt (tSlow)) - gainToDb (std::sqrt (tFast));         // > 0 wenn der Pegel fällt
+        const double tailTarget = (singing && inDb < inRefDb - 12.0) ? std::clamp ((fall - 4.0) / 10.0, 0.0, 1.0) * 4.0 * push : 0.0;
+        tail += tailSmC * (tailTarget - tail);
+
+        net = proposed - guard - tail;
+        const double g = dbToGain (net);
         delay[0].push (l);
         l = delay[0].readInt (look) * g;
         if (numCh > 1) { delay[1].push (r); r = delay[1].readInt (look) * g; }
     }
 
+    double netDb() const { return net; }          // tatsächliche Gesamtverstärkung inkl. Make-up
+    double dbgMakeup() const { return avgGr; } double dbgGuard() const { return guard; } double dbgTail() const { return tail; } double dbgEnv() const { return env; } double dbgInRef() const { return inRefDb; } double dbgPkRef() const { return pkRefDb; }
     double downDb() const { return -downDisp; }   // positiv
     double upDb()   const { return upDisp; }      // positiv
 
 private:
-    double fs = 48000, rmsC = 0, attC = 0, upDispC = 0;
+    double fs = 48000, rmsC = 0, attC = 0, upDispC = 0, avgC = 0, inRmsC = 0, holdDecay = 0, guardAtt = 0, guardRel = 0;
+    double tailFastC = 0, tailSlowC = 0, tailSmC = 0;
     double env = 0, pw = 1.0e-9, upDisp = 0, downDisp = 0;
+    double avgGr = 0, pkRefDb = -10, netLoud = 0, netLoudC = 0, inPw = 1.0e-9, inRefDb = -100, outRefDb = -100, guard = 0, tFast = 1.0e-9, tSlow = 1.0e-9, tail = 0, net = 0;
+    bool avgInit = false;
     int look = 0;
     std::array<DelayLine, 2> delay;
     SlidingMin minFilter;

@@ -207,13 +207,61 @@ int main()
         std::printf ("       Monster Gang: L -3 HT %.1f dB, R -6 HT %.1f dB (Trennung)\n", gainToDb (l3 / (l6 + 1e-9)), gainToDb (r6 / (r3 + 1e-9)));
         check (finite (b) && l3 > l6 * 3 && r6 > r3 * 3, "Monster Gang: links -3, rechts -6 Halbtöne");
     }
-    for (int i : { (int) cfDouble, (int) cfStadium, (int) cfGrowl, (int) cfVelvet, (int) cfVinyl, (int) cfShimmer })
+    for (int i : { (int) cfDouble, (int) cfStadium, (int) cfVinyl })
     {
         auto b = runPost (fx (i, 1), voice (180, fsPost), nP);
         auto r = runPost (fx (i, 0), voice (180, fsPost), nP);
         double diff = 0; for (int k = nP / 2; k < nP; ++k) diff += std::abs (b.L[(size_t) k] - r.L[(size_t) k]);
         char msg[96]; std::snprintf (msg, sizeof msg, "Creative %d stabil und hörbar", i);
         check (finite (b) && diff > 1.0 && peakOf (b.L) < 4.0, msg);
+    }
+    {   // Kinderchor-Oktavgrenze: hohe Hauptstimme (880 Hz) -> Chor singt Unisono statt +12
+        ChainParams p = fx (cfChoir, 1); p.creative.choirLimitHz = 440.0; p.creative.solo[cfChoir] = true;
+        auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 880 * i / fsPost); }, nP);
+        const size_t a0 = (size_t) (1.5 * fsPost);
+        ChainParams q = p; q.creative.choirLimitHz = 1500.0;
+        auto c2 = runPost (q, [] (int i) { return 0.3 * std::sin (2 * kPi * 880 * i / fsPost); }, nP);
+        const double up = dft (b.L, a0, 16384, 1760, fsPost) + dft (b.R, a0, 16384, 1760, fsPost);
+        const double upRef = dft (c2.L, a0, 16384, 1760, fsPost) + dft (c2.R, a0, 16384, 1760, fsPost);
+        const double u = dft (b.L, a0, 16384, 880, fsPost) + dft (b.R, a0, 16384, 880, fsPost);
+        const double uRef = dft (c2.L, a0, 16384, 880, fsPost) + dft (c2.R, a0, 16384, 880, fsPost);
+        std::printf ("       Kinderchor über der Grenze: +12 %.1f dB, Unisono %+.1f dB gegenüber unterhalb\n", gainToDb (up / (upRef + 1e-9)), gainToDb (u / (uRef + 1e-9)));
+        check (finite (b) && u > uRef * 10.0 && u > up * 5.0, "Kinderchor wechselt über der Grenze eine Oktave nach unten");
+    }
+    {   // Warm Octave Mono vs. Wide
+        ChainParams pm = fx (cfOctave, 1); pm.creative.octaveWide = false;
+        auto bm = runPost (pm, voice (220, fsPost), nP);
+        ChainParams pw2 = fx (cfOctave, 1); pw2.creative.octaveWide = true;
+        auto bw = runPost (pw2, voice (220, fsPost), nP);
+        auto width = [&] (const Buf& b) { double sd = 0, sm = 0; for (int k = nP / 2; k < nP; ++k) { sd += std::pow (b.L[(size_t) k] - b.R[(size_t) k], 2); sm += std::pow (b.L[(size_t) k] + b.R[(size_t) k], 2); } return std::sqrt (sd / sm); };
+        std::printf ("       Warm Octave Breite: Mono %.2f, Wide %.2f\n", width (bm), width (bw));
+        check (width (bw) > width (bm) * 2.0, "Warm Octave: Wide deutlich breiter als Mono");
+    }
+    {   // Pitchdown MAIN: Tonhöhe fällt linear um 5 Halbtöne über 1/4 (0,5 s @120)
+        ChainParams p; p.limiter = false; p.creative.pitchOn = true; p.creative.pitchDub = false; p.creative.pitchTime = 2; p.creative.pitchDepth = 5; p.creative.bpm = 120;
+        auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 440 * i / fsPost); }, nP);
+        const size_t a0 = (size_t) (1.5 * fsPost);
+        const double target = dft (b.L, a0, 16384, 440 * std::pow (2.0, -5 / 12.0), fsPost), orig = dft (b.L, a0, 16384, 440, fsPost);
+        std::printf ("       Pitchdown MAIN: -5 HT %.1f dB über Original\n", gainToDb (target / (orig + 1e-9)));
+        check (finite (b) && target > orig * 5.0, "Pitchdown MAIN zieht die Hauptstimme um 5 Halbtöne herunter");
+        ChainParams q = p; q.creative.pitchDub = true;
+        auto d = runPost (q, [] (int i) { return 0.3 * std::sin (2 * kPi * 440 * i / fsPost); }, nP);
+        const double o2 = dft (d.L, a0, 16384, 440, fsPost), t2 = dft (d.L, a0, 16384, 440 * std::pow (2.0, -5 / 12.0), fsPost);
+        check (o2 > 1000.0 && t2 > o2 * 0.1, "Pitchdown DUB: Hauptstimme bleibt, Drift-Kopie kommt dazu");
+    }
+    {   // Reverse: Atmer (Rauschen) lösen nichts aus
+        PostChain c; ChainParams p = fx (cfReverse, 1); p.creative.reverseDiv = 2; p.creative.bpm = 120;
+        Noise nz (5);
+        const int on = (int) fsPost;
+        auto breath = [&] (int i) { return (i >= on && i < on + (int) (0.3 * fsPost)) ? 0.08 * nz.next() : 0.0; };
+        std::vector<float> L ((size_t) nP), R ((size_t) nP);
+        for (int i = 0; i < nP; ++i) L[(size_t) i] = R[(size_t) i] = (float) breath (i);
+        c.prepare (fsPost); c.setParams (p); ChainMeters m;
+        for (int i = 0; i < nP; i += 256) { float* ch[2] = { L.data() + i, R.data() + i }; c.process (ch, 2, std::min (256, nP - i), m); }
+        const int lat = c.latencySamples();
+        double pre = 0; for (int k = on + lat - (int) (0.4 * fsPost); k < on + lat - 10; ++k) pre += std::abs (L[(size_t) k]);
+        std::printf ("       Reverse bei Atmer: Energie davor %.4f\n", pre);
+        check (pre < 0.05, "Reverse Hall ignoriert Atmer");
     }
     {   // Solo: Originalstimme stumm
         ChainParams p = fx (cfMonster, 1); p.creative.solo[cfMonster] = true;

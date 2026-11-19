@@ -11,10 +11,13 @@ namespace pid
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
         revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck",
         cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn", satOn = "satOn", lofiOn = "lofiOn", dblOn = "dblOn",
-        cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cStadium = "cStadium", cMonster = "cMonster", cGrowl = "cGrowl",
-        cVelvet = "cVelvet", cVinyl = "cVinyl", cShimmer = "cShimmer", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
-        cRevDiv = "cRevDiv", cGateDiv = "cGateDiv", cThrowDiv = "cThrowDiv";
-    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cGrowl, cVelvet, cVinyl, cShimmer, cGate, cThrow, cRevDelay };
+        cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cStadium = "cStadium", cMonster = "cMonster",
+        cVinyl = "cVinyl", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
+        cRevDiv = "cRevDiv", cGateDiv = "cGateDiv", cThrowDiv = "cThrowDiv",
+        cOctMode = "cOctMode", cChoirNote = "cChoirNote",
+        cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
+        chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi";
+    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cThrow, cRevDelay };
 }
 
 namespace choices
@@ -29,6 +32,18 @@ namespace choices
     inline const juce::StringArray revDiv  { "1 BAR", "1/2", "1/4", "1/8" };
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
     inline const juce::StringArray throwDiv { "1/2", "1/4", "1/8" };
+    inline const juce::StringArray octMode { "MONO", "WIDE" };
+    inline const juce::StringArray pitchMode { "MAIN", "DUB" };
+    inline const juce::StringArray pitchTime { "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS" };
+    // Kinderchor-Oktavgrenze: C3 ... C6
+    inline constexpr int choirFirstMidi = 48;
+    inline juce::String noteName (int midi)
+    {
+        static const char* n[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        return juce::String (n[((midi % 12) + 12) % 12]) + juce::String (midi / 12 - 1);
+    }
+    inline juce::StringArray choirNotes() { juce::StringArray a; for (int m = choirFirstMidi; m <= 84; ++m) a.add (noteName (m)); return a; }
+    inline double midiToHz (double m) { return 440.0 * std::pow (2.0, (m - 69.0) / 12.0); }
 }
 
 // Messwerte für die GUI (lock-frei)
@@ -37,7 +52,8 @@ struct MeterBus
     std::atomic<float> grDown { 0 }, up { 0 }, rider { 0 }, deess { 0 }, dereverb { 0 }, limit { 0 }, sat { 0 }, lofi { 0 },
                        dly { 0 }, dlyDuck { 0 }, rev { 0 }, revDuck { 0 }, inPeak { 0 }, outPeak { 0 }, bpm { 120 };
     std::array<std::atomic<float>, km::cfCount> creative {};
-    std::atomic<float> pitch { 0 };
+    std::atomic<float> pitch { 0 }, net { 0 };
+    std::atomic<bool> choirLow { false };
     std::atomic<int>   latencyMs { 0 };
     std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {};
 };

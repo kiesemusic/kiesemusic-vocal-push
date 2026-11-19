@@ -7,11 +7,32 @@
 class MainMeters : public juce::Component
 {
 public:
-    bool setValues (float downDb, float upDb, float limitDb, float inPk, float outPk);   // true = neu zeichnen
+    bool setValues (float downDb, float upDb, float netDb, float limitDb, float inPk, float outPk);   // true = neu zeichnen
     void paint (juce::Graphics&) override;
 private:
-    float down = 0, up = 0, hold = 0, lim = 0, in = -60, out = -60;
-    float pDown = -1, pUp = -1, pIn = -1, pOut = -1, pHold = -1;
+    float down = 0, up = 0, net = 0, hold = 0, lim = 0, in = -60, out = -60;
+    float pDown = -1, pUp = -1, pIn = -1, pOut = -1, pHold = -1, pNet = -100;
+};
+
+//==============================================================================
+// Zwei Bypass-Schieber in der De-Harsh-Grafik: nur zwischen den Schiebern wird reduziert
+class HarshRange : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    HarshRange (juce::AudioProcessorValueTreeState&, int numBands);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    juce::Rectangle<float> area() const;        // Balkenbereich (identisch zur Grafik)
+    float lo = 1000.0f, hi = 15000.0f;
+private:
+    float xFor (float hz, bool upper) const;
+    float hzFor (float x, bool upper) const;
+    int n; int drag = -1;
+    std::unique_ptr<juce::ParameterAttachment> aLo, aHi;
 };
 
 //==============================================================================
@@ -37,9 +58,10 @@ private:
     MainMeters meters;
     // CLEAN UP
     kmui::PowerButton cleanPower;
-    kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, harshScreen { "DE-HARSH  1k - 15k" }, dereverbScreen { "DE-REVERB" };
+    kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, harshScreen { "DE-HARSH" }, dereverbScreen { "DE-REVERB" };
     kmui::Fader lift, tame;
     kmui::Knob deess, deharsh, dereverb;
+    HarshRange harshRange;
     // COLOR
     kmui::PowerButton satPower, lofiPower, dblPower;
     kmui::VisualScreen satScreen { "" }, lofiScreen { "" };
@@ -85,8 +107,18 @@ private:
         juce::Rectangle<int> bounds;
     };
     std::array<Card, km::cfCount> cards;
-    kmui::Segments revDiv, gateDiv, throwDiv;
+    kmui::Segments revDiv, gateDiv, throwDiv, octMode;
+    kmui::Choice choirNote;
+    // PITCHDOWN-Karte
+    juce::Rectangle<int> pitchCard;
+    kmui::VisualScreen pitchScreen { "" };
+    kmui::Toggle pitchOn;
+    kmui::Segments pitchMode;
+    kmui::Choice pitchTime;
+    kmui::Knob pitchDepth;
+    kmui::Fader pitchLevel;
     std::array<float, km::cfCount> lv {};
+    float pitchHz = 0; bool choirLowNow = false;
     int latMs = 0;
     float ph = 0;
 };
@@ -125,6 +157,7 @@ private:
         void presetChosen();
         void stepPreset (int);
         void savePreset();
+        void importPresets();
 
         KMVocalPushProcessor& proc;
         kmui::LookAndFeel& lnf;
@@ -133,6 +166,7 @@ private:
         ChainPage chain;
         CreativePage creative;
         juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" };
+        kmui::PowerButton chainBypass, creativeBypass;     // Modul-Bypass direkt im Seiten-Button
         ThemeButton themeBtn;
         kmui::HFader output;
         juce::ComboBox presetBox;

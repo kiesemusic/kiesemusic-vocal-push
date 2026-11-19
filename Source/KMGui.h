@@ -262,7 +262,7 @@ public:
     {
         g.setColour (b.getToggleState() ? Colours::black : th().text);
         g.setFont (font (11.0f));
-        g.drawText (b.getButtonText(), b.getLocalBounds(), Justification::centred);
+        g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedRight ((int) b.getProperties().getWithDefault ("iconPad", 0)), Justification::centred);
     }
 
     void drawComboBox (Graphics& g, int w, int h, bool, int, int, int, int, ComboBox& cb) override
@@ -535,7 +535,7 @@ private:
     String title;
 };
 
-class Segments : public Component
+class Segments : public Component, public SettableTooltipClient
 {
 public:
     Segments (AudioProcessorValueTreeState& s, const String& paramId, const StringArray& labels) : names (labels)

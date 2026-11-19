@@ -1,4 +1,4 @@
-// KieseMusic Vocal Push – Signalkette v3
+// KieseMusic Vocal Push – Signalkette v8
 //
 // CORE (2x Oversampling):
 //  IN ─┬─ [CLEAN UP: Rider ─ De-Ess ─ De-Harsh ─ De-Reverb] ─ PUSH (Up+Down, Lookahead) ─ GAIN
@@ -19,7 +19,8 @@ struct ChainParams
     float push = 0.5f, gainDb = 0.0f, tone = 0.0f, body = 0.0f, mix = 1.0f, outputDb = 0.0f;
     float lift = 0.0f, tame = 0.0f;
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
-    float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f;
+    float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
+    bool chainOn = true;
     int   satType = 0;  float satAmt = 0.0f;
     int   lofiType = 0; float lofiAmt = 0.7f;   // lofiType: 0 = PHONE ... 4 = COMMS
     float width = 0.0f;
@@ -31,7 +32,7 @@ struct ChainParams
 
 struct ChainMeters
 {
-    float grDownDb = 0, upDb = 0, riderDb = 0, deessDb = 0, dereverbDb = 0, limitDb = 0;
+    float grDownDb = 0, upDb = 0, netDb = 0, riderDb = 0, deessDb = 0, dereverbDb = 0, limitDb = 0;
     float satActivity = 0, lofiLevel = 0, dlyLevel = 0, dlyDuckDb = 0, revLevel = 0, revDuckDb = 0;
     float inPeak = 0, outPeak = 0;
     std::array<float, DeHarsh::kBands> harshCuts {};
@@ -68,7 +69,7 @@ public:
     {
         numCh = std::min (numCh, 2);
         const auto& p = target;
-        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; snap = false; }
+        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; snap = false; }
         tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
 
         double inPk = 0;
@@ -79,6 +80,7 @@ public:
             mix    += smoothC * (p.mix - mix);
             cleanK = std::clamp (cleanK + (p.cleanOn ? fadeStep : -fadeStep), 0.0, 1.0);
             colorK = std::clamp (colorK + (p.colorOn ? fadeStep : -fadeStep), 0.0, 1.0);
+            chainK = std::clamp (chainK + (p.chainOn ? fadeStep : -fadeStep), 0.0, 1.0);   // VOCAL CHAIN Bypass
 
             double l = ch[0][i], r = numCh > 1 ? ch[1][i] : l;
             inPk = std::max (inPk, std::max (std::abs (l), std::abs (r)));
@@ -93,6 +95,7 @@ public:
                 double cl = l, cr = r;
                 rider.process (cl, cr, numCh, p.lift, p.tame);
                 deEss.process (cl, cr, numCh, p.deess);
+                deHarsh.setRange (p.harshLo, p.harshHi);
                 deHarsh.process (cl, cr, numCh, p.deharsh);
                 deReverb.process (cl, cr, numCh, p.dereverb);
                 l = ul + cleanK * (cl - ul); r = ur + cleanK * (cr - ur);
@@ -122,14 +125,15 @@ public:
             dryDelay[0].push (dryL); dryDelay[1].push (dryR);
             const double dL = dryDelay[0].readInt (latencySamples());
             const double dR = dryDelay[1].readInt (latencySamples());
-            l = dL + mix * (l - dL);
-            r = dR + mix * (r - dR);
+            const double wet = mix * chainK;
+            l = dL + wet * (l - dL);
+            r = dR + wet * (r - dR);
 
             ch[0][i] = (float) l;
             if (numCh > 1) ch[1][i] = (float) r;
         }
 
-        m.grDownDb = (float) comp.downDb(); m.upDb = (float) comp.upDb();
+        m.grDownDb = (float) comp.downDb(); m.upDb = (float) comp.upDb(); m.netDb = (float) comp.netDb();
         m.riderDb = (float) rider.currentDb(); m.deessDb = (float) deEss.reductionDb(); m.dereverbDb = (float) deReverb.reductionDb();
         m.satActivity = (float) sat.activity(); m.lofiLevel = (float) lofi.level();
         m.inPeak = (float) inPk;
@@ -138,7 +142,7 @@ public:
     }
 
 private:
-    double fs = 48000, smoothC = 0.001, fadeStep = 0.001, push = 0.5, gainDb = 0, mix = 1, cleanK = 1, colorK = 1;
+    double fs = 48000, smoothC = 0.001, fadeStep = 0.001, push = 0.5, gainDb = 0, mix = 1, cleanK = 1, colorK = 1, chainK = 1;
     bool snap = true;
     ChainParams target;
     InputRider rider; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp;
@@ -179,8 +183,8 @@ public:
             creative.process (l, r, numCh);
 
             double oL = l, oR = r;
-            dlyFade = std::clamp (dlyFade + ((p.dlyOn && p.spaceOn) ? fadeStep : -fadeStep), 0.0, 1.0);
-            revFade = std::clamp (revFade + ((p.revOn && p.spaceOn) ? fadeStep : -fadeStep), 0.0, 1.0);
+            dlyFade = std::clamp (dlyFade + ((p.dlyOn && p.spaceOn && p.chainOn) ? fadeStep : -fadeStep), 0.0, 1.0);
+            revFade = std::clamp (revFade + ((p.revOn && p.spaceOn && p.chainOn) ? fadeStep : -fadeStep), 0.0, 1.0);
             if (dlyFade > 0.0) delay.process (l, r, numCh, oL, oR, p.bpm, p.dlyDiv, p.dlyFb, p.dlyMix * dlyFade, p.dlyDuck, p.dlyWidth);
             if (revFade > 0.0) reverb.process (l, r, numCh, oL, oR, p.revMix * revFade, p.revDuck);
 
