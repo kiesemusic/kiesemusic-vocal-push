@@ -179,6 +179,125 @@ void HarshRange::mouseDoubleClick (const MouseEvent&)
 }
 
 //==============================================================================
+ChoirRoll::ChoirRoll (AudioProcessorValueTreeState& s)
+{
+    hMidi.fill (-1.0f); hTime.fill (-1e9);
+    att = std::make_unique<ParameterAttachment> (*s.getParameter (pid::cChoirNote), [this] (float v) { limitIdx = roundToInt (v); repaint(); }, nullptr);
+    att->sendInitialUpdate();
+    setTooltip (String::fromUTF8 ("Linie ziehen: ab diesem Ton singt der Chor unisono statt +12 (rastet auf Halbtönen, Mausrad = 1 Halbton, Doppelklick = A4)"));
+    setMouseCursor (MouseCursor::UpDownResizeCursor);
+}
+Rectangle<float> ChoirRoll::area() const
+{
+    auto r = getLocalBounds().toFloat().reduced (8, 6);
+    r.removeFromBottom (13);
+    return r;
+}
+void ChoirRoll::push (float hz, float bpm)
+{
+    const double now = Time::getMillisecondCounterHiRes() * 0.001;
+    hMidi[(size_t) hw] = hz > 40.0f ? (float) (69.0 + 12.0 * std::log2 (hz / 440.0)) : -1.0f;
+    hTime[(size_t) hw] = now; hw = (hw + 1) % kHist;
+    windowSec = jlimit (1.0, 16.0, 8.0 * 60.0 / jmax (30.0f, bpm));          // 2 Takte
+    if (! dragging) updateRange();
+    repaint();
+}
+void ChoirRoll::updateRange()
+{
+    const double now = Time::getMillisecondCounterHiRes() * 0.001;
+    float mn = 1000, mx = -1000;
+    for (int i = 0; i < kHist; ++i)
+        if (hMidi[(size_t) i] > 0 && now - hTime[(size_t) i] < windowSec) { mn = jmin (mn, hMidi[(size_t) i]); mx = jmax (mx, hMidi[(size_t) i]); }
+    const int lim = limitMidi();
+    int a = jmin (lim - 3, mn < 999 ? (int) std::floor (mn) - 2 : lim - 9), b = jmax (lim + 2, mx > -999 ? (int) std::ceil (mx) + 2 : lim + 9);
+    if (b - a < 18) { const int c = (a + b) / 2; a = c - 9; b = c + 9; }
+    if (b - a > 36) { a = jmax (a, lim - 24); b = a + 36; }
+    // nur sanft nachführen, damit das Bild nicht springt
+    if (a < lo || a > lo + 4) lo = a;
+    if (b > hi || b < hi - 4) hi = b;
+    if (hi - lo < 18) hi = lo + 18;
+}
+float ChoirRoll::yForBoundary (int note) const
+{
+    const auto a = area(); const float lane = a.getHeight() / (float) (hi - lo + 1);
+    return a.getBottom() - (note - lo) * lane;
+}
+int ChoirRoll::noteAt (float y) const
+{
+    const auto a = area(); const float lane = a.getHeight() / (float) (hi - lo + 1);
+    return lo + roundToInt ((a.getBottom() - y) / lane);
+}
+void ChoirRoll::paint (Graphics& g)
+{
+    const auto a = area();
+    const float lane = a.getHeight() / (float) (hi - lo + 1);
+    const int lim = limitMidi();
+    Graphics::ScopedSaveState ss (g);
+    g.reduceClipRegion (a.toNearestInt());
+    for (int n = lo; n <= hi; ++n)
+    {
+        const float y = yForBoundary (n) - lane;
+        const int pc = ((n % 12) + 12) % 12;
+        const bool black = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
+        g.setColour (Colours::black.withAlpha (black ? 0.28f : 0.10f)); g.fillRect (a.getX(), y, a.getWidth(), lane);
+        if (pc == 0)
+        {
+            g.setColour (Colours::white.withAlpha (0.18f)); g.fillRect (a.getX(), y + lane - 0.5f, a.getWidth(), 1.0f);
+            g.setColour (col::sDim); g.setFont (font (8.0f));
+            g.drawText (choices::noteName (n), Rectangle<float> (a.getX() + 2, y + lane - 10, 26, 10), Justification::centredLeft);
+        }
+    }
+    // Bereich ab der Grenze leicht einfärben
+    const float yl = yForBoundary (lim);
+    g.setColour (col::orange.withAlpha (0.07f)); g.fillRect (a.withBottom (yl));
+
+    // Noten der letzten 2 Takte (auf Halbtöne gerastet, wie MIDI-Blöcke)
+    const double now = Time::getMillisecondCounterHiRes() * 0.001;
+    auto xFor = [&] (double t) { return (float) (a.getRight() - (now - t) / windowSec * a.getWidth()); };
+    int curNote = -1000; double t0 = 0, tPrev = 0;
+    auto flush = [&] (double tEnd)
+    {
+        if (curNote < -999) return;
+        const float x0 = xFor (t0), x1 = jmax (x0 + 2.0f, xFor (tEnd));
+        const float y = yForBoundary (curNote) - lane;
+        g.setColour ((curNote >= lim ? col::orange : col::gold).withAlpha (0.9f));
+        g.fillRoundedRectangle (Rectangle<float> (x0, y + 0.5f, x1 - x0, jmax (2.0f, lane - 1.0f)), jmin (2.0f, lane * 0.4f));
+    };
+    for (int k = 0; k < kHist; ++k)
+    {
+        const int i = (hw + k) % kHist;
+        const double t = hTime[(size_t) i];
+        if (now - t > windowSec) continue;
+        const float m = hMidi[(size_t) i];
+        const int n = m > 0 ? roundToInt (m) : -1000;
+        if (n != curNote || t - tPrev > 0.12) { flush (tPrev + 0.034); curNote = n; t0 = t; }
+        tPrev = t;
+    }
+    flush (now);
+
+    // Grenzlinie + Griff
+    g.setColour (col::orange); g.fillRect (a.getX(), yl - 1.0f, a.getWidth(), 2.0f);
+    auto grip = Rectangle<float> (a.getRight() - 46, yl - 8, 44, 16);
+    g.fillRoundedRectangle (grip, 8.0f);
+    g.setColour (Colours::black); g.setFont (font (8.5f));
+    g.drawText (choices::noteName (lim), grip, Justification::centred);
+    g.setColour (col::sText); g.setFont (font (8.0f, false));
+    g.drawText ("UNISONO", Rectangle<float> (a.getRight() - 96, yl - 12, 46, 10), Justification::centredRight);
+    g.drawText ("+12", Rectangle<float> (a.getRight() - 96, yl + 2, 46, 10), Justification::centredRight);
+}
+void ChoirRoll::setLimit (int midi, bool gesture)
+{
+    const int idx = jlimit (0, choices::choirNotes().size() - 1, midi - choices::choirFirstMidi);
+    if (idx == limitIdx) return;
+    if (gesture) att->setValueAsPartOfGesture ((float) idx); else att->setValueAsCompleteGesture ((float) idx);
+}
+void ChoirRoll::mouseDown (const MouseEvent& e) { dragging = true; att->beginGesture(); setLimit (noteAt (e.position.y), true); }
+void ChoirRoll::mouseDrag (const MouseEvent& e) { setLimit (noteAt (e.position.y), true); }
+void ChoirRoll::mouseUp (const MouseEvent&) { if (dragging) att->endGesture(); dragging = false; }
+void ChoirRoll::mouseDoubleClick (const MouseEvent&) { setLimit (69, false); }
+void ChoirRoll::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w) { if (w.deltaY != 0) setLimit (limitMidi() + (w.deltaY > 0 ? 1 : -1), false); }
+
+//==============================================================================
 ChainPage::ChainPage (KMVocalPushProcessor& p)
     : proc (p),
       push (p.apvts, pid::push, "PUSH", 14.0f), gain (p.apvts, pid::gain, "GAIN"), tone (p.apvts, pid::tone, "TONE"),
@@ -486,8 +605,8 @@ void ChainPage::tick (float)
 CreativePage::CreativePage (KMVocalPushProcessor& p)
     : proc (p), revDiv (p.apvts, pid::cRevDiv, choices::revDiv), gateDiv (p.apvts, pid::cGateDiv, choices::gateDiv),
       throwDiv (p.apvts, pid::cThrowDiv, choices::throwDiv), octMode (p.apvts, pid::cOctMode, choices::octMode),
-      choirNote (p.apvts, pid::cChoirNote, choices::choirNotes()),
-      pitchOn (p.apvts, pid::cPitchOn, "PITCHDOWN"), pitchMode (p.apvts, pid::cPitchMode, choices::pitchMode),
+      choirRoll (p.apvts),
+      pitchOn (p.apvts, pid::cPitchOn, "GO"), pitchMode (p.apvts, pid::cPitchMode, choices::pitchMode),
       pitchTime (p.apvts, pid::cPitchTime, choices::pitchTime), pitchDepth (p.apvts, pid::cPitchDepth, "DEPTH"),
       pitchLevel (p.apvts, pid::cPitchLevel, "DUB LVL")
 {
@@ -496,7 +615,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
     const String texts[km::cfCount] = {
         String::fromUTF8 ("Warme, leicht angeraute Unteroktave. MONO = mittig, WIDE = sehr breit."),
         String::fromUTF8 ("Drei echte zweite Takes mit eigenem Timing und Timbre."),
-        String::fromUTF8 ("Zehn Kinderstimmen +12. Über der Grenze singt der Chor unisono."),
+        String::fromUTF8 ("Zehn Kinderstimmen +12. Ab der Grenzlinie singt der Chor unisono."),
         String::fromUTF8 ("Ein ganzes Stadion singt mit, dezent auch eine Oktave höher."),
         String::fromUTF8 ("Links -3, rechts -6 Halbtöne: eine bedrohliche Gang."),
         String::fromUTF8 ("Alte Schallplatten-Kopie, minimal später, breit."),
@@ -514,10 +633,9 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.solo->setTooltip ("Solo: Originalstimme stumm, nur dieser Effekt");
         addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo);
     }
-    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &throwDiv, &octMode, &choirNote, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
+    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &throwDiv, &octMode, &choirRoll, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
         addAndMakeVisible (c);
-    choirNote.setTooltip (String::fromUTF8 ("Ab diesem gesungenen Ton wechselt der Chor von +12 auf unisono"));
-    pitchOn.setTooltip (String::fromUTF8 ("An = Drift startet von vorn, Aus = normal"));
+    pitchOn.setTooltip (String::fromUTF8 ("GO: Drift startet, nach Ablauf der Zeit wird die Stimme automatisch wieder normal"));
     pitchMode.setTooltip (String::fromUTF8 ("MAIN: Hauptstimme wird gepitcht  ·  DUB: Hauptstimme bleibt, driftende Kopie mit Echo kommt dazu"));
     octMode.setTooltip ("MONO = mittig, WIDE = sehr breit");
 
@@ -548,28 +666,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         const float a = act (km::cfDouble, 8.0f);
         for (int k = 0; k < 3; ++k) wave (g, r, (k - 1) * 9.0f, 7.0f * a, 14.0f, ph * 0.2f + k * 0.7f, brand (k / 3.0f).withAlpha (0.4f + 0.5f * a), 1.6f);
     };
-    cards[km::cfChoir].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
-    {
-        const float a = act (km::cfChoir, 6.0f);
-        for (int i = 0; i < 8; ++i)
-        {
-            const float x = r.getX() + r.getWidth() * (0.07f + 0.124f * i);
-            const float y = r.getCentreY() + (i % 2 ? 7.0f : -5.0f) + std::sin (ph * 0.2f + i * 1.3f) * 3.0f * a;
-            const float sz = 8.0f + 2.0f * a;
-            g.setColour (brand (i / 8.0f).withAlpha (0.3f + 0.7f * a)); g.fillEllipse (x - sz * 0.5f, y - sz, sz, sz);
-            g.fillRoundedRectangle (x - sz * 0.6f, y + 1, sz * 1.2f, sz * 1.1f, 4.0f);
-        }
-        // Live-Ton der Hauptstimme + aktueller Modus
-        const int limitMidi = choices::choirFirstMidi + (int) param (proc, pid::cChoirNote);
-        if (pitchHz > 0)
-        {
-            const int midi = roundToInt (69.0 + 12.0 * std::log2 (pitchHz / 440.0));
-            screenText (g, r, choices::noteName (midi), Justification::topLeft, 12.0f, col::sText);
-        }
-        else screenText (g, r, "--", Justification::topLeft, 12.0f, col::sDim);
-        screenText (g, r, choirLowNow ? "UNISONO" : "+12", Justification::topRight, 9.5f, choirLowNow ? col::orange : col::gold);
-        screenText (g, r, "GRENZE " + choices::noteName (limitMidi), Justification::bottomRight, 8.5f, col::sDim);
-    };
+    cards[km::cfChoir].screen->drawVisual = [] (Graphics&, Rectangle<float>) {};   // Inhalt zeichnet ChoirRoll
     cards[km::cfStadium].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
         const float a = act (km::cfStadium, 5.0f);
@@ -647,7 +744,13 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         g.setColour (on ? col::orange : col::sDim); g.strokePath (p, PathStrokeType (on ? 3.0f : 2.0f));
         screenText (g, r, "-" + String (roundToInt (depth)) + " ST", Justification::bottomLeft, 9.5f, col::sText);
         screenText (g, r, choices::pitchTime[jlimit (0, 5, (int) param (proc, pid::cPitchTime))], Justification::bottomRight, 9.5f, col::sText);
-        screenText (g, r, on ? (dub ? "DUB ON" : "MAIN ON") : "OFF", Justification::topRight, 9.5f, on ? col::orange : col::sDim);
+        const float prog = proc.meters.pitchProgress.load();
+        if (on && prog > 0.0f)
+        {
+            const float px = r.getX() + r.getWidth() * 0.72f * prog, py = y0 + (y1 - y0) * prog;
+            g.setColour (Colours::white); g.fillEllipse (px - 4, py - 4, 8, 8);
+        }
+        screenText (g, r, on ? (dub ? "DUB GO" : "MAIN GO") : (dub ? "DUB" : "MAIN"), Justification::topRight, 9.5f, on ? col::orange : col::sDim);
     };
 }
 
@@ -664,7 +767,8 @@ void CreativePage::renderStatic (Graphics& g)
         g.setColour (t.text); g.setFont (font (11.0f));
         g.drawFittedText (c.title, Rectangle<int> (c.bounds.getX() + 44, c.bounds.getY() + 12, c.bounds.getWidth() - 84, 18), Justification::centredLeft, 1, 0.7f);
         g.setColour (t.dim); g.setFont (font (9.5f, false));
-        g.drawFittedText (c.text, Rectangle<int> (c.bounds.getX() + 98, c.bounds.getY() + 124, c.bounds.getWidth() - 108, 64), Justification::topLeft, 5, 0.9f);
+        const int ty = i == km::cfChoir ? c.screen->getBottom() - c.bounds.getY() + 8 : 124;
+        g.drawFittedText (c.text, Rectangle<int> (c.bounds.getX() + 98, c.bounds.getY() + ty, c.bounds.getWidth() - 108, 64), Justification::topLeft, 5, 0.9f);
     }
     auto& rv = cards[km::cfReverse].bounds;
     g.setColour (t.dim); g.setFont (font (9.0f));
@@ -675,8 +779,6 @@ void CreativePage::renderStatic (Graphics& g)
     g.drawText ("TIME", tt.getX() + 98, tt.getBottom() - 60, tt.getWidth() - 108, 12, Justification::centredLeft);
     auto& oc = cards[km::cfOctave].bounds;
     g.drawText ("STEREO", oc.getX() + 98, oc.getBottom() - 60, oc.getWidth() - 108, 12, Justification::centredLeft);
-    auto& ch = cards[km::cfChoir].bounds;
-    g.drawText ("OKTAVGRENZE", ch.getX() + 98, ch.getBottom() - 60, ch.getWidth() - 108, 12, Justification::centredLeft);
 
     // PITCHDOWN-Karte
     drawGlassCard (g, pitchCard.toFloat(), "10", "", 18.0f);
@@ -707,7 +809,12 @@ void CreativePage::resized()
     gateDiv.setBounds (extra (cards[km::cfGate].bounds));
     throwDiv.setBounds (extra (cards[km::cfThrow].bounds));
     octMode.setBounds (extra (cards[km::cfOctave].bounds));
-    choirNote.setBounds (extra (cards[km::cfChoir].bounds).withHeight (24));
+    {   // Kinderchor: größeres Fenster für die Tonhöhen-Anzeige
+        auto& c = cards[km::cfChoir]; const auto& b = c.bounds;
+        c.screen->setBounds (b.getX() + 10, b.getY() + 36, w - 20, 140);
+        c.fader->setBounds (b.getX() + 8, b.getY() + 182, 84, h - 188);
+        choirRoll.setBounds (c.screen->getBounds());
+    }
 
     pitchCard = cell (km::cfCount);
     const auto& pc = pitchCard;
@@ -734,6 +841,7 @@ void CreativePage::tick (float phase)
     latMs = proc.meters.latencyMs.load();
     pitchHz = pitchHz > 0 && proc.meters.pitch.load() > 0 ? pitchHz * 0.6f + proc.meters.pitch.load() * 0.4f : proc.meters.pitch.load();
     choirLowNow = proc.meters.choirLow.load();
+    choirRoll.push (proc.meters.pitch.load(), proc.meters.bpm.load());
     const bool on = param (proc, pid::cPitchOn) > 0.5f, dub = (int) param (proc, pid::cPitchMode) == 1;
     pitchScreen.setAlpha (on ? 1.0f : 0.55f); pitchScreen.repaint();
     const float la = dub ? 1.0f : 0.35f; if (std::abs (pitchLevel.getAlpha() - la) > 0.01f) pitchLevel.setAlpha (la);
@@ -786,6 +894,8 @@ void KMVocalPushEditor::Content::showPage (int i)
     chain.setVisible (i == 0); creative.setVisible (i == 1);
     pageChain.setToggleState (i == 0, dontSendNotification);
     pageCreative.setToggleState (i == 1, dontSendNotification);
+    chainBypass.getProperties().set ("onActive", i == 0); creativeBypass.getProperties().set ("onActive", i == 1);
+    chainBypass.repaint(); creativeBypass.repaint();
 }
 
 void KMVocalPushEditor::Content::toggleTheme()

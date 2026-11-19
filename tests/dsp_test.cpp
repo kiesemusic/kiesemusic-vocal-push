@@ -237,17 +237,20 @@ int main()
         std::printf ("       Warm Octave Breite: Mono %.2f, Wide %.2f\n", width (bm), width (bw));
         check (width (bw) > width (bm) * 2.0, "Warm Octave: Wide deutlich breiter als Mono");
     }
-    {   // Pitchdown MAIN: Tonhöhe fällt linear um 5 Halbtöne über 1/4 (0,5 s @120)
-        ChainParams p; p.limiter = false; p.creative.pitchOn = true; p.creative.pitchDub = false; p.creative.pitchTime = 2; p.creative.pitchDepth = 5; p.creative.bpm = 120;
+    {   // Pitchdown MAIN: 1 Takt @120 (2 s) bis -5 HT, danach automatisch zurück auf normal
+        ChainParams p; p.limiter = false; p.creative.pitchOn = true; p.creative.pitchDub = false; p.creative.pitchTime = 4; p.creative.pitchDepth = 5; p.creative.bpm = 120;
         auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 440 * i / fsPost); }, nP);
-        const size_t a0 = (size_t) (1.5 * fsPost);
-        const double target = dft (b.L, a0, 16384, 440 * std::pow (2.0, -5 / 12.0), fsPost), orig = dft (b.L, a0, 16384, 440, fsPost);
-        std::printf ("       Pitchdown MAIN: -5 HT %.1f dB über Original\n", gainToDb (target / (orig + 1e-9)));
-        check (finite (b) && target > orig * 5.0, "Pitchdown MAIN zieht die Hauptstimme um 5 Halbtöne herunter");
+        const size_t a0 = (size_t) (1.85 * fsPost), a1 = (size_t) (2.5 * fsPost);
+        const double fT = 440 * std::pow (2.0, -4.7 / 12.0);
+        const double target = dft (b.L, a0, 4096, fT, fsPost), orig = dft (b.L, a0, 4096, 440, fsPost);
+        const double back = dft (b.L, a1, 16384, 440, fsPost), stillLow = dft (b.L, a1, 16384, fT, fsPost);
+        std::printf ("       Pitchdown MAIN: am Ende %.1f dB unter Original, danach wieder normal (%.1f dB)\n", gainToDb (target / (orig + 1e-9)), gainToDb (back / (stillLow + 1e-9)));
+        check (finite (b) && target > orig * 3.0, "Pitchdown MAIN zieht die Hauptstimme herunter");
+        check (back > stillLow * 10.0, "Pitchdown schaltet nach Ablauf der Zeit automatisch zurück");
         ChainParams q = p; q.creative.pitchDub = true;
         auto d = runPost (q, [] (int i) { return 0.3 * std::sin (2 * kPi * 440 * i / fsPost); }, nP);
-        const double o2 = dft (d.L, a0, 16384, 440, fsPost), t2 = dft (d.L, a0, 16384, 440 * std::pow (2.0, -5 / 12.0), fsPost);
-        check (o2 > 1000.0 && t2 > o2 * 0.1, "Pitchdown DUB: Hauptstimme bleibt, Drift-Kopie kommt dazu");
+        const double o2 = dft (d.L, a0, 4096, 440, fsPost), t2 = dft (d.L, a0, 4096, fT, fsPost);
+        check (o2 > 100.0 && t2 > o2 * 0.1, "Pitchdown DUB: Hauptstimme bleibt, Drift-Kopie kommt dazu");
     }
     {   // Reverse: Atmer (Rauschen) lösen nichts aus
         PostChain c; ChainParams p = fx (cfReverse, 1); p.creative.reverseDiv = 2; p.creative.bpm = 120;

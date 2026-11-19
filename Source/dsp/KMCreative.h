@@ -487,13 +487,15 @@ public:
         }
         fAtt = timeCoef (1.0, fs); fRel = timeCoef (40.0, fs); sRel = timeCoef (300.0, fs);
         loDet.lowPass (fs, 1500); hiDet.highPass (fs, 3000); bandA = timeCoef (2.0, fs); bandR = timeCoef (40.0, fs);
+        iAtt = timeCoef (0.5, fs); iRel = timeCoef (8.0, fs);
+        for (auto& s : slots) s.pend.assign ((size_t) (kSkipSec * fs) + 8, -120.0f);
         reset();
     }
     void reset()
     {
         line.reset(); dr.reset(); hp.reset(); lp.reset(); ghost.reset(); ph = 0; fb = 0;
         for (auto& s : slots) s.state = Idle;
-        envF = envS = 0; lastOnset = -1000000000LL; loE = hiE = 0; loDet.reset(); hiDet.reset();
+        envF = envS = envI = 0; lastOnset = -1000000000LL; loE = hiE = 0; loDet.reset(); hiDet.reset();
     }
 
     // (POST-Modus entfernt)
@@ -524,13 +526,15 @@ public:
         const double lf = gainToDb (envF), ls = gainToDb (envS);
         const double lo = std::abs (loDet.process (xNow, 0)), hi = std::abs (hiDet.process (xNow, 0));
         loE += (lo > loE ? bandA : bandR) * (lo - loE); hiE += (hi > hiE ? bandA : bandR) * (hi - hiE);
+        envI += (s > envI ? iAtt : iRel) * (s - envI);
+        const double li = gainToDb (envI);
         const int skipN = (int) (kSkipSec * fs), checkN = (int) (0.025 * fs);
 
         if (L > 0 && lf > -42.0 && lf - ls > 8.0 && (double) (t - lastOnset) > 0.6 * T * fs)
             for (auto& sl : slots)
                 if (sl.state == Idle)
                 {
-                    sl.state = Pending; sl.onset = t; sl.i = 0; sl.len = Tlen; sl.cap = capN; sl.lookahead = L; sl.votes = 0;
+                    sl.state = Pending; sl.onset = t; sl.i = 0; sl.len = Tlen; sl.cap = capN; sl.lookahead = L; sl.votes = 0; sl.sustain = 0;
                     sl.rev.reset(); sl.rev.configureCustom (1.6, T * 1.2, 3500.0, 0.0, 0.75, 1.0, 1.5);
                     lastOnset = t;
                     break;
@@ -543,10 +547,20 @@ public:
             {
                 case Pending:
                     // Atmer/Geräusche aussortieren: echte Silbe = Energie unten > oben, ausreichend laut
+                    // Klicks/Schmatzer aussortieren: die Silbe muss das ganze Prüffenster über tragen
                     if (sl.i < checkN && loE > hiE * 1.3 && lf > -45.0) ++sl.votes;
+                    if (li > -42.0) ++sl.sustain;
+                    if (sl.i < (int) sl.pend.size()) sl.pend[(size_t) sl.i] = (float) li;
                     if (++sl.i >= skipN)
                     {
-                        if (sl.votes > checkN / 2) { sl.state = Capturing; sl.i = 0; }
+                        if (sl.votes > checkN / 2 && sl.sustain > skipN * 85 / 100)
+                        {
+                            // Ausrichtung auf den eigentlichen Stimmeinsatz (Körper der Silbe), nicht auf das erste Geräusch
+                            float mx = -120.0f; for (int k = 0; k < skipN; ++k) mx = std::max (mx, sl.pend[(size_t) k]);
+                            int a = 0; while (a < skipN - 1 && sl.pend[(size_t) a] < mx - 9.0f) ++a;
+                            sl.onset += a;
+                            sl.state = Capturing; sl.i = 0;
+                        }
                         else { sl.state = Idle; lastOnset = -1000000000LL; }
                     }
                     break;
@@ -577,7 +591,7 @@ public:
                 case Waiting:
                 {
                     // Ende des Rückwärts-Halls = Wortanfang (+ 15 ms Überblendung ins Wort)
-                    const int playLen = sl.len - sl.first, overlap = (int) (0.03 * fs);
+                    const int playLen = sl.len - sl.first, overlap = (int) (0.065 * fs);
                     if (t >= sl.onset + sl.lookahead + overlap - playLen) { sl.state = Playing; sl.i = 0; }
                     break;
                 }
@@ -586,7 +600,8 @@ public:
                     const int playLen = sl.len - sl.first;
                     const int idx = sl.len - 1 - sl.i;
                     const double fin = std::min (1.0, sl.i / (0.15 * playLen));
-                    const double fout = std::min (1.0, (playLen - sl.i) / (0.03 * fs));
+                    const double xf = std::min (1.0, (playLen - sl.i) / (0.07 * fs));
+                    const double fout = std::sin (xf * kPi * 0.5);          // weiche Überblendung unter das Wort
                     const double g = fin * fout * 1.6;
                     outL += sl.render[0][(size_t) idx] * g; outR += sl.render[1][(size_t) idx] * g;
                     if (++sl.i >= playLen) sl.state = Idle;
@@ -601,8 +616,8 @@ public:
 
 private:
     enum State { Idle, Pending, Capturing, Rendering, Waiting, Playing };
-    struct Slot { State state = Idle; long long onset = 0; int i = 0, len = 0, cap = 0, lookahead = 0, first = 0, votes = 0; std::array<std::vector<float>, 2> render; std::vector<float> snip; FdnReverb rev; };
-    double fs = 48000, ph = 0, fb = 0, envF = 0, envS = 0, fAtt = 0, fRel = 0, sRel = 0, loE = 0, hiE = 0, bandA = 0, bandR = 0;
+    struct Slot { State state = Idle; long long onset = 0; int i = 0, len = 0, cap = 0, lookahead = 0, first = 0, votes = 0, sustain = 0; std::vector<float> pend; std::array<std::vector<float>, 2> render; std::vector<float> snip; FdnReverb rev; };
+    double fs = 48000, ph = 0, fb = 0, envF = 0, envS = 0, fAtt = 0, fRel = 0, sRel = 0, loE = 0, hiE = 0, bandA = 0, bandR = 0, envI = 0, iAtt = 0, iRel = 0;
     long long lastOnset = 0;
     DelayLine line, dr; Biquad hp, lp, loDet, hiDet; FdnReverb ghost;
     std::array<Slot, kSlots> slots;
@@ -658,22 +673,25 @@ public:
         fadeStep = 1.0 / (0.012 * fs);
         reset();
     }
-    void reset() { for (auto& l : line) l.reset(); echo.reset(); echoLp.reset(); echoHp.reset(); ph = 0; on = false; mix = 0; elapsed = 0; fb = 0; }
+    void reset() { for (auto& l : line) l.reset(); echo.reset(); echoLp.reset(); echoHp.reset(); ph = 0; on = false; mix = 0; elapsed = 0; fb = 0; running = false; finished = false; progress = 0; }
 
     static double timeQuarters (int i) { static const double q[6] = { 0.25, 0.5, 1.0, 2.0, 4.0, 8.0 }; return q[std::clamp (i, 0, 5)]; }
 
     // l/r in place (MAIN) bzw. Rückgabe des Dub-Layers (DUB)
     inline void process (double& l, double& r, int numCh, bool enabled, bool dub, int timeIdx, double depthSemis, double bpm, double level, double& dubL, double& dubR)
     {
-        if (enabled && ! on) { on = true; elapsed = 0; ph = 0; for (auto& d : line) d.reset(); }
-        if (! enabled) on = false;
-        mix = std::clamp (mix + (on ? fadeStep : -fadeStep), 0.0, 1.0);
+        // GO: steigende Flanke startet den Drift; nach Ablauf der Zeit geht die Stimme von selbst zurück auf normal
+        if (enabled && ! on) { on = true; running = true; elapsed = 0; ph = 0; for (auto& d : line) d.reset(); }
+        if (! enabled) { on = false; running = false; }
+        const double T = timeQuarters (timeIdx) * 60.0 / std::clamp (bpm, 30.0, 300.0) * fs;
+        if (running && elapsed >= T) { running = false; finished = true; }
+        mix = std::clamp (mix + (running ? fadeStep : -fadeStep), 0.0, 1.0);
         dubL = dubR = 0;
         line[0].push (l); line[1].push (r);
-        if (mix <= 0.0) return;
+        if (mix <= 0.0 && std::abs (fb) < 1e-6) { fb = 0; progress = 0; return; }
 
-        const double T = timeQuarters (timeIdx) * 60.0 / std::clamp (bpm, 30.0, 300.0) * fs;
-        elapsed += 1.0;
+        if (running) elapsed += 1.0;
+        progress = running ? std::min (1.0, elapsed / std::max (1.0, T)) : 0.0;
         const double semis = -depthSemis * std::min (1.0, elapsed / std::max (1.0, T));
         const double ratio = std::pow (2.0, semis / 12.0);
         ph += (1.0 - ratio) / win; ph -= std::floor (ph);
@@ -682,17 +700,20 @@ public:
         auto shifted = [&] (DelayLine& d) { return d.read (1.0 + ph * win) * wa * wa + d.read (1.0 + p2 * win) * wb * wb; };
         const double sl = shifted (line[0]), sr = numCh > 1 ? shifted (line[1]) : sl;
 
-        if (! dub) { l += mix * (sl - l); r += mix * (sr - r); return; }
-        // DUB: driftende Kopie + dunkles Echo (1/4)
-        const double m = 0.5 * (sl + sr);
+        if (! dub) { l += mix * (sl - l); r += mix * (sr - r); fb = 0; return; }
+        // DUB: driftende Kopie + dunkles Echo (1/4), das Echo klingt nach dem Ende natürlich aus
+        const double m = 0.5 * (sl + sr) * mix;
         echo.push (echoHp.process (m, 0) + fb * 0.45);
         const double e = echoLp.process (echo.read (std::clamp (60.0 / std::clamp (bpm, 30.0, 300.0), 0.1, 2.0) * fs), 0);
         fb = e;
-        dubL = (sl + e * 0.7) * mix * level; dubR = (sr + e * 0.55) * mix * level;
+        dubL = (sl * mix + e * 0.7) * level; dubR = (sr * mix + e * 0.55) * level;
     }
+    // vom Audio-Thread gesetzt, vom Prozessor abgeholt (GO-Button springt zurück)
+    bool takeFinished() { const bool f = finished; finished = false; return f; }
+    double progress = 0;
 private:
     double fs = 48000, win = 2400, ph = 0, mix = 0, fadeStep = 0.001, elapsed = 0, fb = 0;
-    bool on = false;
+    bool on = false, running = false, finished = false;
     std::array<DelayLine, 2> line;
     DelayLine echo; Biquad echoLp, echoHp;
 };
@@ -711,7 +732,7 @@ struct CreativeParams
     double bpm = 120, ppq = 0;       // ppq: Position am Blockanfang (Viertelnoten)
 };
 
-struct CreativeMeters { std::array<float, cfCount> level {}; float pitch = 0; bool voiced = false, choirLow = false; };
+struct CreativeMeters { std::array<float, cfCount> level {}; float pitch = 0, pitchProgress = 0; bool voiced = false, choirLow = false, pitchFinished = false; };
 
 class CreativeRack
 {
@@ -872,7 +893,8 @@ public:
             // Oktavgrenze mit 1 Halbton Hysterese und weicher Überblendung (60 ms) – keine Sprünge
             if (tracker.voiced)
             {
-                const double up = prm.choirLimitHz * std::pow (2.0, 0.5 / 12.0), dn = prm.choirLimitHz * std::pow (2.0, -0.5 / 12.0);
+                // Grenzton selbst singt schon unisono, der Halbton darunter noch +12 (Hysterese dazwischen)
+                const double up = prm.choirLimitHz * std::pow (2.0, -0.3 / 12.0), dn = prm.choirLimitHz * std::pow (2.0, -0.7 / 12.0);
                 if (! choirLow && tracker.f0 > up) choirLow = true;
                 else if (choirLow && tracker.f0 < dn) choirLow = false;
             }
@@ -904,12 +926,14 @@ public:
         if (numCh > 1) r = vr + addR; else l += addR;
     }
 
+    bool takePitchFinished() { return pitch.takeFinished(); }
     CreativeMeters meters() const
     {
         CreativeMeters c;
         c.level = { (float) std::max (octMono.level, octWide.level), (float) doubles.level, (float) std::max (choirHi.level, choirLo.level),
                     (float) stadium.level, (float) monster.level, (float) vinyl.level, (float) gate.level, (float) tthrow.level, (float) reverse.level };
         c.pitch = (float) (tracker.voiced ? tracker.f0 : 0.0); c.voiced = tracker.voiced; c.choirLow = choirLow;
+        c.pitchProgress = (float) pitch.progress;
         return c;
     }
 

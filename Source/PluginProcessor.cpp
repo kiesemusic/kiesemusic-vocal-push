@@ -96,7 +96,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     ch (pid::cThrowDiv, "Telephone Throw Time", choices::throwDiv, 1);
     ch (pid::cOctMode, "Warm Octave Mode", choices::octMode, 1);
     ch (pid::cChoirNote, "Kinderchor Octave Limit", choices::choirNotes(), 69 - choices::choirFirstMidi);
-    bl (pid::cPitchOn, "Pitchdown On", false);
+    bl (pid::cPitchOn, "Pitchdown GO", false);
     ch (pid::cPitchMode, "Pitchdown Mode", choices::pitchMode, 0);
     ch (pid::cPitchTime, "Pitchdown Time", choices::pitchTime, 2);
     L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::cPitchDepth, 1 }, "Pitchdown Depth", NormalisableRange<float> (1.0f, 12.0f, 1.0f), 5.0f,
@@ -134,7 +134,10 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
 
 void KMVocalPushProcessor::handleAsyncUpdate()
 {
-    setLatencySamples (totalLatency());
+    // Pitchdown ist durchgelaufen -> GO springt zurück
+    if (pitchOffPending.exchange (false))
+        if (auto* prm = apvts.getParameter (pid::cPitchOn)) prm->setValueNotifyingHost (0.0f);
+    if (totalLatency() != getLatencySamples()) setLatencySamples (totalLatency());
 }
 
 void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
@@ -202,7 +205,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     meters.dly = m.dlyLevel; meters.dlyDuck = m.dlyDuckDb; meters.rev = m.revLevel; meters.revDuck = m.revDuckDb;
     meters.inPeak = m.inPeak; meters.outPeak = m.outPeak; meters.bpm = (float) bpm;
     for (int i = 0; i < km::cfCount; ++i) meters.creative[(size_t) i] = m.creative.level[(size_t) i];
-    meters.pitch = m.creative.pitch; meters.choirLow = m.creative.choirLow; meters.net = m.netDb;
+    meters.pitch = m.creative.pitch; meters.choirLow = m.creative.choirLow; meters.net = m.netDb; meters.pitchProgress = m.creative.pitchProgress;
+    if (m.creative.pitchFinished) { pitchOffPending = true; triggerAsyncUpdate(); }
     meters.latencyMs = roundToInt (1000.0 * totalLatency() / baseRate);
     for (size_t b = 0; b < m.harshCuts.size(); ++b) meters.harsh[b] = m.harshCuts[b];
 }

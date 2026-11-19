@@ -36,6 +36,34 @@ private:
 };
 
 //==============================================================================
+// Kinderchor: Tonhöhen der letzten 2 Takte wie im MIDI-Fenster + Grenz-Schieber (rastet auf Halbtönen ein)
+class ChoirRoll : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit ChoirRoll (juce::AudioProcessorValueTreeState&);
+    void push (float hz, float bpm);           // aus dem GUI-Timer
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+private:
+    juce::Rectangle<float> area() const;
+    float yForBoundary (int note) const;       // Unterkante der Notenzeile
+    int noteAt (float y) const;
+    void updateRange();
+    int limitMidi() const { return choices::choirFirstMidi + limitIdx; }
+    void setLimit (int midi, bool gesture);
+    static constexpr int kHist = 1024;
+    std::array<float, kHist> hMidi {}; std::array<double, kHist> hTime {};
+    int hw = 0; double windowSec = 4.0;
+    int lo = 57, hi = 76, limitIdx = 21;
+    bool dragging = false;
+    std::unique_ptr<juce::ParameterAttachment> att;
+};
+
+//==============================================================================
 // Seite 1: MAIN | CLEAN UP | COLOR | SPACE
 class ChainPage : public juce::Component
 {
@@ -108,7 +136,7 @@ private:
     };
     std::array<Card, km::cfCount> cards;
     kmui::Segments revDiv, gateDiv, throwDiv, octMode;
-    kmui::Choice choirNote;
+    ChoirRoll choirRoll;
     // PITCHDOWN-Karte
     juce::Rectangle<int> pitchCard;
     kmui::VisualScreen pitchScreen { "" };

@@ -397,6 +397,14 @@ public:
     {
         const auto& t = th();
         auto r = getLocalBounds().toFloat().reduced (1.0f);
+        if ((bool) getProperties().getWithDefault ("onActive", false))
+        {
+            // sitzt auf einem aktiven (goldenen) Seiten-Button: dunkel hinterlegt + schwarzer Rand, Farben bleiben
+            g.setColour (Colour (0xff17130f)); g.fillEllipse (r);
+            g.setColour (hi ? col::orange : Colours::black); g.drawEllipse (r, 1.5f);
+            drawPowerIcon (g, r.reduced (0.5f), getToggleState());
+            return;
+        }
         g.setColour (getToggleState() ? col::orange.withAlpha (0.16f) : t.well); g.fillEllipse (r);
         g.setColour (hi ? col::orange : t.wellBorder); g.drawEllipse (r, 1.0f);
         drawPowerIcon (g, r, getToggleState());

@@ -52,7 +52,7 @@ struct MeterBus
     std::atomic<float> grDown { 0 }, up { 0 }, rider { 0 }, deess { 0 }, dereverb { 0 }, limit { 0 }, sat { 0 }, lofi { 0 },
                        dly { 0 }, dlyDuck { 0 }, rev { 0 }, revDuck { 0 }, inPeak { 0 }, outPeak { 0 }, bpm { 120 };
     std::array<std::atomic<float>, km::cfCount> creative {};
-    std::atomic<float> pitch { 0 }, net { 0 };
+    std::atomic<float> pitch { 0 }, net { 0 }, pitchProgress { 0 };
     std::atomic<bool> choirLow { false };
     std::atomic<int>   latencyMs { 0 };
     std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {};
@@ -60,6 +60,7 @@ struct MeterBus
 
 class KMVocalPushProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
+    std::atomic<bool> pitchOffPending { false };
 public:
     KMVocalPushProcessor();
     ~KMVocalPushProcessor() override { cancelPendingUpdate(); }

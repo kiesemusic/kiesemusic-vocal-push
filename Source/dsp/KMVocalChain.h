@@ -202,6 +202,7 @@ public:
         m.revDuckDb = (float) (revFade > 0 ? reverb.duckDb() : 0.0);
         m.outPeak = (float) outPk;
         m.creative = creative.meters();
+        m.creative.pitchFinished = creative.takePitchFinished();
     }
 
 private:
