@@ -46,6 +46,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::body,    "Body",  -100, 100,  0, body);
     fl (pid::mix,     "Mix",      0, 100, 100, pct);
     bl (pid::limiter, "Output Limiter", true);
+    fl (pid::output,  "Output", -24, 6, 0, db);
     // CLEAN UP
     bl (pid::cleanOn, "Clean Up On", true);
     fl (pid::lift,    "Lift Quiet Syllables", 0, 100, 0, pct);
@@ -138,7 +139,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
 
     km::ChainParams p;
     p.push = get (pid::push) / 100.0f;   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
-    p.body = get (pid::body) / 100.0f;   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
+    p.body = get (pid::body) / 100.0f; p.outputDb = get (pid::output);   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
     p.cleanOn = get (pid::cleanOn) > 0.5f; p.colorOn = get (pid::colorOn) > 0.5f; p.spaceOn = get (pid::spaceOn) > 0.5f;
     p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
     p.lift = get (pid::lift) / 100.0f;   p.tame = get (pid::tame) / 100.0f;

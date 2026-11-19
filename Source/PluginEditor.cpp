@@ -667,15 +667,16 @@ void ThemeButton::paintButton (Graphics& g, bool hi, bool)
 
 //==============================================================================
 KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel& l)
-    : proc (p), lnf (l), chain (p), creative (p)
+    : proc (p), lnf (l), chain (p), creative (p), output (p.apvts, pid::output, "OUTPUT", 8.5f)
 {
     logo = kmLogo();
-    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &themeBtn, &presetBox, &prev, &next, &save })
+    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &themeBtn, &output, &presetBox, &prev, &next, &save })
         addAndMakeVisible (c);
     pageChain.onClick = [this] { showPage (0); };
     pageCreative.onClick = [this] { showPage (1); };
     themeBtn.onClick = [this] { toggleTheme(); };
     themeBtn.setTooltip ("Light / Dark Mode");
+    output.setTooltip ("Gesamtlautstaerke am Ende der Kette (vor dem Limiter) - gegen Uebersteuerung bei vielen Effekten");
     showPage (0);
     presetBox.setJustificationType (Justification::centred);
     presetBox.onChange = [this] { presetChosen(); };
@@ -718,6 +719,7 @@ void KMVocalPushEditor::Content::resized()
     next.setBounds (bar.removeFromRight (30));
     presetBox.setBounds (bar.reduced (6, 0));
     themeBtn.setBounds (getWidth() - 46, 16, 28, 28);
+    output.setBounds (getWidth() - 350, 2, 60, 62);
     pageCreative.setBounds (getWidth() - 160, 16, 104, 28);
     pageChain.setBounds (getWidth() - 278, 16, 112, 28);
 }

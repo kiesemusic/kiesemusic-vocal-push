@@ -134,6 +134,7 @@ private:
         CreativePage creative;
         juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" };
         ThemeButton themeBtn;
+        kmui::Knob output;
         juce::ComboBox presetBox;
         juce::TextButton prev { "<" }, next { ">" }, save { "SAVE" };
         juce::Array<juce::File> userFiles;

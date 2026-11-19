@@ -16,7 +16,7 @@ namespace km
 
 struct ChainParams
 {
-    float push = 0.5f, gainDb = 0.0f, tone = 0.0f, body = 0.0f, mix = 1.0f;
+    float push = 0.5f, gainDb = 0.0f, tone = 0.0f, body = 0.0f, mix = 1.0f, outputDb = 0.0f;
     float lift = 0.0f, tame = 0.0f;
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
     float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f;
@@ -155,6 +155,7 @@ public:
         fs = sampleRate;
         creative.prepare (fs); delay.prepare (fs); reverb.prepare (fs); limiter.prepare (fs);
         fadeStep = 1.0 / (0.02 * fs);
+        outC = timeCoef (20.0, fs); outG = 1.0;
         reset();
     }
     void reset() { creative.reset(); delay.reset(); reverb.reset(); limiter.reset(); dlyFade = revFade = 0; }
@@ -183,6 +184,8 @@ public:
             if (dlyFade > 0.0) delay.process (l, r, numCh, oL, oR, p.bpm, p.dlyDiv, p.dlyFb, p.dlyMix * dlyFade, p.dlyDuck, p.dlyWidth);
             if (revFade > 0.0) reverb.process (l, r, numCh, oL, oR, p.revMix * revFade, p.revDuck);
 
+            outG += outC * (dbToGain (p.outputDb) - outG);     // OUTPUT: Summe vor dem Limiter
+            oL *= outG; oR *= outG;
             limiter.process (oL, oR, numCh, p.limiter);
             ch[0][i] = (float) oL;
             if (numCh > 1) ch[1][i] = (float) oR;
@@ -198,7 +201,7 @@ public:
     }
 
 private:
-    double fs = 48000, fadeStep = 0.001, dlyFade = 0, revFade = 0;
+    double fs = 48000, fadeStep = 0.001, dlyFade = 0, revFade = 0, outC = 0.001, outG = 1.0;
     ChainParams target;
     CreativeRack creative;
     TempoDelay delay; FdnReverb reverb; OutputLimiter limiter;

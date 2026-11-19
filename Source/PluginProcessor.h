@@ -5,7 +5,7 @@
 // Parameter-IDs
 namespace pid
 {
-    inline const juce::String push = "push", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
+    inline const juce::String output = "output", push = "push", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
         lift = "lift", tame = "tame", deess = "deess", deharsh = "deharsh", dereverb = "dereverb",
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
