@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v8.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v8.3", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -189,8 +189,8 @@ ChoirRoll::ChoirRoll (AudioProcessorValueTreeState& s)
 }
 Rectangle<float> ChoirRoll::area() const
 {
-    auto r = getLocalBounds().toFloat().reduced (8, 6);
-    r.removeFromBottom (13);
+    auto r = getLocalBounds().toFloat().reduced (10, 8);
+    r.removeFromBottom (16);
     return r;
 }
 void ChoirRoll::push (float hz, float bpm)
@@ -229,6 +229,13 @@ int ChoirRoll::noteAt (float y) const
 }
 void ChoirRoll::paint (Graphics& g)
 {
+    {   // eigener Bildschirm-Hintergrund (läuft im Popup)
+        auto r = getLocalBounds().toFloat().reduced (2.0f);
+        g.setGradientFill (ColourGradient (col::screen2, r.getX(), r.getY(), col::screen, r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, 8.0f);
+        g.setColour (col::sDim); g.setFont (font (9.0f));
+        g.drawText (String::fromUTF8 ("KINDERCHOR · LETZTE 2 TAKTE · LINIE = AB HIER UNISONO"), r.reduced (10, 4).removeFromBottom (12), Justification::centredLeft);
+    }
     const auto a = area();
     const float lane = a.getHeight() / (float) (hi - lo + 1);
     const int lim = limitMidi();
@@ -633,8 +640,18 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.solo->setTooltip ("Solo: Originalstimme stumm, nur dieser Effekt");
         addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo);
     }
-    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &throwDiv, &octMode, &choirRoll, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
+    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &throwDiv, &octMode, &choirOpen, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
         addAndMakeVisible (c);
+    choirOpen.setTooltip (String::fromUTF8 ("Notenansicht öffnen und die Oktavgrenze einstellen"));
+    choirOpen.onClick = [this]
+    {
+        if (rollBox != nullptr) { rollBox->dismiss(); return; }
+        auto* top = getTopLevelComponent();
+        choirRoll.setSize (480, 240);
+        auto* box = new CallOutBox (choirRoll, top->getLocalArea (&choirOpen, choirOpen.getLocalBounds()), top);
+        rollBox = box;
+        box->enterModalState (true, nullptr, true);
+    };
     pitchOn.setTooltip (String::fromUTF8 ("GO: Drift startet, nach Ablauf der Zeit wird die Stimme automatisch wieder normal"));
     pitchMode.setTooltip (String::fromUTF8 ("MAIN: Hauptstimme wird gepitcht  ·  DUB: Hauptstimme bleibt, driftende Kopie mit Echo kommt dazu"));
     octMode.setTooltip ("MONO = mittig, WIDE = sehr breit");
@@ -666,7 +683,15 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         const float a = act (km::cfDouble, 8.0f);
         for (int k = 0; k < 3; ++k) wave (g, r, (k - 1) * 9.0f, 7.0f * a, 14.0f, ph * 0.2f + k * 0.7f, brand (k / 3.0f).withAlpha (0.4f + 0.5f * a), 1.6f);
     };
-    cards[km::cfChoir].screen->drawVisual = [] (Graphics&, Rectangle<float>) {};   // Inhalt zeichnet ChoirRoll
+    cards[km::cfChoir].screen->drawVisual = [this] (Graphics& g, Rectangle<float> r)
+    {
+        // Live-Ton der Hauptstimme + aktueller Modus (Notenansicht mit Grenzlinie über den Knopf darunter)
+        const int limitMidi = choices::choirFirstMidi + (int) param (proc, pid::cChoirNote);
+        if (pitchHz > 0) screenText (g, r, choices::noteName (roundToInt (69.0 + 12.0 * std::log2 (pitchHz / 440.0))), Justification::topLeft, 12.0f, col::sText);
+        else screenText (g, r, "--", Justification::topLeft, 12.0f, col::sDim);
+        screenText (g, r, choirLowNow ? "UNISONO" : "+12", Justification::topRight, 9.5f, choirLowNow ? col::orange : col::gold);
+        screenText (g, r, "GRENZE " + choices::noteName (limitMidi), Justification::bottomRight, 8.5f, col::sDim);
+    };
     cards[km::cfStadium].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
     {
         const float a = act (km::cfStadium, 5.0f);
@@ -777,6 +802,8 @@ void CreativePage::renderStatic (Graphics& g)
     g.drawText ("RATE", gt.getX() + 98, gt.getBottom() - 60, gt.getWidth() - 108, 12, Justification::centredLeft);
     auto& tt = cards[km::cfThrow].bounds;
     g.drawText ("TIME", tt.getX() + 98, tt.getBottom() - 60, tt.getWidth() - 108, 12, Justification::centredLeft);
+    auto& chb = cards[km::cfChoir].bounds;
+    g.drawText ("OKTAVGRENZE", chb.getX() + 98, chb.getBottom() - 60, chb.getWidth() - 108, 12, Justification::centredLeft);
     auto& oc = cards[km::cfOctave].bounds;
     g.drawText ("STEREO", oc.getX() + 98, oc.getBottom() - 60, oc.getWidth() - 108, 12, Justification::centredLeft);
 
@@ -809,12 +836,7 @@ void CreativePage::resized()
     gateDiv.setBounds (extra (cards[km::cfGate].bounds));
     throwDiv.setBounds (extra (cards[km::cfThrow].bounds));
     octMode.setBounds (extra (cards[km::cfOctave].bounds));
-    {   // Kinderchor: größeres Fenster für die Tonhöhen-Anzeige
-        auto& c = cards[km::cfChoir]; const auto& b = c.bounds;
-        c.screen->setBounds (b.getX() + 10, b.getY() + 36, w - 20, 140);
-        c.fader->setBounds (b.getX() + 8, b.getY() + 182, 84, h - 188);
-        choirRoll.setBounds (c.screen->getBounds());
-    }
+    choirOpen.setBounds (extra (cards[km::cfChoir].bounds));
 
     pitchCard = cell (km::cfCount);
     const auto& pc = pitchCard;
@@ -842,7 +864,8 @@ void CreativePage::tick (float phase)
     pitchHz = pitchHz > 0 && proc.meters.pitch.load() > 0 ? pitchHz * 0.6f + proc.meters.pitch.load() * 0.4f : proc.meters.pitch.load();
     choirLowNow = proc.meters.choirLow.load();
     choirRoll.push (proc.meters.pitch.load(), proc.meters.bpm.load());
-    const bool on = param (proc, pid::cPitchOn) > 0.5f, dub = (int) param (proc, pid::cPitchMode) == 1;
+    const int lim = (int) param (proc, pid::cChoirNote);
+    if (lim != shownLimit) { shownLimit = lim; choirOpen.setButtonText (String::fromUTF8 ("NOTEN  ·  ") + choices::noteName (choices::choirFirstMidi + lim) + String::fromUTF8 ("  \xe2\x96\xbe")); }    const bool on = param (proc, pid::cPitchOn) > 0.5f, dub = (int) param (proc, pid::cPitchMode) == 1;
     pitchScreen.setAlpha (on ? 1.0f : 0.55f); pitchScreen.repaint();
     const float la = dub ? 1.0f : 0.35f; if (std::abs (pitchLevel.getAlpha() - la) > 0.01f) pitchLevel.setAlpha (la);
 }
@@ -993,7 +1016,7 @@ void KMVocalPushEditor::Content::resized()
     // kleiner runder Bypass rechts im jeweiligen Seiten-Button
     chainBypass.setBounds (pageChain.getRight() - 24, pageChain.getY() + 5, 18, 18);
     {   // unauffällig direkt hinter der Versionszeile im Footer
-        GlyphArrangement ga; ga.addLineOfText (font (9.5f, false), "KieseMusic Vocal Push v8.2", 0, 0);
+        GlyphArrangement ga; ga.addLineOfText (font (9.5f, false), "KieseMusic Vocal Push v8.3", 0, 0);
         const int x = 18 + (int) std::ceil (ga.getBoundingBox (0, -1, true).getWidth()) + 6;
         dontPush.setBounds (x, getHeight() - 18, 12, 12);
     }

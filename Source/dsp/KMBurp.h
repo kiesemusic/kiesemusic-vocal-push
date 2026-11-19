@@ -240,18 +240,34 @@ private:
             }
     }
 
+    // Note der GANZEN Silbe: energiegewichtetes Halbton-Histogramm über den Kern der Silbe (Einschwingen/Ausklang
+    // weggelassen) – Vibrato, Schleifer und kurze Ausreißer entscheiden nicht mehr über den Ton
     double segmentPitch (const Slot& s) const
     {
-        float v[256]; int n = 0, total = 0;
-        for (long long b = s.start / kBlock; b <= (s.start + s.segLen) / kBlock && n < 256; ++b)
+        std::array<double, 128> w {}, off {};
+        const long long b0 = (s.start + (long long) (0.15 * s.segLen)) / kBlock, b1 = (s.start + (long long) (0.9 * s.segLen)) / kBlock;
+        int voiced = 0, total = 0;
+        const size_t H = pitchHist.size();
+        for (long long b = b0; b <= b1; ++b)
         {
             ++total;
-            const float m = pitchHist[(size_t) (b % (long long) pitchHist.size())];
-            if (m > 0) v[n++] = m;
+            const size_t i = (size_t) (b % (long long) H);
+            const float m = pitchHist[i];
+            if (m <= 0) continue;
+            ++voiced;
+            const int n = std::clamp ((int) std::lround (m), 0, 127);
+            const double e = std::sqrt (std::max (1e-12, (double) qHist[i]));
+            w[(size_t) n] += e; off[(size_t) n] += e * (m - n);
         }
-        if (n < std::max (2, total / 4)) return -1.0;
-        std::sort (v, v + n);
-        return v[n / 2];
+        if (voiced < std::max (3, total / 4)) return -1.0;
+        // Nachbar-Halbtöne mitzählen (Vibrato um die Note herum)
+        int best = 0; double bw = -1;
+        for (int n = 1; n < 127; ++n)
+        {
+            const double v = w[(size_t) n] + 0.5 * (w[(size_t) n - 1] + w[(size_t) n + 1]);
+            if (v > bw) { bw = v; best = n; }
+        }
+        return best + (w[(size_t) best] > 0 ? off[(size_t) best] / w[(size_t) best] : 0.0);
     }
 
     void decide (Slot& s, double intensity)
@@ -281,7 +297,8 @@ private:
             if (std::abs (d) > 2.5) continue;
             const double nat = e.data.size() / std::pow (2.0, d / 12.0);
             double sc = std::abs (d) * 0.6 + rng.uni() * 0.9;
-            sc += nat >= s.segLen ? std::min (1.0, 0.15 * (nat / s.segLen - 1.0)) : 2.5 * (s.segLen / nat - 1.0);
+            // Originallänge bevorzugen, die zur Silbe passt: zu lang = wird abgeschnitten, zu kurz = Stille danach
+            sc += nat > s.segLen ? std::min (1.5, 1.2 * (nat / s.segLen - 1.0)) : 0.8 * (1.0 - nat / s.segLen);
             for (int u : recent) if (u == i) sc += 1.6;               // Round Robin
             if (sc < bestScore) { bestScore = sc; best = i; }
         }
@@ -293,14 +310,8 @@ private:
         s.entry = best;
         s.speed = std::pow (2.0, (target - e.midi) / 12.0);
         s.natLen = e.data.size() / s.speed;
-        s.attackN = (int) std::min (0.08 * fs, s.natLen * 0.5);
-        if (s.natLen >= s.segLen) { s.stretch = 1.0; s.outLen = s.segLen; }
-        else
-        {
-            const double want = std::min ((double) s.segLen, s.attackN + (s.natLen - s.attackN) * 3.0);
-            s.stretch = (want - s.attackN) / std::max (1.0, s.natLen - s.attackN);
-            s.outLen = (int) want;
-        }
+        s.attackN = 0; s.stretch = 1.0;                                 // kein Stretching: Original-Rülpser
+        s.outLen = (int) std::min ((double) s.segLen, s.natLen);       // länger als die Note -> sauber abgeschnitten
         s.outLen = std::min (s.outLen, (int) s.buf.size());
         // Lautstärke an die Stimme anpassen
         const double vocRms = std::sqrt (std::max (1e-12, s.sumSq));
@@ -351,7 +362,7 @@ private:
             }
             // sauberes Ende genau auf Silbenlänge
             const int fo = (int) (0.025 * fs);
-            if (j > s.outLen - fo) y *= std::max (0.0, (double) (s.outLen - j) / fo);
+            if (s.outLen < (int) (s.natLen - 1) && j > s.outLen - fo) y *= std::max (0.0, (double) (s.outLen - j) / fo);
             if (j < (int) (0.002 * fs)) y *= j / (0.002 * fs);
             s.buf[(size_t) j] = (float) y;
         }

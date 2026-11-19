@@ -1,4 +1,4 @@
-# KieseMusic Vocal Push v8.2
+# KieseMusic Vocal Push v8.3
 
 Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung. Design: „Studio Glass“ mit Dark- und Light-Mode.
 
@@ -14,7 +14,7 @@ Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone
 Die Werte stehen dezent im Knob und werden beim Bewegen oder Überfahren hervorgehoben. Doppelklick setzt den Standardwert.
 
 ## Seite CREATIVE (10 Effekte, je mit Solo-Button)
-Warm Octave (MONO/WIDE) · Double Tracks · Kinderchor (Tonhöhen der letzten 2 Takte als MIDI-Ansicht, Grenzlinie per Ziehen auf Halbtöne einrastend) · Stadium Chant · Monster Gang (links -3, rechts -6 Halbtöne) · Vinyl Ghost · Rhythmic Gate (1/4 bis 1/32) · Telephone Throw (1/2, 1/4, 1/8) · Reverse Hall (ignoriert Atmer, Klicks und den Silbenanfang, richtet sich am eigentlichen Stimmeinsatz aus) · Pitchdown (GO startet den Drift, nach 1/16 bis 2 Takten automatisch zurück auf normal, -1 bis -12 Halbtöne, MAIN oder DUB mit Echo)
+Warm Octave (MONO/WIDE) · Double Tracks · Kinderchor (Knopf „NOTEN“ öffnet die MIDI-Ansicht der letzten 2 Takte, Grenzlinie per Ziehen auf Halbtöne einrastend) · Stadium Chant · Monster Gang (links -3, rechts -6 Halbtöne) · Vinyl Ghost · Rhythmic Gate (1/4 bis 1/32) · Telephone Throw (1/2, 1/4, 1/8) · Reverse Hall (ignoriert Atmer, Klicks und den Silbenanfang, richtet sich am eigentlichen Stimmeinsatz aus) · Pitchdown (GO startet den Drift, nach 1/16 bis 2 Takten automatisch zurück auf normal, -1 bis -12 Halbtöne, MAIN oder DUB mit Echo)
 
 Tonhöhenerkennung v8: volle Auflösung, Oktav- und Unteroktav-Prüfung, Entscheidung mit Blick in die Zukunft und weiches Zurücknehmen der Layer bei unsicheren Stellen. Gilt für alle Tonhöhen-Effekte.
 

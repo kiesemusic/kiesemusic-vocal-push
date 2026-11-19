@@ -118,6 +118,7 @@ class CreativePage : public juce::Component
 {
 public:
     explicit CreativePage (KMVocalPushProcessor&);
+    ~CreativePage() override { if (rollBox != nullptr) delete rollBox.getComponent(); }
     void paint (juce::Graphics&) override;
     void resized() override;
     void tick (float phase);
@@ -136,7 +137,10 @@ private:
     };
     std::array<Card, km::cfCount> cards;
     kmui::Segments revDiv, gateDiv, throwDiv, octMode;
-    ChoirRoll choirRoll;
+    ChoirRoll choirRoll;                         // öffnet sich erst per Knopf (Popup)
+    juce::TextButton choirOpen;
+    juce::Component::SafePointer<juce::CallOutBox> rollBox;
+    int shownLimit = -1;
     // PITCHDOWN-Karte
     juce::Rectangle<int> pitchCard;
     kmui::VisualScreen pitchScreen { "" };
