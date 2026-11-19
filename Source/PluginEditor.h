@@ -1,40 +1,77 @@
 #pragma once
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "KMGui.h"
 
 //==============================================================================
-// KieseMusic-Farben – hier zentral anpassen (z. B. exakte Hex-Werte der Website)
-namespace kmTheme
+// Seiten
+struct MainPage : public juce::Component
 {
-    const juce::Colour background   { 0xff0d0d0f };  // fast schwarz
-    const juce::Colour panel        { 0xff17171b };
-    const juce::Colour panelEdge    { 0xff2a2a31 };
-    const juce::Colour accent       { 0xfff2b632 };  // KieseMusic-Akzent (Gold) – anpassen
-    const juce::Colour accentHot    { 0xffff5a1f };  // für starke Gain Reduction
-    const juce::Colour text         { 0xfff4f4f4 };
-    const juce::Colour textDim      { 0xff8d8d96 };
-}
+    MainPage (KMVocalPushProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick();
 
-//==============================================================================
-class KMLookAndFeel : public juce::LookAndFeel_V4
+    KMVocalPushProcessor& proc;
+    kmui::Knob push, gain, tone, body, mix;
+    kmui::Toggle rider, limiter;
+    juce::Label toneName;
+};
+
+struct CleanPage : public juce::Component
 {
-public:
-    KMLookAndFeel();
-    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
-                           float startAngle, float endAngle, juce::Slider&) override;
-    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;
-    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted, bool down) override;
-    juce::Font getComboBoxFont (juce::ComboBox&) override;
+    CleanPage (KMVocalPushProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick();
+
+    KMVocalPushProcessor& proc;
+    kmui::Knob deess, deharsh;
+    kmui::MiniBar deessBar { "WORK", 18.0f };
+    kmui::HarshDisplay harsh;
+};
+
+struct ColorPage : public juce::Component
+{
+    ColorPage (KMVocalPushProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick();
+
+    KMVocalPushProcessor& proc;
+    kmui::Segments satType;
+    kmui::Knob satAmt;
+    kmui::MiniBar satBar { "DRIVE", 0.15f };
+    kmui::Segments lofiType;
+    kmui::Knob lofiAmt;
+    kmui::MiniBar lofiBar { "LEVEL", 0.25f };
+    kmui::Knob width;
+};
+
+struct SpacePage : public juce::Component
+{
+    SpacePage (KMVocalPushProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick();
+
+    KMVocalPushProcessor& proc;
+    kmui::Toggle dlyOn;   kmui::Choice dlyType, dlyDiv;  kmui::Knob dlyFb, dlyMix, dlyDuck;  kmui::DelayDisplay dlyView;
+    kmui::Toggle revOn;   kmui::Choice revType;          kmui::Knob revSize, revMix, revDuck; kmui::ReverbDisplay revView;
+    juce::Label bpmLabel;
 };
 
 //==============================================================================
-class GainReductionMeter : public juce::Component
+class TabBar : public juce::Component
 {
 public:
-    void setValues (float grDb, float outDb);
+    std::function<void (int)> onChange;
+    juce::StringArray names { "MAIN", "CLEAN-UP", "COLOR", "SPACE" };
+    std::array<bool, 4> active {};
+    int current = 0;
+
     void paint (juce::Graphics&) override;
-private:
-    float gr = 0.0f, grHold = 0.0f, out = -100.0f;
+    void mouseUp (const juce::MouseEvent&) override;
 };
 
 //==============================================================================
@@ -44,38 +81,42 @@ public:
     explicit KMVocalPushEditor (KMVocalPushProcessor&);
     ~KMVocalPushEditor() override;
 
-    void paint (juce::Graphics&) override;
+    void paint (juce::Graphics&) override {}
     void resized() override;
 
+    static constexpr int W = 960, H = 600;
+
 private:
-    void timerCallback() override;
-    void refreshPresetList();
-    void presetChosen();
-    void stepPreset (int delta);
-    void savePreset();
-
-    struct Knob
+    struct Content : public juce::Component
     {
-        juce::Slider slider;
-        juce::Label  label;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+        Content (KMVocalPushProcessor&);
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        void tick();
+        void showPage (int);
+
+        void refreshPresets();
+        void presetChosen();
+        void stepPreset (int);
+        void savePreset();
+
+        KMVocalPushProcessor& proc;
+        juce::Image logo;
+        TabBar tabs;
+        MainPage main; CleanPage clean; ColorPage color; SpacePage space;
+        kmui::GainReductionMeter gr;
+        kmui::LevelMeter inMeter { "IN" }, outMeter { "OUT" };
+        juce::ComboBox presetBox;
+        juce::TextButton prev { "<" }, next { ">" }, save { "SAVE" };
+        juce::Array<juce::File> userFiles;
+        std::unique_ptr<juce::FileChooser> chooser;
+        juce::TooltipWindow tooltips { this, 700 };
     };
-    void setupKnob (Knob&, const juce::String& paramId, const juce::String& name);
 
-    KMVocalPushProcessor& proc;
-    KMLookAndFeel lnf;
+    void timerCallback() override;
 
-    Knob push, gain, body, mix;
-    juce::ToggleButton lofiButton { "LOFI" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lofiAttachment;
-
-    juce::ComboBox presetBox;
-    juce::TextButton prevButton { "<" }, nextButton { ">" }, saveButton { "SAVE" };
-    juce::Array<juce::File> userPresetFiles;
-    std::unique_ptr<juce::FileChooser> chooser;
-
-    GainReductionMeter meter;
-    juce::Image logo;
+    kmui::LookAndFeel lnf;
+    Content content;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KMVocalPushEditor)
 };

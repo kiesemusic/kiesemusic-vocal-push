@@ -1,23 +1,35 @@
-# KieseMusic Vocal Push
+# KieseMusic Vocal Push v2
 
-Vocal-Kompressor als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Das Bedienkonzept orientiert sich an „One-Knob“-Vocal-Kompressoren wie Gain Reduction Deluxe. Der Algorithmus ist eine eigene Entwicklung und keine Kopie.
+Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung.
 
-## Regler
+## Seiten
 
-| Regler | Funktion |
-|---|---|
-| **PUSH** | Kompressionsintensität 0–100 %. Threshold (−6 … −36 dBFS), Ratio (1:1 … 12:1) und Attack (3 … 0,5 ms) sind intern gekoppelt. Release ist programmabhängig (50 ms … 650 ms, je nachdem wie lange und wie stark komprimiert wird). Ein Teil der Pegelreduktion wird automatisch ausgeglichen. |
-| **GAIN** | Make-up-Gain (−12 … +24 dB). Mehr Gain bedeutet gleichzeitig mehr Sättigung (weich, leicht asymmetrisch, also 2. + 3. Harmonische). |
-| **BODY** | Low-Shelf bei 120 Hz nach der Kompression, bis +9 dB. |
-| **MIX** | Dry/Wet für Parallelkompression. |
-| **LOFI** | Telefon-/Bandpass-Sound (ca. 400 Hz – 3,2 kHz) im Wet-Signal, Umschaltung ohne Klicks. |
+**MAIN**
+- **PUSH**: kombinierte Downward- und Upward-Kompression mit 2 ms Lookahead. Das wirkt wie 0 ms Attack, das Release ist extrem kurz (15–32 ms) mit Hold. Bei 100 % werden die Vocals voll und upfront und bleiben trotzdem verzerrungsfrei (THD im Test 0,000 %).
+- **GAIN**: cleanes Make-up
+- **TONE**: morpht durch fünf Charaktere: WARM · SMOOTH · NEUTRAL · PRESENCE · AIR
+- **BODY**: Low-Shelf bei 120 Hz
+- **MIX**: Parallelkompression
+- **INPUT RIDER**: gleicht den Pegel vor der Kompression an
+- **LIMITER**: Sicherheit bei -0,5 dBFS
 
-Weitere Eigenschaften:
-- Sidechain-Hochpass bei 150 Hz (24 dB/Okt.), damit Plosive und Bässe die Kompression nicht auslösen
-- Stereo-gelinkte Regelung
-- 2-fach-Oversampling (linearphasig, Latenz wird dem Host gemeldet)
-- GR-Meter mit Peak-Hold und Clip-Anzeige
-- 10 Factory-Presets und eigene Presets (Button **SAVE**, gespeichert unter `Dokumente/KieseMusic/Vocal Push Presets`)
+**CLEAN-UP**
+- **DE-ESSER**: dynamisches High-Shelf ab 4,5 kHz, mit Arbeitsanzeige
+- **DE-HARSH**: dynamischer Resonanz-Unterdrücker mit 24 Bändern (1,2–14 kHz). Er senkt nur Resonanzen ab, die aus ihrer spektralen Umgebung herausstechen, und zeigt sie live an.
+
+**COLOR**
+- **SATURATION**: Tape · Tube · Console · Crunch · Fuzz, mit automatischem Pegelausgleich
+- **LOFI**: Phone · Radio · Megaphone · Vintage · Bitcrush · Destroy. Ein erneuter Klick auf den aktiven Typ schaltet LOFI aus.
+- **DOUBLER**: künstliche Doppelung, macht die Stimme breiter
+
+**SPACE**
+- **DELAY**: Stereo · Ping-Pong · Wide · Dub · Tape · Slapback. Synchron zum DAW-Tempo (1/1 bis 1/16, punktiert und triolisch), mit Feedback, Mix und Ducking.
+- **REVERB**: Room · Plate · Hall · Chamber · Cathedral, mit Size, Mix und Ducking
+- **Ducking**: drückt Delay und Hall herunter, solange gesungen wird. In den Pausen blühen sie auf.
+
+Rechts sind immer sichtbar: das GR-Meter (Downward rot/orange nach unten, Upward gold nach oben) sowie IN/OUT-Meter. Kleine Punkte an den Tabs zeigen, welche Module aktiv sind. Das Fenster ist frei skalierbar.
+
+Presets: 24 Factory-Presets (Male, Female, Metal, Rap, FX, Utility) und eigene Presets über **SAVE** (gespeichert unter `Dokumente/KieseMusic/Vocal Push Presets`).
 
 ## Bauen ohne eigene Entwicklungsumgebung (GitHub, kostenlos)
 
@@ -51,15 +63,15 @@ Anschließend in der DAW nach Plugins suchen lassen. „KieseMusic Vocal Push“
 
 ## Anpassen
 
-- **Logo:** euer Logo als `Assets/logo.png` speichern (PNG mit transparentem Hintergrund, ca. 300 × 60 px) und neu bauen. Ohne Logo erscheint der Schriftzug „KIESEMUSIC“.
-- **Farben:** in `Source/PluginEditor.h` im Block `kmTheme`. Der Akzent ist aktuell Gold `#F2B632`.
-- **Klang:** alle Kennwerte stehen in `Source/KMVocalCompressor.h` (`thresholdFor`, `ratioFor`, Attack/Release in `process`).
+- **Logo:** liegt unter `Assets/logo.png` (transparentes PNG).
+- **Farben:** in `Source/KMGui.h` im Block `col` (Gold `#FFB435`, Orange `#EA7321`, Rot `#C40C0C`).
+- **Klang:** DSP in `Source/dsp/` (Dynamik, Color, Space, Kette).
 - **Presets:** `factoryPresets()` in `Source/PluginProcessor.cpp`.
 
 ## DSP-Test ohne DAW
 
 ```bash
-cd tests && g++ -O2 -std=c++17 dsp_test.cpp -I../Source -o dsp_test && ./dsp_test
+cd tests && g++ -O2 -std=c++17 dsp_test.cpp -I../Source/dsp -o dsp_test && ./dsp_test
 ```
 
 ## Hinweise

@@ -1,359 +1,440 @@
 #include "PluginEditor.h"
-
 #if KM_HAS_LOGO
  #include "BinaryData.h"
 #endif
 
 using namespace juce;
+using namespace kmui;
 
-static Font kmFont (float h, bool bold = true)
-{
-    return Font (FontOptions (h, bold ? Font::bold : Font::plain));
-}
-
-static const String kStar = String::fromUTF8 ("\xe2\x98\x86"); // ☆
+static float param (KMVocalPushProcessor& p, const String& id) { return p.apvts.getRawParameterValue (id)->load(); }
 
 //==============================================================================
-KMLookAndFeel::KMLookAndFeel()
+// MAIN
+MainPage::MainPage (KMVocalPushProcessor& p)
+    : proc (p),
+      push (p.apvts, pid::push, "PUSH", 20.0f), gain (p.apvts, pid::gain, "GAIN"), tone (p.apvts, pid::tone, "TONE"),
+      body (p.apvts, pid::body, "BODY"), mix (p.apvts, pid::mix, "MIX"),
+      rider (p.apvts, pid::rider, "INPUT RIDER"), limiter (p.apvts, pid::limiter, "LIMITER")
 {
-    setColour (Slider::textBoxTextColourId,       kmTheme::text);
-    setColour (Slider::textBoxOutlineColourId,    Colours::transparentBlack);
-    setColour (Slider::textBoxBackgroundColourId, Colours::transparentBlack);
-    setColour (Label::textColourId,               kmTheme::text);
-    setColour (ComboBox::backgroundColourId,      kmTheme::panel);
-    setColour (ComboBox::outlineColourId,         kmTheme::panelEdge);
-    setColour (ComboBox::textColourId,            kmTheme::text);
-    setColour (ComboBox::arrowColourId,           kmTheme::accent);
-    setColour (PopupMenu::backgroundColourId,     kmTheme::panel);
-    setColour (PopupMenu::textColourId,           kmTheme::text);
-    setColour (PopupMenu::highlightedBackgroundColourId, kmTheme::accent);
-    setColour (PopupMenu::highlightedTextColourId,       Colours::black);
-    setColour (TextButton::textColourOffId,       kmTheme::text);
-    setColour (TextButton::textColourOnId,        Colours::black);
+    for (auto* c : std::initializer_list<Component*> { &push, &gain, &tone, &body, &mix, &rider, &limiter })
+        addAndMakeVisible (c);
+    rider.setTooltip ("Gleicht laute und leise Passagen vor der Kompression automatisch an");
+    limiter.setTooltip ("Sicherheits-Limiter am Ausgang (-0,5 dBFS)");
 }
 
-void KMLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos,
-                                      float startAngle, float endAngle, Slider&)
+void MainPage::paint (Graphics& g)
 {
-    auto bounds = Rectangle<int> (x, y, w, h).toFloat().reduced (6.0f);
-    const float radius = jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f;
-    const auto centre = bounds.getCentre();
-    const float angle = startAngle + pos * (endAngle - startAngle);
-    const float arcW = jmax (3.0f, radius * 0.09f);
+    fillPanel (g, getLocalBounds().toFloat().reduced (2));
+    auto c = push.getBounds().toFloat().getCentre().translated (0, 10);
+    g.setGradientFill (ColourGradient (col::orange.withAlpha (0.13f), c.x, c.y, Colours::transparentBlack, c.x + 190, c.y, true));
+    g.fillEllipse (Rectangle<float> (380, 380).withCentre (c));
 
-    // Bahn
-    Path track;
-    track.addCentredArc (centre.x, centre.y, radius - arcW, radius - arcW, 0.0f, startAngle, endAngle, true);
-    g.setColour (kmTheme::panelEdge);
-    g.strokePath (track, PathStrokeType (arcW, PathStrokeType::curved, PathStrokeType::rounded));
-
-    // Wertebogen mit Glow
-    Path value;
-    value.addCentredArc (centre.x, centre.y, radius - arcW, radius - arcW, 0.0f, startAngle, angle, true);
-    g.setColour (kmTheme::accent.withAlpha (0.25f));
-    g.strokePath (value, PathStrokeType (arcW * 2.6f, PathStrokeType::curved, PathStrokeType::rounded));
-    g.setColour (kmTheme::accent);
-    g.strokePath (value, PathStrokeType (arcW, PathStrokeType::curved, PathStrokeType::rounded));
-
-    // Knopfkörper
-    const float knobR = radius - arcW * 2.6f;
-    ColourGradient grad (Colour (0xff34343c), centre.x, centre.y - knobR,
-                         Colour (0xff101013), centre.x, centre.y + knobR, false);
-    g.setGradientFill (grad);
-    g.fillEllipse (centre.x - knobR, centre.y - knobR, knobR * 2, knobR * 2);
-    g.setColour (Colours::black.withAlpha (0.6f));
-    g.drawEllipse (centre.x - knobR, centre.y - knobR, knobR * 2, knobR * 2, 1.5f);
-
-    // Zeiger
-    Path pointer;
-    const float pw = jmax (2.5f, knobR * 0.08f);
-    pointer.addRoundedRectangle (-pw / 2, -knobR + knobR * 0.12f, pw, knobR * 0.42f, pw / 2);
-    g.setColour (kmTheme::text);
-    g.fillPath (pointer, AffineTransform::rotation (angle).translated (centre));
+    g.setColour (col::dim); g.setFont (font (10.0f, false));
+    g.drawText ("UPWARD + DOWNWARD  |  LOOKAHEAD", push.getBounds().toFloat().withY ((float) push.getBottom()).withHeight (16), Justification::centred);
 }
 
-void KMLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool highlighted, bool)
+void MainPage::resized()
 {
-    auto r = b.getLocalBounds().toFloat().reduced (2.0f);
-    const bool on = b.getToggleState();
-    g.setColour (on ? kmTheme::accent : kmTheme::panel);
-    g.fillRoundedRectangle (r, 6.0f);
-    g.setColour (on ? kmTheme::accent.brighter (0.3f) : (highlighted ? kmTheme::accent : kmTheme::panelEdge));
-    g.drawRoundedRectangle (r, 6.0f, 1.5f);
-    g.setColour (on ? Colours::black : kmTheme::text);
-    g.setFont (kmFont (16.0f));
-    g.drawText (b.getButtonText(), r, Justification::centred);
+    auto r = getLocalBounds().reduced (18, 14);
+    auto bottom = r.removeFromBottom (36);
+    const int colW = r.getWidth() / 4;
+    auto left = r.removeFromLeft (colW), right = r.removeFromRight (colW);
+    auto centre = r;
+
+    push.setBounds (centre.withSizeKeepingCentre (jmin (centre.getWidth(), 300), jmin (centre.getHeight() - 16, 320)).translated (0, -8));
+    gain.setBounds (left.removeFromTop (left.getHeight() / 2).reduced (8, 4));
+    tone.setBounds (left.reduced (8, 4));
+    body.setBounds (right.removeFromTop (right.getHeight() / 2).reduced (8, 4));
+    mix.setBounds (right.reduced (8, 4));
+
+    auto tb = bottom.withSizeKeepingCentre (300, 30);
+    rider.setBounds (tb.removeFromLeft (145));
+    limiter.setBounds (tb.removeFromRight (145));
 }
 
-void KMLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&, bool highlighted, bool down)
-{
-    auto r = b.getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour (down ? kmTheme::accent : kmTheme::panel);
-    g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (highlighted ? kmTheme::accent : kmTheme::panelEdge);
-    g.drawRoundedRectangle (r, 4.0f, 1.2f);
-}
-
-Font KMLookAndFeel::getComboBoxFont (ComboBox&) { return kmFont (15.0f); }
+void MainPage::tick() {}
 
 //==============================================================================
-void GainReductionMeter::setValues (float grDb, float outDb)
+// CLEAN-UP
+CleanPage::CleanPage (KMVocalPushProcessor& p)
+    : proc (p), deess (p.apvts, pid::deess, "DE-ESSER", 15.0f), deharsh (p.apvts, pid::deharsh, "DE-HARSH", 15.0f)
 {
-    gr = gr * 0.6f + grDb * 0.4f;                 // leichte Glättung fürs Auge
-    grHold = jmax (gr, grHold - 0.25f);
-    out = outDb;
-    repaint();
+    for (auto* c : std::initializer_list<Component*> { &deess, &deharsh, &deessBar, &harsh })
+        addAndMakeVisible (c);
 }
 
-void GainReductionMeter::paint (Graphics& g)
+void CleanPage::paint (Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
-    g.setColour (kmTheme::textDim);
-    g.setFont (kmFont (12.0f));
-    g.drawText ("GR", r.removeFromTop (16.0f), Justification::centred);
-    auto txt = r.removeFromBottom (18.0f);
-    g.setColour (kmTheme::text);
-    g.drawText ("-" + String (gr, 1), txt, Justification::centred);
+    auto r = getLocalBounds().toFloat().reduced (2);
+    auto l = r.removeFromLeft (r.getWidth() * 0.4f);
+    r.removeFromLeft (10);
+    fillPanel (g, l); fillPanel (g, r);
+    sectionTitle (g, l.reduced (14, 8).removeFromTop (16), "DE-ESSER");
+    sectionTitle (g, r.reduced (14, 8).removeFromTop (16), "DE-HARSH  -  DYNAMIC RESONANCE SUPPRESSOR");
+    g.setColour (col::dim.withAlpha (0.7f)); g.setFont (font (10.0f, false));
+    g.drawFittedText (String::fromUTF8 ("Findet stechende Resonanzen zwischen 1,2 und 14 kHz und senkt nur diese schmalbandig und dynamisch ab."),
+                      r.reduced (16, 0).removeFromBottom (40).toNearestInt(), Justification::centred, 2);
+}
 
-    auto bar = r.reduced (r.getWidth() * 0.22f, 2.0f);
-    g.setColour (kmTheme::panel);
-    g.fillRoundedRectangle (bar, 4.0f);
+void CleanPage::resized()
+{
+    auto r = getLocalBounds().reduced (2);
+    auto l = r.removeFromLeft ((int) (r.getWidth() * 0.4f));
+    r.removeFromLeft (10);
 
-    constexpr float maxDb = 30.0f;
-    // Skala
-    g.setFont (kmFont (9.0f, false));
-    for (float db : { 3.f, 6.f, 10.f, 15.f, 20.f, 30.f })
+    l = l.reduced (16, 30);
+    deessBar.setBounds (l.removeFromBottom (22).reduced (10, 0));
+    deess.setBounds (l.withSizeKeepingCentre (jmin (l.getWidth(), 200), jmin (l.getHeight(), 220)));
+
+    r = r.reduced (16, 30);
+    r.removeFromBottom (36);
+    auto kb = r.removeFromLeft (200);
+    deharsh.setBounds (kb.withSizeKeepingCentre (190, jmin (kb.getHeight(), 220)));
+    harsh.setBounds (r.reduced (10, 20));
+}
+
+void CleanPage::tick()
+{
+    deessBar.setValue (proc.meters.deess.load());
+    float c[24];
+    for (int i = 0; i < 24; ++i) c[i] = proc.meters.harsh[(size_t) i].load();
+    harsh.setCuts (c, 24);
+}
+
+//==============================================================================
+// COLOR
+ColorPage::ColorPage (KMVocalPushProcessor& p)
+    : proc (p),
+      satType (p.apvts, pid::satType, choices::sat, 0, false),
+      satAmt (p.apvts, pid::satAmt, "SATURATION"),
+      lofiType (p.apvts, pid::lofiType, StringArray { "PHONE", "RADIO", "MEGA", "VINTAGE", "CRUSH", "DESTROY" }, 1, true),
+      lofiAmt (p.apvts, pid::lofiAmt, "LOFI AMOUNT"),
+      width (p.apvts, pid::width, "DOUBLER")
+{
+    for (auto* c : std::initializer_list<Component*> { &satType, &satAmt, &satBar, &lofiType, &lofiAmt, &lofiBar, &width })
+        addAndMakeVisible (c);
+    width.setTooltip ("Kuenstliche Doppelung - macht die Stimme breiter");
+}
+
+void ColorPage::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (2);
+    auto top = r.removeFromTop (r.getHeight() * 0.5f - 5); r.removeFromTop (10);
+    auto dbl = r.removeFromRight (180); r.removeFromRight (10);
+    fillPanel (g, top); fillPanel (g, r); fillPanel (g, dbl);
+    sectionTitle (g, top.reduced (14, 8).removeFromTop (16), "SATURATION / DISTORTION");
+    sectionTitle (g, r.reduced (14, 8).removeFromTop (16), "LOFI  -  KLICK AUF AKTIVEN TYP = AUS");
+    sectionTitle (g, dbl.reduced (14, 8).removeFromTop (16), "DOUBLER / WIDENER");
+}
+
+void ColorPage::resized()
+{
+    auto r = getLocalBounds().reduced (2);
+    auto top = r.removeFromTop (r.getHeight() / 2 - 5); r.removeFromTop (10);
+    auto dbl = r.removeFromRight (180); r.removeFromRight (10);
+
+    auto t = top.reduced (16, 26);
+    auto tk = t.removeFromRight (150);
+    satAmt.setBounds (tk.withSizeKeepingCentre (140, jmin (tk.getHeight() + 16, 150)));
+    satType.setBounds (t.removeFromTop (t.getHeight() / 2 + 6).withSizeKeepingCentre (t.getWidth() - 20, 40));
+    satBar.setBounds (t.withSizeKeepingCentre (t.getWidth() - 40, 20));
+
+    auto b = r.reduced (16, 26);
+    auto bk = b.removeFromRight (150);
+    lofiAmt.setBounds (bk.withSizeKeepingCentre (140, jmin (bk.getHeight() + 16, 150)));
+    lofiType.setBounds (b.removeFromTop (b.getHeight() / 2 + 6).withSizeKeepingCentre (b.getWidth() - 20, 40));
+    lofiBar.setBounds (b.withSizeKeepingCentre (b.getWidth() - 40, 20));
+
+    width.setBounds (dbl.reduced (14, 30).withSizeKeepingCentre (150, 160));
+}
+
+void ColorPage::tick()
+{
+    satBar.setValue (param (proc, pid::satAmt) > 0.05f ? proc.meters.sat.load() : 0.0f);
+    lofiBar.setValue (proc.meters.lofi.load());
+    const bool lofiOn = (int) param (proc, pid::lofiType) != 0;
+    lofiAmt.setAlpha (lofiOn ? 1.0f : 0.45f);
+}
+
+//==============================================================================
+// SPACE
+SpacePage::SpacePage (KMVocalPushProcessor& p)
+    : proc (p),
+      dlyOn (p.apvts, pid::dlyOn, "DELAY"), dlyType (p.apvts, pid::dlyType, choices::dly), dlyDiv (p.apvts, pid::dlyDiv, choices::div),
+      dlyFb (p.apvts, pid::dlyFb, "FEEDBACK"), dlyMix (p.apvts, pid::dlyMix, "MIX"), dlyDuck (p.apvts, pid::dlyDuck, "DUCKING"),
+      revOn (p.apvts, pid::revOn, "REVERB"), revType (p.apvts, pid::revType, choices::rev),
+      revSize (p.apvts, pid::revSize, "SIZE"), revMix (p.apvts, pid::revMix, "MIX"), revDuck (p.apvts, pid::revDuck, "DUCKING")
+{
+    for (auto* c : std::initializer_list<Component*> { &dlyOn, &dlyType, &dlyDiv, &dlyFb, &dlyMix, &dlyDuck, &dlyView,
+                                                       &revOn, &revType, &revSize, &revMix, &revDuck, &revView, &bpmLabel })
+        addAndMakeVisible (c);
+    bpmLabel.setFont (font (10.0f, false));
+    bpmLabel.setColour (Label::textColourId, col::dim);
+    bpmLabel.setJustificationType (Justification::centredRight);
+    dlyDuck.setTooltip ("Drueckt das Delay runter, solange gesungen wird");
+    revDuck.setTooltip ("Drueckt den Hall runter, solange gesungen wird");
+}
+
+void SpacePage::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (2);
+    auto l = r.removeFromLeft (r.getWidth() * 0.5f - 5); r.removeFromLeft (10);
+    fillPanel (g, l); fillPanel (g, r);
+}
+
+void SpacePage::resized()
+{
+    auto r = getLocalBounds().reduced (2);
+    auto l = r.removeFromLeft (r.getWidth() / 2 - 5); r.removeFromLeft (10);
+
+    auto layout = [] (Rectangle<int> a, Component& on, Component& type, Component* div, Component& view,
+                      Component& k1, Component& k2, Component& k3)
     {
-        const float yy = bar.getY() + bar.getHeight() * db / maxDb;
-        g.setColour (kmTheme::panelEdge);
-        g.drawHorizontalLine ((int) yy, bar.getX(), bar.getRight());
-        g.setColour (kmTheme::textDim);
-        g.drawText (String ((int) db), Rectangle<float> (bar.getRight() + 2, yy - 6, 20, 12), Justification::left);
-    }
+        a = a.reduced (14, 12);
+        a.removeFromBottom (14);
+        auto head = a.removeFromTop (30);
+        on.setBounds (head.removeFromLeft (100));
+        head.removeFromLeft (8);
+        if (div != nullptr) { div->setBounds (head.removeFromRight (80)); head.removeFromRight (6); }
+        type.setBounds (head);
+        a.removeFromTop (10);
+        view.setBounds (a.removeFromTop (70));
+        a.removeFromTop (8);
+        const int w = a.getWidth() / 3;
+        k1.setBounds (a.removeFromLeft (w).reduced (4));
+        k2.setBounds (a.removeFromLeft (w).reduced (4));
+        k3.setBounds (a.reduced (4));
+    };
+    layout (l, dlyOn, dlyType, &dlyDiv, dlyView, dlyFb, dlyMix, dlyDuck);
+    layout (r, revOn, revType, nullptr, revView, revSize, revMix, revDuck);
+    bpmLabel.setBounds (l.getX() + 14, l.getBottom() - 20, l.getWidth() - 28, 14);
+}
 
-    // GR wächst von oben nach unten
-    const float frac = jlimit (0.0f, 1.0f, gr / maxDb);
-    auto fill = bar.withHeight (bar.getHeight() * frac);
-    g.setGradientFill (ColourGradient (kmTheme::accent, bar.getX(), bar.getY(),
-                                       kmTheme::accentHot, bar.getX(), bar.getY() + bar.getHeight() * 0.6f, false));
-    g.fillRoundedRectangle (fill, 4.0f);
-
-    const float holdY = bar.getY() + bar.getHeight() * jlimit (0.0f, 1.0f, grHold / maxDb);
-    g.setColour (kmTheme::text);
-    g.fillRect (bar.getX(), holdY - 1.0f, bar.getWidth(), 2.0f);
-
-    // Clip-Hinweis am Ausgang
-    if (out > -0.1f)
-    {
-        g.setColour (Colours::red);
-        g.fillEllipse (bar.getCentreX() - 4, getHeight() - 30.0f, 8, 8);
-    }
+void SpacePage::tick()
+{
+    const bool dOn = param (proc, pid::dlyOn) > 0.5f, rOn = param (proc, pid::revOn) > 0.5f;
+    dlyView.setState (dOn, param (proc, pid::dlyFb) / 100.0f, proc.meters.dly.load(), proc.meters.dlyDuck.load());
+    revView.setState (rOn, param (proc, pid::revSize) / 100.0f, proc.meters.rev.load(), proc.meters.revDuck.load());
+    dlyDiv.setEnabled ((int) param (proc, pid::dlyType) != 5);   // Slapback hat feste Zeit
+    bpmLabel.setText ("SYNC " + String (proc.meters.bpm.load(), 1) + " BPM", dontSendNotification);
+    for (auto* c : std::initializer_list<Component*> { &dlyType, &dlyFb, &dlyMix, &dlyDuck }) c->setAlpha (dOn ? 1.0f : 0.5f);
+    dlyDiv.setAlpha (dOn && dlyDiv.isEnabled() ? 1.0f : 0.5f);
+    for (auto* c : std::initializer_list<Component*> { &revType, &revSize, &revMix, &revDuck }) c->setAlpha (rOn ? 1.0f : 0.5f);
 }
 
 //==============================================================================
-KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
-    : AudioProcessorEditor (&p), proc (p)
+// Tabs
+void TabBar::paint (Graphics& g)
 {
-    setLookAndFeel (&lnf);
+    const float w = (float) getWidth() / (float) names.size();
+    for (int i = 0; i < names.size(); ++i)
+    {
+        auto full = Rectangle<float> (i * w, 0, w, (float) getHeight());
+        auto r = full.reduced (3, 2);
+        const bool sel = i == current;
+        if (sel)
+        {
+            g.setGradientFill (ColourGradient (col::panel2.brighter (0.15f), r.getX(), r.getY(), col::panel2, r.getX(), r.getBottom(), false));
+            g.fillRoundedRectangle (r, 6.0f);
+            auto line = r.removeFromBottom (3).reduced (10, 0);
+            g.setGradientFill (ColourGradient (col::gold, line.getX(), 0, col::red, line.getRight(), 0, false));
+            g.fillRoundedRectangle (line, 1.5f);
+        }
+        g.setColour (sel ? col::text : col::dim);
+        g.setFont (font (13.0f));
+        g.drawText (names[i], full, Justification::centred);
+        if (active[(size_t) i])
+        {
+            GlyphArrangement ga; ga.addLineOfText (font (13.0f), names[i], 0, 0);
+            const float tw = ga.getBoundingBox (0, -1, true).getWidth();
+            const float cx = full.getCentreX() + tw * 0.5f + 10, cy = full.getCentreY();
+            g.setColour (col::orange.withAlpha (0.35f)); g.fillEllipse (cx - 5, cy - 5, 10, 10);
+            g.setColour (col::gold); g.fillEllipse (cx - 3, cy - 3, 6, 6);
+        }
+    }
+}
 
+void TabBar::mouseUp (const MouseEvent& e)
+{
+    const int i = jlimit (0, names.size() - 1, (int) (e.x / ((float) getWidth() / (float) names.size())));
+    current = i; repaint();
+    if (onChange) onChange (i);
+}
+
+//==============================================================================
+KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p)
+    : proc (p), main (p), clean (p), color (p), space (p)
+{
    #if KM_HAS_LOGO
     logo = ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize);
    #endif
 
-    setupKnob (push, "push", "PUSH");
-    setupKnob (gain, "gain", "GAIN");
-    setupKnob (body, "body", "BODY");
-    setupKnob (mix,  "mix",  "MIX");
+    for (auto* c : std::initializer_list<Component*> { &tabs, &main, &clean, &color, &space, &gr, &inMeter, &outMeter,
+                                                       &presetBox, &prev, &next, &save })
+        addAndMakeVisible (c);
 
-    addAndMakeVisible (lofiButton);
-    lofiAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "lofi", lofiButton);
+    tabs.onChange = [this] (int i) { showPage (i); };
+    showPage (0);
 
-    addAndMakeVisible (presetBox);
     presetBox.setJustificationType (Justification::centred);
     presetBox.onChange = [this] { presetChosen(); };
-    refreshPresetList();
-
-    for (auto* b : { &prevButton, &nextButton, &saveButton })
-        addAndMakeVisible (b);
-    prevButton.onClick = [this] { stepPreset (-1); };
-    nextButton.onClick = [this] { stepPreset (+1); };
-    saveButton.onClick = [this] { savePreset(); };
-
-    addAndMakeVisible (meter);
-
-    setSize (780, 460);
-    startTimerHz (30);
+    refreshPresets();
+    prev.onClick = [this] { stepPreset (-1); };
+    next.onClick = [this] { stepPreset (+1); };
+    save.onClick = [this] { savePreset(); };
 }
 
-KMVocalPushEditor::~KMVocalPushEditor() { setLookAndFeel (nullptr); }
-
-void KMVocalPushEditor::setupKnob (Knob& k, const String& paramId, const String& name)
+void KMVocalPushEditor::Content::showPage (int i)
 {
-    k.slider.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
-    k.slider.setTextBoxStyle (Slider::TextBoxBelow, false, 90, 20);
-    k.slider.setRotaryParameters (MathConstants<float>::pi * 1.2f, MathConstants<float>::pi * 2.8f, true);
-    addAndMakeVisible (k.slider);
-    k.attachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, paramId, k.slider);
-
-    k.label.setText (name, dontSendNotification);
-    k.label.setJustificationType (Justification::centred);
-    k.label.setFont (kmFont (18.0f));
-    addAndMakeVisible (k.label);
+    main.setVisible (i == 0); clean.setVisible (i == 1); color.setVisible (i == 2); space.setVisible (i == 3);
 }
 
-//------------------------------------------------------------------------------
-// Preset-IDs: 1..N = Factory, 1000+i = Nutzer-Preset i
-void KMVocalPushEditor::refreshPresetList()
+void KMVocalPushEditor::Content::paint (Graphics& g)
+{
+    g.fillAll (col::bg);
+    g.setGradientFill (ColourGradient (col::red.withAlpha (0.10f), (float) getWidth() * 0.85f, 0, Colours::transparentBlack, (float) getWidth() * 0.4f, 400, true));
+    g.fillRect (getLocalBounds());
+
+    // Header
+    auto header = Rectangle<float> (0, 0, (float) getWidth(), 78);
+    g.setGradientFill (ColourGradient (Colour (0xff1b1b21), 0, 0, col::bg, 0, header.getBottom(), false));
+    g.fillRect (header);
+    auto line = header.removeFromBottom (2);
+    g.setGradientFill (ColourGradient (col::gold, 0, 0, col::red, (float) getWidth(), 0, false));
+    g.fillRect (line);
+
+    if (logo.isValid())
+        g.drawImage (logo, Rectangle<float> (18, 8, 124, 62), RectanglePlacement::xLeft | RectanglePlacement::yMid);
+    else
+    {
+        g.setColour (col::text); g.setFont (font (24.0f));
+        g.drawText ("KIESEMUSIC", Rectangle<float> (18, 8, 200, 62), Justification::centredLeft);
+    }
+
+    // Titel mit Markenverlauf
+    GlyphArrangement ga; ga.addLineOfText (font (30.0f), "VOCAL PUSH", 0, 0);
+    Path title; ga.createPath (title);
+    auto tb = title.getBounds();
+    title.applyTransform (AffineTransform::translation ((float) getWidth() - 22 - tb.getRight(), 34 - tb.getCentreY()));
+    tb = title.getBounds();
+    g.setGradientFill (ColourGradient (col::gold, tb.getX(), 0, col::red, tb.getRight(), 0, false));
+    g.fillPath (title);
+    g.setColour (col::dim); g.setFont (font (10.0f));
+    g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX() - 20, tb.getBottom() + 5, tb.getWidth() + 40, 12), Justification::centred);
+
+    // Meter-Spalte
+    fillPanel (g, Rectangle<float> ((float) getWidth() - 152, 132, 136, (float) getHeight() - 132 - 30));
+
+    g.setColour (col::dim.withAlpha (0.6f)); g.setFont (font (10.0f, false));
+    g.drawText ("kiesemusic.de", getLocalBounds().removeFromBottom (26).reduced (18, 0), Justification::centredRight);
+    g.drawText ("KieseMusic Vocal Push v2.0", getLocalBounds().removeFromBottom (26).reduced (18, 0), Justification::centredLeft);
+}
+
+void KMVocalPushEditor::Content::resized()
+{
+    auto bar = Rectangle<int> (getWidth() / 2 - 190, 22, 380, 32);
+    prev.setBounds (bar.removeFromLeft (32));
+    save.setBounds (bar.removeFromRight (60)); bar.removeFromRight (6);
+    next.setBounds (bar.removeFromRight (32));
+    presetBox.setBounds (bar.reduced (6, 0));
+
+    tabs.setBounds (16, 86, getWidth() - 32, 38);
+
+    const auto pageArea = Rectangle<int> (16, 132, getWidth() - 16 - 152 - 10, getHeight() - 132 - 30);
+    for (auto* pg : std::initializer_list<Component*> { &main, &clean, &color, &space }) pg->setBounds (pageArea);
+
+    auto mc = Rectangle<int> (getWidth() - 152, 132, 136, getHeight() - 132 - 30).reduced (8, 10);
+    auto lv = mc.removeFromBottom (110);
+    inMeter.setBounds (lv.removeFromLeft (lv.getWidth() / 2));
+    outMeter.setBounds (lv);
+    gr.setBounds (mc.withTrimmedBottom (6));
+}
+
+void KMVocalPushEditor::Content::tick()
+{
+    auto& m = proc.meters;
+    gr.setValues (m.grDown.load(), m.up.load(), m.limit.load());
+    inMeter.setPeak (m.inPeak.load());
+    outMeter.setPeak (m.outPeak.load());
+
+    tabs.active[1] = param (proc, pid::deess) > 0.5f || param (proc, pid::deharsh) > 0.5f;
+    tabs.active[2] = param (proc, pid::satAmt) > 0.5f || (int) param (proc, pid::lofiType) != 0 || param (proc, pid::width) > 0.5f;
+    tabs.active[3] = param (proc, pid::dlyOn) > 0.5f || param (proc, pid::revOn) > 0.5f;
+    tabs.repaint();
+
+    if (clean.isVisible()) clean.tick();
+    if (color.isVisible()) color.tick();
+    if (space.isVisible()) space.tick();
+}
+
+// Presets: IDs 1..N Factory (nach Kategorie), 1000+ Nutzer
+void KMVocalPushEditor::Content::refreshPresets()
 {
     presetBox.clear (dontSendNotification);
     const auto& fp = KMVocalPushProcessor::factoryPresets();
-    presetBox.addSectionHeading ("FACTORY");
+    String lastCat;
     for (int i = 0; i < (int) fp.size(); ++i)
-        presetBox.addItem (String::fromUTF8 (fp[(size_t) i].name), i + 1);
-
-    userPresetFiles = KMVocalPushProcessor::userPresetFolder().findChildFiles (File::findFiles, false, "*.kmpreset");
-    userPresetFiles.sort();
-    if (! userPresetFiles.isEmpty())
+    {
+        if (fp[(size_t) i].category != lastCat) { presetBox.addSectionHeading (fp[(size_t) i].category); lastCat = fp[(size_t) i].category; }
+        presetBox.addItem (fp[(size_t) i].name, i + 1);
+    }
+    userFiles = KMVocalPushProcessor::userPresetFolder().findChildFiles (File::findFiles, false, "*.kmpreset");
+    userFiles.sort();
+    if (! userFiles.isEmpty())
     {
         presetBox.addSectionHeading ("USER");
-        for (int i = 0; i < userPresetFiles.size(); ++i)
-            presetBox.addItem (userPresetFiles[i].getFileNameWithoutExtension(), 1000 + i);
+        for (int i = 0; i < userFiles.size(); ++i) presetBox.addItem (userFiles[i].getFileNameWithoutExtension(), 1000 + i);
     }
     presetBox.setText ("PRESETS", dontSendNotification);
 }
 
-void KMVocalPushEditor::presetChosen()
+void KMVocalPushEditor::Content::presetChosen()
 {
     const int id = presetBox.getSelectedId();
-    if (id >= 1000)       proc.loadUserPreset (userPresetFiles[id - 1000]);
-    else if (id >= 1)     proc.setCurrentProgram (id - 1);
+    if (id >= 1000) proc.loadUserPreset (userFiles[id - 1000]);
+    else if (id >= 1) proc.setCurrentProgram (id - 1);
 }
 
-void KMVocalPushEditor::stepPreset (int delta)
+void KMVocalPushEditor::Content::stepPreset (int d)
 {
     const int n = presetBox.getNumItems();
     if (n == 0) return;
-    int idx = presetBox.getSelectedItemIndex();
-    idx = (idx < 0) ? 0 : (idx + delta + n) % n;
-    presetBox.setSelectedItemIndex (idx, sendNotificationSync);
+    const int idx = presetBox.getSelectedItemIndex();
+    presetBox.setSelectedItemIndex (idx < 0 ? 0 : (idx + d + n) % n, sendNotificationSync);
 }
 
-void KMVocalPushEditor::savePreset()
+void KMVocalPushEditor::Content::savePreset()
 {
-    chooser = std::make_unique<FileChooser> ("Preset speichern",
-                                             KMVocalPushProcessor::userPresetFolder().getChildFile ("Mein Preset.kmpreset"),
-                                             "*.kmpreset");
-    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles
-                              | FileBrowserComponent::warnAboutOverwriting,
+    chooser = std::make_unique<FileChooser> ("Preset speichern", KMVocalPushProcessor::userPresetFolder().getChildFile ("Mein Preset.kmpreset"), "*.kmpreset");
+    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
                           [this] (const FileChooser& fc)
                           {
                               auto f = fc.getResult();
                               if (f == File()) return;
                               f = f.withFileExtension ("kmpreset");
-                              if (proc.saveUserPreset (f))
-                              {
-                                  refreshPresetList();
-                                  presetBox.setText (f.getFileNameWithoutExtension(), dontSendNotification);
-                              }
+                              if (proc.saveUserPreset (f)) { refreshPresets(); presetBox.setText (f.getFileNameWithoutExtension(), dontSendNotification); }
                           });
 }
 
-void KMVocalPushEditor::timerCallback()
+//==============================================================================
+KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
+    : AudioProcessorEditor (&p), content (p)
 {
-    meter.setValues (proc.grMeterDb.load(), proc.outMeterDb.load());
+    setLookAndFeel (&lnf);
+    addAndMakeVisible (content);
+    content.setSize (W, H);
+    setResizable (true, true);
+    setResizeLimits (W * 6 / 10, H * 6 / 10, W * 2, H * 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / H);
+    setSize (W, H);
+    startTimerHz (30);
 }
 
-//------------------------------------------------------------------------------
-void KMVocalPushEditor::paint (Graphics& g)
-{
-    g.fillAll (kmTheme::background);
-
-    // dezente diagonale Struktur im Hintergrund
-    g.setColour (Colours::white.withAlpha (0.018f));
-    for (int i = -getHeight(); i < getWidth(); i += 14)
-        g.drawLine ((float) i, (float) getHeight(), (float) (i + getHeight()), 0.0f, 1.0f);
-
-    // Header
-    auto header = getLocalBounds().removeFromTop (78).toFloat();
-    g.setGradientFill (ColourGradient (Colour (0xff1c1c21), 0, 0, kmTheme::background, 0, header.getBottom(), false));
-    g.fillRect (header);
-    g.setColour (kmTheme::accent);
-    g.fillRect (header.removeFromBottom (3.0f));
-
-    auto left = Rectangle<float> (22, 12, 330, 54);
-    if (logo.isValid())
-    {
-        g.drawImage (logo, left.removeFromLeft (left.getHeight() * logo.getWidth() / (float) logo.getHeight()),
-                     RectanglePlacement::xLeft | RectanglePlacement::onlyReduceInSize);
-    }
-    else
-    {
-        g.setColour (kmTheme::text);
-        g.setFont (kmFont (30.0f));
-        g.drawText ("KIESEMUSIC", left.removeFromTop (34), Justification::left);
-        g.setColour (kmTheme::textDim);
-        g.setFont (kmFont (11.0f));
-        g.drawText ("RECORDING STUDIO", left, Justification::left);
-    }
-
-    auto right = Rectangle<float> ((float) getWidth() - 320, 12, 300, 54);
-    g.setColour (kmTheme::accent);
-    g.setFont (kmFont (30.0f));
-    g.drawText ("VOCAL PUSH", right.removeFromTop (34), Justification::right);
-    g.setColour (kmTheme::textDim);
-    g.setFont (kmFont (11.0f));
-    g.drawText (kStar + " MAXIMUM QUALITY " + kStar, right, Justification::right);
-
-    // Panel hinter den Reglern
-    auto panel = getLocalBounds().toFloat().withTrimmedTop (128).withTrimmedBottom (34).reduced (18, 0);
-    g.setColour (kmTheme::panel.withAlpha (0.85f));
-    g.fillRoundedRectangle (panel, 12.0f);
-    g.setColour (kmTheme::panelEdge);
-    g.drawRoundedRectangle (panel, 12.0f, 1.2f);
-
-    // Footer
-    g.setColour (kmTheme::textDim);
-    g.setFont (kmFont (11.0f, false));
-    g.drawText ("kiesemusic.de", getLocalBounds().removeFromBottom (28).reduced (22, 0), Justification::centredRight);
-}
+KMVocalPushEditor::~KMVocalPushEditor() { stopTimer(); setLookAndFeel (nullptr); }
 
 void KMVocalPushEditor::resized()
 {
-    auto area = getLocalBounds();
-    area.removeFromTop (78);
-
-    // Preset-Leiste
-    auto bar = area.removeFromTop (50).reduced (190, 10);
-    prevButton.setBounds (bar.removeFromLeft (32));
-    saveButton.setBounds (bar.removeFromRight (64));
-    bar.removeFromRight (6);
-    nextButton.setBounds (bar.removeFromRight (32));
-    bar.reduce (6, 0);
-    presetBox.setBounds (bar);
-
-    area.removeFromBottom (34);
-    area = area.reduced (30, 14);
-
-    meter.setBounds (area.removeFromRight (70));
-    area.removeFromRight (10);
-
-    auto placeKnob = [] (Knob& k, Rectangle<int> r)
-    {
-        k.label.setBounds (r.removeFromTop (24));
-        k.slider.setBounds (r);
-    };
-
-    const int w = area.getWidth();
-    auto gainArea = area.removeFromLeft (w / 4);
-    auto pushArea = area.removeFromLeft (w * 3 / 8);
-    auto rightCol = area;
-
-    placeKnob (gain, gainArea.withSizeKeepingCentre (gainArea.getWidth(), 170));
-    placeKnob (push, pushArea);
-
-    auto top = rightCol.removeFromTop (rightCol.getHeight() / 2);
-    auto bodyR = top.removeFromLeft (top.getWidth() / 2);
-    placeKnob (body, bodyR);
-    placeKnob (mix,  top);
-    lofiButton.setBounds (rightCol.withSizeKeepingCentre (110, 40));
+    content.setTransform (AffineTransform::scale ((float) getWidth() / W, (float) getHeight() / H));
 }
+
+void KMVocalPushEditor::timerCallback() { content.tick(); }
