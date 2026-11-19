@@ -6,45 +6,57 @@ namespace km
 {
 
 //==============================================================================
-// Input-Rider: zwei Fader auf Silbenebene
+// Input-Rider: zwei Fader auf Silbenebene, mit 15 ms Lookahead (greift, bevor die Silbe da ist)
 //   LIFT QUIET – leise Silben lauter machen
 //   TAME LOUD  – laute Silben leiser machen
-// Bezugspegel ist der gleitende Durchschnitt der Stimme (ca. 2 s), Pausen werden ignoriert.
 class InputRider
 {
 public:
+    static constexpr double kLookMs = 15.0;
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        fastC = timeCoef (25.0, fs);
+        look = (int) std::round (kLookMs * 0.001 * fs);
+        for (auto& d : delay) d.prepare (look + 8);
+        minFilter.prepare (look);
+        fastC = timeCoef (8.0, fs);
         slowC = timeCoef (2000.0, fs);
-        attC  = timeCoef (10.0, fs);
+        attC  = timeCoef (kLookMs / 4.0, fs);
         relC  = timeCoef (55.0, fs);
         reset();
     }
-    void reset() { pwFast = pwSlow = 1.0e-6; gDb = 0.0; }
+    void reset() { pwFast = pwSlow = 1.0e-6; gDb = 0.0; for (auto& d : delay) d.reset(); minFilter.reset(); }
+    int latencySamples() const { return look; }
 
-    inline double process (double monoIn, double lift, double tame)
+    // Stereo in place: Detektion auf dem aktuellen Sample, Gain auf das um 15 ms verzögerte Audio
+    inline void process (double& l, double& r, int numCh, double lift, double tame)
     {
-        pwFast += fastC * (monoIn * monoIn - pwFast);
+        const double m = numCh > 1 ? 0.5 * (l + r) : l;
+        pwFast += fastC * (m * m - pwFast);
         const double lvl = gainToDb (std::sqrt (pwFast));
         double target = 0.0;
         if (lvl > -55.0)
         {
-            pwSlow += slowC * (monoIn * monoIn - pwSlow);
+            pwSlow += slowC * (m * m - pwSlow);
             const double ref = gainToDb (std::sqrt (pwSlow));
-            const double d = lvl - ref;                         // >0: laute Silbe, <0: leise Silbe
-            // kräftiger: bis Faktor 1,6 und max. 20 dB je Richtung
+            const double d = lvl - ref;
             if (d < 0.0) target = std::min (-d * 1.6 * lift, 20.0 * lift);
             else         target = -std::min (d * 1.6 * tame, 20.0 * tame);
         }
-        gDb += (std::abs (target) > std::abs (gDb) ? attC : relC) * (target - gDb);
-        return dbToGain (gDb);
+        // Minimum über das Lookahead-Fenster: Absenkungen greifen rechtzeitig, Anhebungen stoppen vor lauten Silben
+        const double held = minFilter.process (target);
+        gDb += (held < gDb ? attC : relC) * (held - gDb);
+        const double g = dbToGain (gDb);
+        delay[0].push (l); l = delay[0].readInt (look) * g;
+        if (numCh > 1) { delay[1].push (r); r = delay[1].readInt (look) * g; }
     }
     double currentDb() const { return gDb; }
 
 private:
     double fs = 48000, fastC = 0, slowC = 0, attC = 0, relC = 0, pwFast = 1.0e-6, pwSlow = 1.0e-6, gDb = 0;
+    int look = 0;
+    std::array<DelayLine, 2> delay;
+    SlidingMin minFilter;
 };
 
 //==============================================================================

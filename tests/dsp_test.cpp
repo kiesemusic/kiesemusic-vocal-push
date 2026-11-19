@@ -94,6 +94,12 @@ int main()
         const double spanOut = rmsDb (b.L, 8 * s + s / 2, 9 * s) - rmsDb (b.L, 9 * s + s / 2, 10 * s);
         std::printf ("       Rider (Lift+Tame 100): Silben-Spanne %.1f dB -> %.1f dB\n", spanIn, spanOut);
         check (spanOut < spanIn - 8.0, "Rider gleicht Silben an");
+        // Lookahead: direkt am Anfang einer lauten Silbe kein Überschwinger
+        const int lat = (int) std::round (InputRider::kLookMs * 0.001 * fsCore);
+        const size_t on = 10 * s + (size_t) lat + 288;   // laute Silbe beginnt (inkl. Latenz)
+        const double first = rmsDb (b.L, on, on + (size_t) (0.01 * fsCore)), later = rmsDb (b.L, on + (size_t) (0.1 * fsCore), on + (size_t) (0.2 * fsCore));
+        std::printf ("       Rider-Lookahead: erste 10 ms %.1f dB vs. später %.1f dB\n", first, later);
+        check (first < later + 3.0, "Rider greift schon vor der lauten Silbe (Lookahead)");
     }
     {   // De-Esser
         ChainParams p; p.push = 0; p.deess = 1;  auto b = runCore (p, sineC (7000, -10), nC);
@@ -120,6 +126,12 @@ int main()
         const double headRed = rmsDb (r.L, (size_t) (1.01 * fsCore), (size_t) (1.07 * fsCore)) - rmsDb (b.L, (size_t) (1.01 * fsCore), (size_t) (1.07 * fsCore));
         std::printf ("       De-Reverb: Hallschwanz -%.1f dB, Direktschall -%.1f dB\n", tailRed, headRed);
         check (tailRed > 6.0 && headRed < 3.0, "De-Reverb nimmt Raum raus, Direktschall bleibt");
+    }
+    {   // LOFI an, 0 % = Original
+        ChainParams p; p.push = 0; p.lofiOn = true; p.lofiType = 0; p.lofiAmt = 0;
+        auto b = runCore (p, sineC (200, -12), nC); ChainParams q; q.push = 0; auto r = runCore (q, sineC (200, -12), nC);
+        double err = 0; for (int k = nC / 2; k < nC; ++k) err = std::max (err, (double) std::abs (b.L[(size_t) k] - r.L[(size_t) k]));
+        check (err < 1e-4, "LOFI bei 0 % klingt wie aus");
     }
     {   // Body bipolar
         ChainParams p; p.push = 0; p.body = -1; auto b = runCore (p, sineC (260, -12), nC);
@@ -195,7 +207,7 @@ int main()
         std::printf ("       Monster Gang: L -3 HT %.1f dB, R -6 HT %.1f dB (Trennung)\n", gainToDb (l3 / (l6 + 1e-9)), gainToDb (r6 / (r3 + 1e-9)));
         check (finite (b) && l3 > l6 * 3 && r6 > r3 * 3, "Monster Gang: links -3, rechts -6 Halbtöne");
     }
-    for (int i : { (int) cfDouble, (int) cfWhisper, (int) cfStadium, (int) cfGrowl, (int) cfGhost })
+    for (int i : { (int) cfDouble, (int) cfStadium, (int) cfGrowl, (int) cfBlur, (int) cfVinyl, (int) cfPump })
     {
         auto b = runPost (fx (i, 1), voice (180, fsPost), nP);
         auto r = runPost (fx (i, 0), voice (180, fsPost), nP);
@@ -212,15 +224,17 @@ int main()
         std::printf ("       Solo: Effekt %.1f dB über Original\n", gainToDb (eff / (orig + 1e-9)));
         check (eff > orig * 10.0, "Solo schaltet die Originalstimme stumm");
     }
-    {   // Rhythmic Gate: L/R abwechselnd zerhackt
+    {   // Rhythmic Gate 100 %: nur noch gegatetes Signal (Pausen fast stumm)
         ChainParams p = fx (cfGate, 1); p.creative.gateDiv = 1; p.creative.bpm = 120;
         auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 220 * i / fsPost); }, nP);
-        double mx = 0, mn = 1e9; for (int k = nP / 2; k < nP - 600; k += 600) { const double e = rmsDb (b.L, (size_t) k, (size_t) (k + 600)); mx = std::max (mx, e); mn = std::min (mn, e); }
-        check (finite (b) && b.L.size() > 0, "Rhythmic Gate stabil");
+        double mx = -200, mn = 200; const int step = (int) (fsPost * 0.25 / 2 / 4);
+        for (int k = nP / 2; k < nP - step; k += step) { const double e = rmsDb (b.L, (size_t) k, (size_t) (k + step)); mx = std::max (mx, e); mn = std::min (mn, e); }
+        std::printf ("       Rhythmic Gate: offen %.1f dB, zu %.1f dB\n", mx, mn);
+        check (finite (b) && mx - mn > 30.0, "Rhythmic Gate 100 %: durchgehende Stimme weg, nur gegatet");
     }
     {   // Telephone Throw: Echo nach Phrasenende
         auto sig = [] (int i) { return (i >= (int) fsPost && i < (int) (1.8 * fsPost)) ? 0.3 * std::sin (2 * kPi * 300 * i / fsPost) : 0.0; };
-        ChainParams p = fx (cfThrow, 1); p.creative.bpm = 120;
+        ChainParams p = fx (cfThrow, 1); p.creative.bpm = 120; p.creative.throwDiv = 2;
         auto b = runPost (p, sig, nP);
         const double after = rmsDb (b.L, (size_t) (2.0 * fsPost), (size_t) (2.8 * fsPost));
         std::printf ("       Telephone Throw: nach Phrasenende %.1f dB\n", after);

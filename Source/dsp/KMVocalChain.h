@@ -47,7 +47,8 @@ public:
         fs = sampleRate;
         rider.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs);
         tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs);
-        for (auto& d : dryDelay) d.prepare (comp.latencySamples() + 8);
+        for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
+        for (auto& d : riderBypass) d.prepare (rider.latencySamples() + 8);
         smoothC = timeCoef (20.0, fs);
         fadeStep = 1.0 / (0.02 * fs);
         snap = true;
@@ -58,8 +59,9 @@ public:
         rider.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); tone.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
+        for (auto& d : riderBypass) d.reset();
     }
-    int latencySamples() const { return comp.latencySamples(); }
+    int latencySamples() const { return comp.latencySamples() + rider.latencySamples(); }
     void setParams (const ChainParams& p) { target = p; }
 
     void process (float* const* ch, int numCh, int n, ChainMeters& m)
@@ -83,15 +85,17 @@ public:
             const double dryL = l, dryR = r;
 
             // --- CLEAN UP
-            if (cleanK > 0.0)
             {
+                // Rider-Lookahead liegt immer im Pfad (konstante Latenz), auch wenn CLEAN UP aus ist
+                double ul = l, ur = r;
+                riderBypass[0].push (ul); riderBypass[1].push (ur);
+                ul = riderBypass[0].readInt (rider.latencySamples()); ur = riderBypass[1].readInt (rider.latencySamples());
                 double cl = l, cr = r;
-                const double rg = rider.process (numCh > 1 ? 0.5 * (cl + cr) : cl, p.lift, p.tame);
-                cl *= rg; cr *= rg;
+                rider.process (cl, cr, numCh, p.lift, p.tame);
                 deEss.process (cl, cr, numCh, p.deess);
                 deHarsh.process (cl, cr, numCh, p.deharsh);
                 deReverb.process (cl, cr, numCh, p.dereverb);
-                l += cleanK * (cl - l); r += cleanK * (cr - r);
+                l = ul + cleanK * (cl - ul); r = ur + cleanK * (cr - ur);
             }
 
             // --- MAIN
@@ -116,8 +120,8 @@ public:
 
             // --- Parallel-Mix mit latenzausgeglichenem Dry
             dryDelay[0].push (dryL); dryDelay[1].push (dryR);
-            const double dL = dryDelay[0].readInt (comp.latencySamples());
-            const double dR = dryDelay[1].readInt (comp.latencySamples());
+            const double dL = dryDelay[0].readInt (latencySamples());
+            const double dR = dryDelay[1].readInt (latencySamples());
             l = dL + mix * (l - dL);
             r = dR + mix * (r - dR);
 
@@ -139,7 +143,7 @@ private:
     ChainParams target;
     InputRider rider; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp;
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
-    std::array<DelayLine, 2> dryDelay;
+    std::array<DelayLine, 2> dryDelay, riderBypass;
 };
 
 //==============================================================================

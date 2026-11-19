@@ -85,10 +85,9 @@ private:
         juce::Rectangle<int> bounds;
     };
     std::array<Card, km::cfCount> cards;
-    kmui::Segments revDiv, revMode, gateDiv;
+    kmui::Segments revDiv, revMode, gateDiv, throwDiv;
     std::array<float, km::cfCount> lv {};
-    juce::Rectangle<int> monitorBox;
-    float pitchV = 0; int latMs = 0;
+    int latMs = 0;
     float ph = 0;
 };
 

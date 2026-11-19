@@ -59,7 +59,7 @@ public:
     {
         if (std::abs (body - applied) < 0.0005) return;
         applied = body;
-        if (body >= 0.0) { shelf.lowShelf (fs, 120.0, 9.0 * body); box.peak (fs, 260.0, 1.1, 0.0); }
+        if (body >= 0.0) { shelf.lowShelf (fs, 110.0, 13.0 * body); box.peak (fs, 190.0, 0.9, 3.5 * body); }   // kräftiger: mehr Fundament + Wärme
         else             { shelf.lowShelf (fs, 100.0, 4.0 * body); box.peak (fs, 260.0, 1.1, 8.0 * body); }
     }
     inline double process (double x, int ch)
@@ -197,7 +197,7 @@ public:
         }
         if (active == Comms) addSquelch (m, wl, wr, amount);
 
-        const double wet = fade * (0.5 + 0.5 * amount);
+        const double wet = fade * amount;                 // 0 % = Originalsignal, steigt mit AMOUNT
         l = dl + wet * (wl - dl);
         if (numCh > 1) r = dr + wet * (wr - dr);
         meter += 0.002 * (std::abs (wl) * fade - meter);

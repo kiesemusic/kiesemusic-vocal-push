@@ -11,10 +11,10 @@ namespace pid
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
         revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck",
         cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn", satOn = "satOn", lofiOn = "lofiOn", dblOn = "dblOn",
-        cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cWhisper = "cWhisper", cStadium = "cStadium", cMonster = "cMonster",
-        cGrowl = "cGrowl", cGhost = "cGhost", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
-        cRevDiv = "cRevDiv", cRevMode = "cRevMode", cGateDiv = "cGateDiv";
-    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cWhisper, cStadium, cMonster, cGrowl, cGhost, cGate, cThrow, cRevDelay };
+        cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cStadium = "cStadium", cMonster = "cMonster", cGrowl = "cGrowl",
+        cBlur = "cBlur", cVinyl = "cVinyl", cPump = "cPump", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
+        cRevDiv = "cRevDiv", cRevMode = "cRevMode", cGateDiv = "cGateDiv", cThrowDiv = "cThrowDiv";
+    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cGrowl, cBlur, cVinyl, cPump, cGate, cThrow, cRevDelay };
 }
 
 namespace choices
@@ -26,7 +26,8 @@ namespace choices
     inline const juce::StringArray rev    { "HALL", "PLATE", "ROOM", "CHAMBER", "CATHEDRAL" };
     inline const juce::StringArray revDiv  { "1 BAR", "1/2", "1/4", "1/8" };
     inline const juce::StringArray revMode { "POST", "PRE" };
-    inline const juce::StringArray gateDiv { "1/8", "1/16", "1/32" };
+    inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
+    inline const juce::StringArray throwDiv { "1/2", "1/4", "1/8" };
 }
 
 // Messwerte für die GUI (lock-frei)

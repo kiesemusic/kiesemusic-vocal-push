@@ -1,17 +1,17 @@
-# KieseMusic Vocal Push v5
+# KieseMusic Vocal Push v6
 
 Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung. Design: „Studio Glass“ mit Dark- und Light-Mode.
 
 ## Seite VOCAL CHAIN
 **MAIN** – PUSH (Upward- und Downward-Kompression mit Lookahead) · GAIN · TONE · BODY (bipolar) · MIX · LIMITER · GR-Meter · IN/OUT
-**CLEAN UP** – Input Rider (Lift Quiet / Tame Loud) · De-Esser · De-Harsh (40 Bänder) · De-Reverb
+**CLEAN UP** – Input Rider (Lift Quiet / Tame Loud, 15 ms Lookahead) · De-Esser · De-Harsh (40 Bänder) · De-Reverb
 **COLOR** – SATURATION (Tape, Tube, Console, Crunch, Pop Edge mit eigenem De-Esser), LOFI (Phone, Radio, Distant Void, Comms) und DOUBLER, jeweils in einem eigenen Kästchen mit An/Aus. Die Modi wählst du über Buttons links, die Stärke über den Knob rechts.
 **SPACE** – Delay (6 Typen als Kacheln, tempo-synchron, Feedback/Mix/Ducking/Width) · Reverb (Hall, Plate, Room, Chamber, Cathedral als Kacheln, Size/Mix/Ducking)
 
 Die Werte stehen dezent im Knob und werden beim Bewegen oder Überfahren hervorgehoben. Doppelklick setzt den Standardwert.
 
-## Seite CREATIVE (alle Fader starten auf 0)
-Warm Octave · Double Tracks · Kinderchor · Whisper Double · Stadium Chant · Monster Gang (links -3, rechts -6 Halbtöne) · Growl Layer · Ghost Echo · Rhythmic Gate (1/8, 1/16, 1/32) · Telephone Throw · Reverse Delay (1 Takt bis 1/8, POST oder PRE)
+## Seite CREATIVE (12 Effekte, alle Fader starten auf 0, je mit Solo-Button)
+Warm Octave · Double Tracks · Kinderchor · Stadium Chant · Monster Gang (links -3, rechts -6 Halbtöne) · Growl Layer · Vocal Blur · Vinyl Ghost · Pumping Reverb · Rhythmic Gate (1/4 bis 1/32, bei 100 % nur noch gegatet) · Telephone Throw (1/2, 1/4, 1/8) · Reverse Delay (1 Takt bis 1/8, nur Hallfahne, POST oder PRE)
 
 Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 32 ms verzögert, damit alles exakt aufeinander liegt. Reverse PRE verzögert um die Länge des Teasers. Die DAW gleicht beides automatisch aus. Steht alles auf 0, entsteht keine Zusatzlatenz.
 

@@ -78,13 +78,14 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::revMix,  "Reverb Mix", 0, 100, 20, pct);
     fl (pid::revDuck, "Reverb Ducking", 0, 100, 50, pct);
     // CREATIVE
-    const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Whisper Double", "Stadium Chant", "Monster Gang",
-                             "Growl Layer", "Ghost Echo", "Rhythmic Gate", "Telephone Throw", "Reverse Delay" };
+    const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Stadium Chant", "Monster Gang", "Growl Layer",
+                             "Vocal Blur", "Vinyl Ghost", "Pumping Reverb", "Rhythmic Gate", "Telephone Throw", "Reverse Delay" };
     for (int i = 0; i < km::cfCount; ++i) fl (pid::creative[i], cNames[i], 0, 100, 0, pct);
     for (int i = 0; i < km::cfCount; ++i) bl (pid::creative[i] + "Solo", String (cNames[i]) + " Solo", false);
     ch (pid::cRevDiv,  "Reverse Delay Length", choices::revDiv, 1);
     ch (pid::cRevMode, "Reverse Delay Mode", choices::revMode, 0);
-    ch (pid::cGateDiv, "Rhythmic Gate Rate", choices::gateDiv, 1);
+    ch (pid::cGateDiv, "Rhythmic Gate Rate", choices::gateDiv, 2);
+    ch (pid::cThrowDiv, "Telephone Throw Time", choices::throwDiv, 1);
     ignoreUnused (bip);
     return L;
 }
@@ -151,7 +152,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.revMix = get (pid::revMix) / 100.0f; p.revDuck = get (pid::revDuck) / 100.0f;
     for (int i = 0; i < km::cfCount; ++i) { p.creative.level[(size_t) i] = get (pid::creative[i]) / 100.0f; p.creative.solo[(size_t) i] = get (pid::creative[i] + "Solo") > 0.5f; }
     p.creative.reverseDiv = (int) get (pid::cRevDiv); p.creative.reversePre = (int) get (pid::cRevMode) == 1;
-    p.creative.gateDiv = (int) get (pid::cGateDiv); p.creative.bpm = bpm; p.creative.ppq = ppq;
+    p.creative.gateDiv = (int) get (pid::cGateDiv); p.creative.throwDiv = (int) get (pid::cThrowDiv); p.creative.bpm = bpm; p.creative.ppq = ppq;
     p.bpm = bpm;
     core.setParams (p);
     post.setParams (p);
@@ -199,17 +200,17 @@ const std::vector<KMVocalPushProcessor::Preset>& KMVocalPushProcessor::factoryPr
                                          { revOn, 1 }, { revType, 1 }, { revMix, 15 }, { revDuck, 50 } } },
         { "Male Warm Ballad", "MALE",  { { push, 45 }, { tone, -40 }, { body, 35 }, { lift, 30 }, { deess, 25 }, { deharsh, 20 }, { satType, 1 }, { satAmt, 10 },
                                          { revOn, 1 }, { revType, 0 }, { revSize, 60 }, { revMix, 22 }, { revDuck, 40 } } },
-        { "Male Pop Warm Octave", "MALE", { { push, 65 }, { tone, 45 }, { body, -20 }, { lift, 40 }, { tame, 35 }, { deess, 40 }, { deharsh, 40 }, { cOctave, 45 }, { cWhisper, 20 },
+        { "Male Pop Warm Octave", "MALE", { { push, 65 }, { tone, 45 }, { body, -20 }, { lift, 40 }, { tame, 35 }, { deess, 40 }, { deharsh, 40 }, { cOctave, 45 },
                                             { revOn, 1 }, { revType, 1 }, { revMix, 14 }, { revDuck, 55 } } },
 
         // --- FEMALE
         { "Female Pop Air", "FEMALE",  { { push, 62 }, { tone, 80 }, { body, -15 }, { lift, 45 }, { tame, 40 }, { deess, 55 }, { deharsh, 50 }, { width, 15 },
-                                         { satType, 4 }, { satAmt, 20 }, { cWhisper, 30 },
+                                         { satType, 4 }, { satAmt, 20 },
                                          { dlyOn, 1 }, { dlyType, 1 }, { dlyDiv, 6 }, { dlyFb, 25 }, { dlyMix, 14 }, { dlyDuck, 70 },
                                          { revOn, 1 }, { revType, 1 }, { revMix, 18 }, { revDuck, 55 } } },
         { "Female Rock Belt", "FEMALE", { { push, 78 }, { gain, 2 }, { tone, 30 }, { body, -10 }, { tame, 45 }, { deess, 50 }, { deharsh, 60 },
                                           { satType, 0 }, { satAmt, 12 }, { revOn, 1 }, { revType, 3 }, { revMix, 12 }, { revDuck, 60 } } },
-        { "Female Soft Intimate", "FEMALE", { { push, 40 }, { tone, -25 }, { body, 15 }, { lift, 50 }, { deess, 45 }, { deharsh, 35 }, { mix, 70 }, { cWhisper, 35 },
+        { "Female Soft Intimate", "FEMALE", { { push, 40 }, { tone, -25 }, { body, 15 }, { lift, 50 }, { deess, 45 }, { deharsh, 35 }, { mix, 70 },
                                               { revOn, 1 }, { revType, 2 }, { revSize, 40 }, { revMix, 15 }, { revDuck, 30 } } },
 
         // --- METAL / HEAVY
@@ -237,11 +238,12 @@ const std::vector<KMVocalPushProcessor::Preset>& KMVocalPushProcessor::factoryPr
         { "Ghost Teaser Intro", "CREATIVE", { { push, 65 }, { cRevDelay, 60 }, { cRevDiv, 0 }, { cRevMode, 1 } } },
         { "Monster Gang Breakdown", "METAL", { { push, 95 }, { tame, 40 }, { deharsh, 50 }, { cMonster, 60 }, { cGrowl, 25 }, { satType, 3 }, { satAmt, 20 } } },
         { "Growl Shouts", "METAL", { { push, 90 }, { deharsh, 55 }, { cGrowl, 50 }, { cDouble, 25 } } },
-        { "Gate Stutter Hook", "CREATIVE", { { push, 75 }, { cGate, 45 }, { cGateDiv, 1 } } },
+        { "Gate Stutter Hook", "CREATIVE", { { push, 75 }, { cGate, 45 }, { cGateDiv, 2 } } },
         { "Telephone Throw Ends", "CREATIVE", { { push, 70 }, { cThrow, 60 }, { revOn, 1 }, { revType, 1 }, { revMix, 12 } } },
+        { "Pumping Hall Drop", "CREATIVE", { { push, 70 }, { cPump, 50 }, { cDouble, 25 } } },
         { "Real Double Lead", "CREATIVE", { { push, 70 }, { tone, 35 }, { cDouble, 55 }, { deess, 40 } } },
-        { "Ghost Echo Ballad", "CREATIVE", { { push, 50 }, { tone, -20 }, { cGhost, 45 }, { cWhisper, 25 }, { revOn, 1 }, { revType, 0 }, { revSize, 70 }, { revMix, 22 }, { revDuck, 50 } } },
-        { "Whisper Air Pop", "CREATIVE",     { { push, 60 }, { tone, 60 }, { deess, 45 }, { cWhisper, 50 }, { satType, 4 }, { satAmt, 20 } } },
+        { "Blur Ambient Ballad", "CREATIVE", { { push, 50 }, { tone, -20 }, { cBlur, 45 }, { revOn, 1 }, { revType, 0 }, { revSize, 70 }, { revMix, 22 }, { revDuck, 50 } } },
+        { "Vinyl Memory Pop", "CREATIVE",     { { push, 60 }, { tone, 60 }, { deess, 45 }, { cVinyl, 40 }, { satType, 4 }, { satAmt, 20 } } },
         { "Dub Delay Throw", "CREATIVE",     { { push, 65 }, { dlyOn, 1 }, { dlyType, 3 }, { dlyDiv, 4 }, { dlyFb, 70 }, { dlyMix, 35 }, { dlyDuck, 85 }, { dlyWidth, 70 },
                                                { revOn, 1 }, { revType, 1 }, { revMix, 12 } } },
         { "Telephone Bridge", "CREATIVE",    { { push, 75 }, { lofiOn, 1 }, { lofiType, 0 }, { lofiAmt, 70 }, { revOn, 1 }, { revType, 2 }, { revMix, 10 } } },
