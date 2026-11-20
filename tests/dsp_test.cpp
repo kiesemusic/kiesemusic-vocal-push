@@ -289,6 +289,41 @@ int main()
             check (d0 < 1e-6 && d1 > 0.5 && std::isfinite (d1), "NICHT DRÜCKEN ersetzt Silben (aus = unverändert)");
         }
     }
+    {   // BREATH: Atmer leiser, Gesang unverändert
+        const double fs = 96000; BreathControl b; b.prepare (fs); Noise nz (3);
+        auto sig = [&] (int i) { const double t = i / fs;
+            if (t < 1.0) { double v = 0; for (int h = 1; h <= 6; ++h) v += std::sin (2 * kPi * 200 * h * t) / h; return 0.3 * v; }
+            if (t > 1.2 && t < 1.6) { static Biquad hp; static bool init = false; if (! init) { hp.highPass (96000, 1500); init = true; } return 0.02 * hp.process (nz.next(), 0); }
+            return 0.0; };
+        double inV = 0, outV = 0, inB = 0, outB = 0;
+        for (int i = 0; i < (int) (1.7 * fs); ++i)
+        {
+            const double x = sig (i); double l = x, r = x; b.process (l, r, 2, -1.0);
+            const double t = i / fs;
+            if (t > 0.5 && t < 0.95) { inV += x * x; outV += l * l; }
+            if (t > 1.35 && t < 1.55) { inB += x * x; outB += l * l; }
+        }
+        std::printf ("       Breath -100: Gesang %.1f dB, Atmer %.1f dB\n", 10 * std::log10 (outV / inV), 10 * std::log10 (outB / inB));
+        check (std::abs (10 * std::log10 (outV / inV)) < 0.5 && 10 * std::log10 (outB / inB) < -12.0, "Breath macht Atmer leiser, Gesang bleibt");
+    }
+    {   // DE-POP: Plosiv-Wummer wird gedämpft, ohne Eingriff = Original
+        const double fs = 96000; DePop d; d.prepare (fs);
+        auto sig = [&] (int i) { const double t = i / fs; double v = 0.1 * std::sin (2 * kPi * 400 * t) + 0.05 * std::sin (2 * kPi * 2200 * t);
+                                 if (t > 0.5 && t < 0.56) v += 0.6 * std::sin (2 * kPi * 70 * (t - 0.5)) * std::sin (kPi * (t - 0.5) / 0.06); return v; };
+        double inP = 0, outP = 0, maxDiff0 = 0;
+        DePop z; z.prepare (fs);
+        for (int i = 0; i < (int) (0.8 * fs); ++i)
+        {
+            const double x = sig (i); double l = x, r = x; d.process (l, r, 2, 1.0);
+            double l0 = x, r0 = x; z.process (l0, r0, 2, 0.0);
+            const double xd = i >= z.latencySamples() ? sig (i - z.latencySamples()) : 0.0;
+            maxDiff0 = std::max (maxDiff0, std::abs (l0 - xd));
+            const double t = (i - d.latencySamples()) / fs;
+            if (t > 0.5 && t < 0.56) { inP += xd * xd; outP += l * l; }
+        }
+        std::printf ("       De-Pop: Plosiv %.1f dB, aus = Abweichung %.6f\n", 10 * std::log10 (outP / inP), maxDiff0);
+        check (10 * std::log10 (outP / inP) < -3.0 && maxDiff0 < 1e-6, "De-Pop dämpft Plosive (aus = Original)");
+    }
     {   // Solo: Originalstimme stumm
         ChainParams p = fx (cfMonster, 1); p.creative.solo[cfMonster] = true;
         auto b = runPost (p, [] (int i) { return 0.3 * std::sin (2 * kPi * 220 * i / fsPost); }, nP);
@@ -306,13 +341,22 @@ int main()
         std::printf ("       Rhythmic Gate: offen %.1f dB, zu %.1f dB\n", mx, mn);
         check (finite (b) && mx - mn > 30.0, "Rhythmic Gate 100 %: durchgehende Stimme weg, nur gegatet");
     }
-    {   // Telephone Throw: Echo nach Phrasenende
-        auto sig = [] (int i) { return (i >= (int) fsPost && i < (int) (1.8 * fsPost)) ? 0.3 * std::sin (2 * kPi * 300 * i / fsPost) : 0.0; };
-        ChainParams p = fx (cfThrow, 1); p.creative.bpm = 120; p.creative.throwDiv = 2;
-        auto b = runPost (p, sig, nP);
-        const double after = rmsDb (b.L, (size_t) (2.0 * fsPost), (size_t) (2.8 * fsPost));
-        std::printf ("       Telephone Throw: nach Phrasenende %.1f dB\n", after);
-        check (finite (b) && after > -50.0, "Telephone Throw wirft das letzte Wort zurück");
+    {   // Glide Reverb: der Ausklang gleitet nach unten
+        auto sig = [] (int i) { return (i >= (int) (0.5 * fsPost) && i < (int) (1.5 * fsPost)) ? 0.3 * std::sin (2 * kPi * 440 * i / fsPost) : 0.0; };
+        ChainParams p = fx (cfGlide, 1); p.creative.glideLen = 4.0; p.creative.glideDepth = 12; p.creative.glideStart = 0.0; p.creative.glideTempo = 1.0;
+        auto b = runPost (p, sig, (int) (5 * fsPost));
+        const size_t a0 = (size_t) (3.0 * fsPost);
+        const double orig = dft (b.L, a0, 16384, 440, fsPost) + dft (b.R, a0, 16384, 440, fsPost);
+        double low = 0; for (double st = -9; st <= -3; st += 0.5) low += dft (b.L, a0, 16384, 440 * std::pow (2.0, st / 12.0), fsPost) + dft (b.R, a0, 16384, 440 * std::pow (2.0, st / 12.0), fsPost);
+        const double tail = rmsDb (b.L, a0, a0 + 16384);
+        std::printf ("       Glide Reverb: Ausklang %.1f dB, tiefer Anteil %.1f dB über Originalton\n", tail, gainToDb (low / (orig + 1e-9)));
+        check (finite (b) && tail > -60.0 && low > orig * 2.0, "Glide Reverb gleitet im Ausklang nach unten");
+        // Pegel im Vergleich zur Stimme (bei 100 %)
+        const double sung = rmsDb (b.L, (size_t) (0.9 * fsPost), (size_t) (1.4 * fsPost));
+        ChainParams ps = p; ps.creative.solo[cfGlide] = true;
+        auto bs = runPost (ps, sig, (int) (5 * fsPost));
+        std::printf ("       Glide Reverb solo: beim Singen %.1f dB, 0,5 s nach Ende %.1f dB (Stimme -13.5 dB, gesamt %.1f)\n",
+                     rmsDb (bs.L, (size_t) (1.0 * fsPost), (size_t) (1.5 * fsPost)), rmsDb (bs.L, (size_t) (1.9 * fsPost), (size_t) (2.1 * fsPost)), sung);
     }
     {   // Reverse PRE (1 Takt): Teaser vor der Phrase
         const int onset = (int) (1.0 * fsPost);

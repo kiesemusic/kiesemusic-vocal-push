@@ -19,7 +19,7 @@ struct ChainParams
     float push = 0.5f, gainDb = 0.0f, tone = 0.0f, body = 0.0f, mix = 1.0f, outputDb = 0.0f;
     float lift = 0.0f, tame = 0.0f;
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
-    float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
+    float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, depop = 0.0f, breath = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
     bool chainOn = true;
     int   satType = 0;  float satAmt = 0.0f;
     int   lofiType = 0; float lofiAmt = 0.7f;   // lofiType: 0 = PHONE ... 4 = COMMS
@@ -34,7 +34,7 @@ struct ChainMeters
 {
     float grDownDb = 0, upDb = 0, netDb = 0, riderDb = 0, deessDb = 0, dereverbDb = 0, limitDb = 0;
     float satActivity = 0, lofiLevel = 0, dlyLevel = 0, dlyDuckDb = 0, revLevel = 0, revDuckDb = 0;
-    float inPeak = 0, outPeak = 0;
+    float inPeak = 0, outPeak = 0, popDb = 0, clickAct = 0, breathDb = 0, breathK = 0;
     std::array<float, DeHarsh::kBands> harshCuts {};
     CreativeMeters creative;
 };
@@ -46,10 +46,10 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        rider.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs);
+        rider.prepare (fs); dePop.prepare (fs); breath.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs);
         tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs);
         for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
-        for (auto& d : riderBypass) d.prepare (rider.latencySamples() + 8);
+        for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
         smoothC = timeCoef (20.0, fs);
         fadeStep = 1.0 / (0.02 * fs);
         snap = true;
@@ -57,12 +57,13 @@ public:
     }
     void reset()
     {
-        rider.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); tone.reset();
+        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); tone.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
     }
-    int latencySamples() const { return comp.latencySamples() + rider.latencySamples(); }
+    int cleanLatency() const { return rider.latencySamples() + dePop.latencySamples(); }
+    int latencySamples() const { return comp.latencySamples() + cleanLatency(); }
     void setParams (const ChainParams& p) { target = p; }
 
     void process (float* const* ch, int numCh, int n, ChainMeters& m)
@@ -91,9 +92,11 @@ public:
                 // Rider-Lookahead liegt immer im Pfad (konstante Latenz), auch wenn CLEAN UP aus ist
                 double ul = l, ur = r;
                 riderBypass[0].push (ul); riderBypass[1].push (ur);
-                ul = riderBypass[0].readInt (rider.latencySamples()); ur = riderBypass[1].readInt (rider.latencySamples());
+                ul = riderBypass[0].readInt (cleanLatency()); ur = riderBypass[1].readInt (cleanLatency());
                 double cl = l, cr = r;
+                dePop.process (cl, cr, numCh, p.depop);          // Plosive & Klicks zuerst
                 rider.process (cl, cr, numCh, p.lift, p.tame);
+                breath.process (cl, cr, numCh, p.breath);
                 deEss.process (cl, cr, numCh, p.deess);
                 deHarsh.setRange (p.harshLo, p.harshHi);
                 deHarsh.process (cl, cr, numCh, p.deharsh);
@@ -134,7 +137,8 @@ public:
         }
 
         m.grDownDb = (float) comp.downDb(); m.upDb = (float) comp.upDb(); m.netDb = (float) comp.netDb();
-        m.riderDb = (float) rider.currentDb(); m.deessDb = (float) deEss.reductionDb(); m.dereverbDb = (float) deReverb.reductionDb();
+        m.riderDb = (float) rider.currentDb(); m.deessDb = (float) deEss.reductionDb(); m.popDb = (float) dePop.plosiveDb(); m.clickAct = (float) dePop.clickActivity();
+        m.breathDb = (float) breath.gainDb(); m.breathK = (float) breath.breathiness(); m.dereverbDb = (float) deReverb.reductionDb();
         m.satActivity = (float) sat.activity(); m.lofiLevel = (float) lofi.level();
         m.inPeak = (float) inPk;
         const auto& c = deHarsh.cuts();
@@ -145,7 +149,7 @@ private:
     double fs = 48000, smoothC = 0.001, fadeStep = 0.001, push = 0.5, gainDb = 0, mix = 1, cleanK = 1, colorK = 1, chainK = 1;
     bool snap = true;
     ChainParams target;
-    InputRider rider; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp;
+    InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp;
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;
 };

@@ -86,9 +86,10 @@ private:
     MainMeters meters;
     // CLEAN UP
     kmui::PowerButton cleanPower;
-    kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, harshScreen { "DE-HARSH" }, dereverbScreen { "DE-REVERB" };
-    kmui::Fader lift, tame;
-    kmui::Knob deess, deharsh, dereverb;
+    kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, breathScreen { "BREATH" },
+                       harshScreen { "DE-HARSH" }, dereverbScreen { "DE-REVERB" }, depopScreen { "PLOSIVE + KLICKS" };
+    kmui::Knob lift, tame;
+    kmui::Knob deess, breath, deharsh, dereverb, depop;
     HarshRange harshRange;
     // COLOR
     kmui::PowerButton satPower, lofiPower, dblPower;
@@ -103,8 +104,9 @@ private:
     kmui::Choice dlyDiv;
     kmui::Knob dlyFb, dlyMix, dlyDuck, dlyWidth, revSize, revMix, revDuck;
 
-    std::array<float, 140> riderHist {};
-    int riderPos = 0;
+    std::array<float, 140> riderHist {}, breathLvl {}, breathFlag {};
+    int riderPos = 0, breathPos = 0;
+    float popV = 0, clickV = 0, breathV = 0, pBreath = -1, pPop = -1;
     std::array<float, km::DeHarsh::kBands> harsh {};
     float deessV = 0, dereverbV = 0, satV = 0, lofiV = 0, dlyV = 0, dlyDuckV = 0, revV = 0, revDuckV = 0;
     float pRider = 1e9f, pHarsh = 1e9f, pDeess = 1e9f, pDerev = 1e9f, pSat = 1e9f, pLofi = 1e9f, pDly = 1e9f, pRev = 1e9f;
@@ -136,7 +138,8 @@ private:
         juce::Rectangle<int> bounds;
     };
     std::array<Card, km::cfCount> cards;
-    kmui::Segments revDiv, gateDiv, throwDiv, octMode;
+    kmui::Segments revDiv, gateDiv, octMode;
+    kmui::MiniSlider glideLen, glideDepth, glideStart, glideTempo;    // GLIDE REVERB
     ChoirRoll choirRoll;                         // öffnet sich erst per Knopf (Popup)
     juce::TextButton choirOpen;
     juce::Component::SafePointer<juce::CallOutBox> rollBox;
@@ -194,10 +197,12 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
     void mouseDown (const juce::MouseEvent&) override;
-    void tick (float phase) { ph = phase; if (active()) repaint(); }
+    void tick (float phase) { ph = phase; if (press > 0.0f) press = juce::jmax (0.0f, press - 0.2f); if (active() || press > 0.0f) repaint(); }
+    void mouseUp (const juce::MouseEvent&) override {}
 private:
     bool active() const;
     void openGadget();
+    float press = 0;
     KMVocalPushProcessor& proc;
     bool hover = false; float ph = 0;
     std::array<double, 3> clicks { -10.0, -10.0, -10.0 };

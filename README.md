@@ -1,4 +1,4 @@
-# KieseMusic Vocal Push v8.6
+# KieseMusic Vocal Push v9
 
 Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung. Design: „Studio Glass“ mit Dark- und Light-Mode.
 
@@ -7,14 +7,14 @@ Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone
 **BYPASS** – kleiner runder Knopf rechts in den Buttons VOCAL CHAIN und CREATIVE: schaltet das ganze Modul aus, ohne die Seite zu wechseln
 **PRESETS** – Factory-Presets, eigene Presets speichern und über „PRESET IMPORTIEREN …“ vorhandene `.kmpreset`-Dateien übernehmen
 **MAIN** – PUSH (Upward- und Downward-Kompression mit Lookahead, adaptives Make-up, Anti-Umkipp-Schutz, dezenter Tail Guard) · GAIN · TONE · BODY (bipolar) · MIX · LIMITER · GR-Meter mit NET-Anzeige · IN/OUT
-**CLEAN UP** – Input Rider (Lift Quiet / Tame Loud, 15 ms Lookahead) · De-Esser · De-Harsh (40 Bänder, Bereich per Schieber links/rechts in der Grafik eingrenzbar) · De-Reverb
+**CLEAN UP** – Input Rider (Lift Quiet / Tame Loud, 15 ms Lookahead) · De-Esser · De-Harsh (40 Bänder, Bereich per Schieber links/rechts in der Grafik eingrenzbar) · BREATH (Atmer leiser/lauter) · DE-POP (Plosive und Mundklicks) · De-Reverb
 **COLOR** – SATURATION (Pop Edge mit eigenem De-Esser, Tape, Tube, Console, Crunch), LOFI (Phone, Radio, Distant Void, Comms) und DOUBLER, jeweils in einem eigenen Kästchen mit An/Aus. Die Modi wählst du über Buttons links, die Stärke über den Knob rechts.
 **SPACE** – Delay (6 Typen als Kacheln, tempo-synchron, Feedback/Mix/Ducking/Width) · Reverb (Hall, Plate, Room, Chamber, Cathedral als Kacheln, Size/Mix/Ducking)
 
 Die Werte stehen dezent im Knob und werden beim Bewegen oder Überfahren hervorgehoben. Doppelklick setzt den Standardwert.
 
 ## Seite CREATIVE (10 Effekte, je mit Solo-Button)
-Warm Octave (MONO/WIDE) · Double Tracks · Kinderchor (Knopf „NOTEN“ öffnet die MIDI-Ansicht der letzten 2 Takte, Grenzlinie per Ziehen auf Halbtöne einrastend) · Stadium Chant · Monster Gang (links -3, rechts -6 Halbtöne) · Vinyl Ghost · Rhythmic Gate (1/4 bis 1/32) · Telephone Throw (1/2, 1/4, 1/8) · Reverse Hall (ignoriert Atmer, Klicks und den Silbenanfang, richtet sich am eigentlichen Stimmeinsatz aus) · Pitchdown (GO startet den Drift, nach 1/16 bis 2 Takten automatisch zurück auf normal, -1 bis -12 Halbtöne, MAIN oder DUB mit Echo)
+Warm Octave (MONO/WIDE) · Double Tracks · Kinderchor (Knopf „NOTEN“ öffnet die MIDI-Ansicht der letzten 2 Takte, Grenzlinie per Ziehen auf Halbtöne einrastend) · Stadium Chant · Monster Gang (links -3, rechts -6 Halbtöne) · Vinyl Ghost · Rhythmic Gate (1/4 bis 1/32) · Glide Reverb (sehr weiter Hall, der nach unten gleitet: Länge, Tiefe 0–12 HT, Startpunkt, Glide-Dauer) · Reverse Hall (ignoriert Atmer, Klicks und den Silbenanfang, richtet sich am eigentlichen Stimmeinsatz aus) · Pitchdown (GO startet den Drift, nach 1/16 bis 2 Takten automatisch zurück auf normal, -1 bis -12 Halbtöne, MAIN oder DUB mit Echo)
 
 Tonhöhenerkennung v8: volle Auflösung, Oktav- und Unteroktav-Prüfung, Entscheidung mit Blick in die Zukunft und weiches Zurücknehmen der Layer bei unsicheren Stellen. Gilt für alle Tonhöhen-Effekte.
 

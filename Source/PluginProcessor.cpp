@@ -66,6 +66,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::deess,   "De-Esser", 0, 100, 0, pct);
     fl (pid::deharsh, "De-Harsh", 0, 100, 0, pct);
     fl (pid::dereverb,"De-Reverb", 0, 100, 0, pct);
+    fl (pid::depop,   "De-Pop (Plosives & Clicks)", 0, 100, 0, pct);
+    L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::breath, 1 }, "Breath", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return std::abs (v) < 0.5f ? String ("0") : (v < 0 ? String::fromUTF8 ("LEISER ") : String ("LAUTER ")) + String (roundToInt (std::abs (v))); })));
     auto hz = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"; };
     L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::harshLo, 1 }, "De-Harsh Low Limit",
                                                   NormalisableRange<float> (1000.0f, 15000.0f, 1.0f, 0.3f), 1000.0f, AudioParameterFloatAttributes().withStringFromValueFunction (hz)));
@@ -97,12 +100,20 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::revDuck, "Reverb Ducking", 0, 100, 50, pct);
     // CREATIVE
     const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Stadium Chant", "Monster Gang",
-                             "Vinyl Ghost", "Rhythmic Gate", "Telephone Throw", "Reverse Hall" };
+                             "Vinyl Ghost", "Rhythmic Gate", "Glide Reverb", "Reverse Hall" };
     for (int i = 0; i < km::cfCount; ++i) fl (pid::creative[i], cNames[i], 0, 100, 0, pct);
     for (int i = 0; i < km::cfCount; ++i) bl (pid::creative[i] + "Solo", String (cNames[i]) + " Solo", false);
     ch (pid::cRevDiv,  "Reverse Hall Length", choices::revDiv, 1);
     ch (pid::cGateDiv, "Rhythmic Gate Rate", choices::gateDiv, 2);
-    ch (pid::cThrowDiv, "Telephone Throw Time", choices::throwDiv, 1);
+    {   // GLIDE REVERB
+        auto sec = [] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " s"; };
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::cGlideLen, 1 }, "Glide Reverb Length", NormalisableRange<float> (0.5f, 10.0f, 0.1f, 0.6f), 4.0f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction (sec)));
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::cGlideDepth, 1 }, "Glide Reverb Depth", NormalisableRange<float> (0.0f, 12.0f, 1.0f), 7.0f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v < 0.5f ? String ("0 ST") : "-" + String (roundToInt (v)) + " ST"; })));
+        fl (pid::cGlideStart, "Glide Reverb Start (of length)", 0, 100, 25, pct);
+        fl (pid::cGlideTempo, "Glide Reverb Glide Time (of rest)", 0, 100, 60, pct);
+    }
     ch (pid::cOctMode, "Warm Octave Mode", choices::octMode, 1);
     ch (pid::cChoirNote, "Kinderchor Octave Limit", choices::choirNotes(), 69 - choices::choirFirstMidi);
     bl (pid::cPitchOn, "Pitchdown GO", false);
@@ -175,6 +186,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
     p.lift = get (pid::lift) / 100.0f;   p.tame = get (pid::tame) / 100.0f;
     p.deess = get (pid::deess) / 100.0f; p.deharsh = get (pid::deharsh) / 100.0f; p.dereverb = get (pid::dereverb) / 100.0f;
+    p.depop = get (pid::depop) / 100.0f; p.breath = get (pid::breath) / 100.0f;
     p.harshLo = get (pid::harshLo); p.harshHi = get (pid::harshHi);
     p.chainOn = get (pid::chainOn) > 0.5f;
     p.satType = choices::satTypeToDsp ((int) get (pid::satType)); p.satAmt = get (pid::satAmt) / 100.0f;
@@ -186,7 +198,9 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.revMix = get (pid::revMix) / 100.0f; p.revDuck = get (pid::revDuck) / 100.0f;
     for (int i = 0; i < km::cfCount; ++i) { p.creative.level[(size_t) i] = get (pid::creative[i]) / 100.0f; p.creative.solo[(size_t) i] = get (pid::creative[i] + "Solo") > 0.5f; }
     p.creative.reverseDiv = (int) get (pid::cRevDiv);
-    p.creative.gateDiv = (int) get (pid::cGateDiv); p.creative.throwDiv = (int) get (pid::cThrowDiv); p.creative.bpm = bpm; p.creative.ppq = ppq;
+    p.creative.gateDiv = (int) get (pid::cGateDiv);
+    p.creative.glideLen = get (pid::cGlideLen); p.creative.glideDepth = get (pid::cGlideDepth);
+    p.creative.glideStart = get (pid::cGlideStart) / 100.0f; p.creative.glideTempo = get (pid::cGlideTempo) / 100.0f; p.creative.bpm = bpm; p.creative.ppq = ppq;
     p.creative.enabled = get (pid::creativeOn) > 0.5f;
     p.creative.octaveWide = (int) get (pid::cOctMode) == 1;
     p.creative.choirLimitHz = choices::midiToHz (choices::choirFirstMidi + get (pid::cChoirNote));
@@ -226,6 +240,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     meters.dly = m.dlyLevel; meters.dlyDuck = m.dlyDuckDb; meters.rev = m.revLevel; meters.revDuck = m.revDuckDb;
     meters.inPeak = m.inPeak; meters.outPeak = m.outPeak; meters.bpm = (float) bpm;
     for (int i = 0; i < km::cfCount; ++i) meters.creative[(size_t) i] = m.creative.level[(size_t) i];
+    meters.popDb = m.popDb; meters.clickAct = m.clickAct; meters.breathDb = m.breathDb; meters.breathK = m.breathK;
     meters.pitch = m.creative.pitch; meters.choirLow = m.creative.choirLow; meters.net = m.netDb; meters.pitchProgress = m.creative.pitchProgress;
     if (m.creative.pitchFinished) { pitchOffPending = true; triggerAsyncUpdate(); }
     meters.latencyMs = roundToInt (1000.0 * totalLatency() / baseRate);
@@ -287,7 +302,7 @@ const std::vector<KMVocalPushProcessor::Preset>& KMVocalPushProcessor::factoryPr
         { "Monster Gang Breakdown", "METAL", { { push, 95 }, { tame, 40 }, { deharsh, 50 }, { cMonster, 60 }, { cOctave, 25 }, { cOctMode, 0 }, { satType, 4 }, { satAmt, 20 } } },
         { "Growl Shouts", "METAL", { { push, 90 }, { deharsh, 55 }, { cOctave, 50 }, { cOctMode, 0 }, { cDouble, 25 } } },
         { "Gate Stutter Hook", "CREATIVE", { { push, 75 }, { cGate, 45 }, { cGateDiv, 2 } } },
-        { "Telephone Throw Ends", "CREATIVE", { { push, 70 }, { cThrow, 60 }, { revOn, 1 }, { revType, 1 }, { revMix, 12 } } },
+        { "Falling Stars", "CREATIVE", { { push, 70 }, { cGlide, 55 }, { cGlideLen, 6 }, { cGlideDepth, 12 }, { cGlideStart, 20 }, { cGlideTempo, 70 } } },
         { "Pitchdown Dub Ending", "CREATIVE", { { push, 70 }, { cPitchOn, 0 }, { cPitchMode, 1 }, { cPitchTime, 4 }, { cPitchDepth, 7 }, { cDouble, 20 } } },
         { "Real Double Lead", "CREATIVE", { { push, 70 }, { tone, 35 }, { cDouble, 55 }, { deess, 40 } } },
         { "Kinderchor Ballad", "CREATIVE", { { push, 50 }, { tone, -20 }, { cChoir, 35 }, { cChoirNote, 21 }, { revOn, 1 }, { revType, 0 }, { revSize, 70 }, { revMix, 22 }, { revDuck, 50 } } },

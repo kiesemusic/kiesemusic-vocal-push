@@ -221,6 +221,117 @@ private:
 // De-Reverb: nimmt Raumanteil aus der Aufnahme
 // 4 Bänder (LR4-Weichen). Pro Band wird der Abklingvorgang nach jeder Silbe erkannt
 // (Pegel fällt unter die gehaltene Spitze) und beschleunigt abgesenkt – Direktschall bleibt.
+//==============================================================================
+// DE-POP: Plosive (P/B-Wummer unter 150 Hz) und Mundklicks (kurze Spitzen über 2,5 kHz) automatisch glätten.
+// 2 ms Lookahead; Bänder werden per Subtraktion getrennt (ohne Eingriff = exakt das Original).
+class DePop
+{
+public:
+    void prepare (double sampleRate)
+    {
+        fs = sampleRate; D = std::max (1, (int) std::round (0.006 * fs));
+        for (auto& d : line) d.prepare (D + 8);
+        hpA.highPass (fs, 170); hpB.highPass (fs, 170); lpA.lowPass (fs, 3000); lpB.lowPass (fs, 3000); detLow.lowPass (fs, 150); detHp.highPass (fs, 2500); detMid.highPass (fs, 300);
+        att = timeCoef (0.5, fs); rel = timeCoef (40.0, fs); fA = timeCoef (1.0, fs); fR = timeCoef (30.0, fs); sR = timeCoef (200.0, fs);
+        rmsC = timeCoef (15.0, fs); cAtt = timeCoef (0.3, fs); sR = timeCoef (300.0, fs); cRel = timeCoef (4.0, fs);
+        holdN = (int) (0.0025 * fs);
+        reset();
+    }
+    void reset()
+    {
+        for (auto& d : line) d.reset();
+        hpA.reset(); hpB.reset(); lpA.reset(); lpB.reset(); detLow.reset(); detHp.reset(); detMid.reset();
+        eLow = eHigh = sLow = rms = 0; gL = gC = 0; hold = 0; popDb = 0; clickFlash = 0;
+    }
+    int latencySamples() const { return D; }
+
+    inline void process (double& l, double& r, int numCh, double amount)
+    {
+        line[0].push (l); line[1].push (r);
+        const double dl = line[0].readInt (D), dr = numCh > 1 ? line[1].readInt (D) : dl;
+        if (amount <= 0.001 && gL < 1e-4 && gC < 1e-4) { l = dl; r = dr; return; }
+
+        // Erkennung auf dem unverzögerten Signal
+        const double x = numCh > 1 ? 0.5 * (l + r) : l;
+        const double lo = std::abs (detLow.process (x, 0)), hi = detMid.process (x, 0);
+        eLow += (lo > eLow ? fA : fR) * (lo - eLow);
+        eHigh += (std::abs (hi) > eHigh ? fA : fR) * (std::abs (hi) - eHigh);
+        sLow += sR * (lo - sLow);                      // Langzeit-Bass der Stimme (300 ms)
+        const double ratio = eLow / (eHigh + 1e-6);
+        const double thr = 2.6 - 1.4 * amount;
+        double tL = 0.0;                                   // Anteil des Hochpass-Signals (0 = Original)
+        if (eLow > 0.006 && ratio > thr && eLow > sLow * 1.8)
+            tL = std::min (1.0, 0.45 + 0.55 * amount + 0.1 * (ratio / thr - 1.0));
+        gL += (tL > gL ? att : rel) * (tL - gL);
+
+        const double h = detHp.process (x, 0);
+        rms += rmsC * (h * h - rms);
+        const double k = 10.0 - 6.0 * amount;
+        if (std::abs (h) > 0.004 && h * h > k * k * (rms + 1e-9)) { hold = holdN; clickFlash = 1.0; }
+        const double tC = hold > 0 ? 0.6 + 0.4 * amount : 0.0;
+        if (hold > 0) --hold;
+        gC += (tC > gC ? cAtt : cRel) * (tC - gC);
+
+        // weiches Überblenden zu gefilterten Varianten nur während Plosiv/Klick (sonst exakt das Original)
+        auto fix = [&] (double v, int c)
+        {
+            const double hp = hpB.process (hpA.process (v, c), c);
+            double y = v + gL * (hp - v);
+            const double lp = lpB.process (lpA.process (y, c), c);
+            return y + gC * (lp - y);
+        };
+        l = fix (dl, 0); r = numCh > 1 ? fix (dr, 1) : l;
+        popDb = -24.0 * gL;
+        clickFlash *= 0.9997;
+    }
+    double plosiveDb() const { return popDb; }
+    double clickActivity() const { return clickFlash; }
+private:
+    double fs = 48000, att = 0, rel = 0, fA = 0, fR = 0, sR = 0, rmsC = 0, cAtt = 0, cRel = 0;
+    double eLow = 0, eHigh = 0, sLow = 0, rms = 0, gL = 0, gC = 0, popDb = 0, clickFlash = 0;
+    int D = 96, hold = 0, holdN = 120;
+    std::array<DelayLine, 2> line;
+    Biquad hpA, hpB, lpA, lpB, detLow, detHp, detMid;
+};
+
+//==============================================================================
+// BREATH: Atmer erkennen (leise, rauschig, kaum Grundton-Energie, deutlich unter dem Gesangspegel)
+// bipolar: links leiser (bis -24 dB), rechts betonen (bis +6 dB)
+class BreathControl
+{
+public:
+    void prepare (double sampleRate)
+    {
+        fs = sampleRate;
+        lo.lowPass (fs, 1000); hiB.highPass (fs, 1500);
+        eA = timeCoef (3.0, fs); eR = timeCoef (40.0, fs); gA = timeCoef (15.0, fs); gR = timeCoef (60.0, fs);
+        pkDecay = 1.0 / fs;            // 1 dB/s
+        reset();
+    }
+    void reset() { lo.reset(); hiB.reset(); eT = eL = eH = 0; ref = -30; g = 1; breathK = 0; }
+
+    inline void process (double& l, double& r, int numCh, double amount)
+    {
+        const double x = numCh > 1 ? 0.5 * (l + r) : l;
+        const double a = std::abs (x), al = std::abs (lo.process (x, 0)), ah = std::abs (hiB.process (x, 0));
+        eT += (a > eT ? eA : eR) * (a - eT); eL += (al > eL ? eA : eR) * (al - eL); eH += (ah > eH ? eA : eR) * (ah - eH);
+        const double lvl = gainToDb (eT);
+        const bool voiced = eL > eH * 1.4;
+        if (voiced && lvl > -45.0) ref = std::max (lvl, ref - pkDecay); else ref -= pkDecay * 0.25;
+        const bool breath = ! voiced && lvl > -65.0 && lvl < ref - 12.0 && eH > eL * 0.8;
+        breathK += (breath ? gA : gR) * ((breath ? 1.0 : 0.0) - breathK);
+        if (std::abs (amount) < 0.001 && std::abs (g - 1.0) < 1e-4) return;
+        const double tdb = amount < 0 ? 24.0 * amount : 6.0 * amount;
+        g = dbToGain (tdb * breathK);
+        l *= g; r *= g;
+    }
+    double gainDb() const { return gainToDb (g); }
+    double breathiness() const { return breathK; }
+private:
+    double fs = 48000, eA = 0, eR = 0, gA = 0, gR = 0, pkDecay = 0, eT = 0, eL = 0, eH = 0, ref = -30, g = 1, breathK = 0;
+    Biquad lo, hiB;
+};
+
 class DeReverb
 {
 public:

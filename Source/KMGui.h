@@ -384,6 +384,39 @@ private:
     std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
 };
 
+// Kompakter Regler: Titel + Wert oben, Schieber darunter (für Karten mit mehreren Parametern)
+class MiniSlider : public Component
+{
+public:
+    MiniSlider (AudioProcessorValueTreeState& s, const String& paramId, const String& title) : name (title)
+    {
+        slider.setSliderStyle (Slider::LinearHorizontal);
+        slider.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        auto* p = s.getParameter (paramId);
+        slider.setDoubleClickReturnValue (true, (double) p->convertFrom0to1 (p->getDefaultValue()));
+        addAndMakeVisible (slider);
+        att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (s, paramId, slider);
+        slider.onValueChange = [this] { repaint(); if (onChange) onChange(); };
+    }
+    std::function<String (double)> valueText;       // optional: eigene Anzeige (z. B. abhängig von anderen Reglern)
+    std::function<void()> onChange;
+    void setTooltip (const String& t) { slider.setTooltip (t); }
+    void paint (Graphics& g) override
+    {
+        const auto& t = th();
+        auto top = getLocalBounds().removeFromTop (13).toFloat();
+        g.setColour (t.dim); g.setFont (font (9.0f));
+        g.drawText (name, top, Justification::centredLeft);
+        g.setColour (t.text); g.setFont (font (10.0f));
+        g.drawText (valueText ? valueText (slider.getValue()) : slider.getTextFromValue (slider.getValue()), top, Justification::centredRight);
+    }
+    void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (12)); }
+    Slider slider;
+private:
+    String name;
+    std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
+};
+
 class PowerButton : public Button
 {
 public:

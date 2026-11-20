@@ -1,6 +1,6 @@
 // KieseMusic Vocal Push – CREATIVE v6: ergänzende Layer-Effekte (Basis-Samplerate)
 //   WARM OCTAVE (Mono/Wide) · DOUBLE TRACKS · KINDERCHOR (Oktavgrenze) · STADIUM CHANT · MONSTER GANG
-//   VINYL GHOST · RHYTHMIC GATE · TELEPHONE THROW · REVERSE HALL · PITCHDOWN (Main/Dub)
+//   VINYL GHOST · RHYTHMIC GATE · GLIDE REVERB · REVERSE HALL · PITCHDOWN (Main/Dub)
 // Zeitlicher Abgleich: Sobald ein Tonhöhen-Layer aktiv ist, wird die Originalstimme um den
 // PSOLA-Vorlauf (ca. 32 ms) verzögert; Reverse PRE verzögert um seine Länge (nur solange aktiv).
 #pragma once
@@ -385,70 +385,94 @@ private:
 };
 
 //==============================================================================
-// Telephone Throw: am Phrasenende wird das letzte Wort als Telefon-Echo (1/4) wiederholt
-class TelephoneThrow
+// GLIDE REVERB: sehr weiter Hall, dessen Ausklang im Pitch nach unten gleitet ("fallende Sterne").
+// Granulare Hallwolke: jedes Korn liest die Stimme von vor "Alter a" Sekunden und spielt sie mit der Tonhöhe
+// der Glide-Kurve p(a) ab – je älter der Hall, desto tiefer, leiser und dunkler. Danach glättet ein FDN.
+class GlideVerb
 {
 public:
+    static constexpr int G = 28;
+    struct Shape { double len = 4.0, depth = 7.0, start = 1.0, tempo = 2.0; };   // Sekunden / Halbtöne
+
+    static Shape shapeFrom (double len, double depth, double startFrac, double tempoFrac)
+    {
+        Shape s; s.len = std::clamp (len, 0.3, 12.0); s.depth = std::clamp (depth, 0.0, 12.0);
+        s.start = std::clamp (startFrac, 0.0, 1.0) * s.len;
+        s.tempo = std::clamp (tempoFrac, 0.0, 1.0) * (s.len - s.start);
+        return s;
+    }
+    static double semisAt (const Shape& s, double age)
+    {
+        if (age <= s.start) return 0.0;
+        if (s.tempo < 1e-3) return -s.depth;
+        return -s.depth * std::min (1.0, (age - s.start) / s.tempo);
+    }
+
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        snapLen = (int) (0.45 * fs);
-        recent.prepare ((int) (0.6 * fs));
-        snap.assign ((size_t) snapLen, 0.0f);
-        hp1.highPass (fs, 500); hp2.highPass (fs, 500); lp1.lowPass (fs, 3200); lp2.lowPass (fs, 3200); pk.peak (fs, 1600, 1.2, 5.0);
-        envA = timeCoef (3.0, fs); envR = timeCoef (60.0, fs);
+        hist.prepare ((int) (13.0 * fs));
+        gd = (int) (0.09 * fs);
+        inHp.highPass (fs, 180);
+        fdn.prepare (fs);
         reset();
     }
-    void reset() { recent.reset(); std::fill (snap.begin(), snap.end(), 0.0f); env = 0; active = false; activeT = 0; playing = false; for (auto* f : { &hp1, &hp2, &lp1, &lp2, &pk }) f->reset(); }
-    inline void process (double mono, double bpm, int div, double& outL, double& outR)
+    void reset()
     {
-        static const double q[3] = { 2.0, 1.0, 0.5 };   // 1/2, 1/4, 1/8
-        recent.push (mono);
-        const double s = std::abs (mono);
-        env += (s > env ? envA : envR) * (s - env);
-        const double lv = gainToDb (env);
-        if (! active && lv > -38.0) { active = true; activeT = 0; }
-        if (active)
+        hist.reset(); inHp.reset(); fdn.reset();
+        for (int i = 0; i < G; ++i) { grains[(size_t) i] = Grain(); grains[(size_t) i].pos = -(int) (rng.uni() * gd); }
+        level = 0; lastLen = -1;
+    }
+
+    inline void process (double mono, const Shape& sh, double& outL, double& outR)
+    {
+        hist.push (inHp.process (mono, 0));
+        if (std::abs (sh.len - lastLen) > 0.05) { fdn.configureCustom (1.7, std::clamp (sh.len * 0.35, 0.6, 4.0), 5500.0, 0.0, 0.72, 1.3, 0.6); lastLen = sh.len; }
+        const double now = (double) hist.now();
+        double cl = 0, cr = 0;
+        for (auto& g : grains)
         {
-            activeT += 1.0 / fs;
-            if (lv < -46.0)
-            {
-                active = false;
-                if (activeT > 0.3)
-                {   // Phrase zu Ende: letztes Wort einfangen (ohne die letzten 60 ms Ausklang)
-                    const int skip = (int) (0.06 * fs);
-                    for (int i = 0; i < snapLen; ++i)
-                    {
-                        const double w = std::min (1.0, std::min (i, snapLen - 1 - i) / (0.01 * fs));
-                        snap[(size_t) i] = (float) (recent.readInt (skip + snapLen - i) * w);
-                    }
-                    playing = true; pos = -(int) (0.08 * fs); echo = 0;
-                }
-            }
+            if (g.pos < 0) { ++g.pos; continue; }
+            if (g.pos == 0) spawn (g, sh, now);
+            const double w = std::sin (kPi * (g.pos + 0.5) / gd);
+            const double x = hist.at (g.src);
+            g.lp += g.lpC * (x - g.lp);
+            const double v = g.lp * w * w * g.amp;
+            cl += v * g.pl; cr += v * g.pr;
+            g.src += g.speed;
+            if (++g.pos >= gd) g.pos = 0;
         }
-        outL = outR = 0;
-        if (playing)
-        {
-            const int period = (int) (std::clamp (q[std::clamp (div, 0, 2)] * 60.0 / std::clamp (bpm, 30.0, 300.0), 0.06, 4.0) * fs);
-            if (pos >= 0 && pos < snapLen)
-            {
-                double y = snap[(size_t) pos];
-                y = std::tanh (pk.process (lp2.process (lp1.process (hp2.process (hp1.process (y, 0), 0), 0), 0), 0) * 3.0) * 0.6;
-                const double g = std::pow (0.6, echo);
-                if (echo % 2 == 0) { outL = y * g; outR = y * g * 0.35; } else { outR = y * g; outL = y * g * 0.35; }
-            }
-            if (++pos >= period) { pos = 0; if (++echo >= 4) playing = false; }
-        }
-        level += 0.001 * (std::abs (outL) + std::abs (outR) - level);
+        cl *= 0.42; cr *= 0.42;
+        double fl = 0, fr = 0;
+        fdn.process (cl, cr, 2, fl, fr, 1.0, 0.0);
+        outL = cl * 1.1 + fl * 2.2; outR = cr * 1.1 + fr * 2.2;
+        level += 0.001 * (std::abs (outL) - level);
     }
     double level = 0;
+
 private:
-    double fs = 48000, env = 0, envA = 0, envR = 0, activeT = 0;
-    int snapLen = 0, pos = 0, echo = 0;
-    bool active = false, playing = false;
-    DelayLine recent;
-    std::vector<float> snap;
-    Biquad hp1, hp2, lp1, lp2, pk;
+    struct Grain { int pos = 0; double src = 0, speed = 1, amp = 0, pl = 0.7, pr = 0.7, lp = 0, lpC = 1; };
+
+    void spawn (Grain& g, const Shape& sh, double now)
+    {
+        // Alter: gleichmäßig über die Halllänge, Lautstärke fällt exponentiell (-60 dB am Ende)
+        const double age = 0.02 + rng.uni() * (sh.len - 0.02);
+        g.speed = std::pow (2.0, semisAt (sh, age) / 12.0);
+        g.amp = std::exp (-6.9 * age / sh.len) * (0.8 + 0.4 * rng.uni());
+        g.src = now - age * fs - gd * g.speed - 4.0;
+        const double pan = rng.uni();
+        g.pl = std::cos (pan * kPi * 0.5); g.pr = std::sin (pan * kPi * 0.5);
+        const double fc = 9000.0 * (1.0 - 0.82 * age / sh.len);
+        g.lpC = 1.0 - std::exp (-2.0 * kPi * fc / fs);
+    }
+
+    double fs = 48000, lastLen = -1;
+    int gd = 4320;
+    History hist;
+    Biquad inHp;
+    FdnReverb fdn;
+    std::array<Grain, G> grains {};
+    Noise rng { 1234u };
 };
 
 //==============================================================================
@@ -720,13 +744,14 @@ private:
 };
 
 //==============================================================================
-enum CreativeFx { cfOctave = 0, cfDouble, cfChoir, cfStadium, cfMonster, cfVinyl, cfGate, cfThrow, cfReverse, cfCount };
+enum CreativeFx { cfOctave = 0, cfDouble, cfChoir, cfStadium, cfMonster, cfVinyl, cfGate, cfGlide, cfReverse, cfCount };
 
 struct CreativeParams
 {
     std::array<float, cfCount> level {};
     std::array<bool, cfCount> solo {};   // Solo: Originalstimme stumm, nur gesolote Effekte hörbar
-    int reverseDiv = 1, gateDiv = 2, throwDiv = 1;
+    int reverseDiv = 1, gateDiv = 2;
+    double glideLen = 4.0, glideDepth = 7.0, glideStart = 0.25, glideTempo = 0.6;   // Sekunden, Halbtöne, Anteile
     bool octaveWide = true, enabled = true;
     double choirLimitHz = 440.0;                 // ab dieser Tonhöhe der Hauptstimme singt der Kinderchor eine Oktave tiefer
     bool pitchOn = false, pitchDub = false; int pitchTime = 2; double pitchDepth = 5.0, pitchLevel = 0.7;
@@ -747,7 +772,7 @@ public:
         tracker.prepare (fs);
         psolaBase = tracker.lookaheadSamples() + (int) (0.011 * fs);
         for (auto& l : look) l.prepare ((int) (5.0 * fs));
-        gate.prepare (fs); tthrow.prepare (fs); reverse.prepare (fs); vinyl.prepare (fs); pitch.prepare (fs);
+        gate.prepare (fs); glide.prepare (fs); reverse.prepare (fs); vinyl.prepare (fs); pitch.prepare (fs);
         octHP.highPass (fs, 70); octLP.lowPass (fs, 6000); octPk.peak (fs, 850, 1.0, 5.0);
         Noise r (777u);
 
@@ -810,7 +835,7 @@ public:
     {
         hist.reset(); tracker.reset(); for (auto& l : look) l.reset();
         octMono.reset(); octWide.reset(); doubles.reset(); choirHi.reset(); choirLo.reset(); stadium.reset(); monster.reset();
-        gate.reset(); tthrow.reset(); reverse.reset(); vinyl.reset(); pitch.reset();
+        gate.reset(); glide.reset(); reverse.reset(); vinyl.reset(); pitch.reset();
         octHP.reset(); octLP.reset(); octPk.reset();
         lv.fill (0.0); L = 0; t = 0; ppq = 0; lastBlockPpq = -1; choirX = 0; choirLow = false; wideX = 1; enK = 1;
     }
@@ -912,7 +937,7 @@ public:
         if (on (cfStadium)) { stadium.process (hist, tracker, base, a, b); acc (cfStadium, a * gain (lv[cfStadium]), b * gain (lv[cfStadium])); }
         if (on (cfMonster)) { monster.process (hist, tracker, base, a, b); acc (cfMonster, a * gain (lv[cfMonster]), b * gain (lv[cfMonster])); }
         if (on (cfVinyl))   { vinyl.process (dMono, a, b);                 acc (cfVinyl, a * gain (lv[cfVinyl]), b * gain (lv[cfVinyl])); }
-        if (on (cfThrow))   { tthrow.process (dMono, prm.bpm, prm.throwDiv, a, b); acc (cfThrow, a * gain (lv[cfThrow]), b * gain (lv[cfThrow])); }
+        if (on (cfGlide))   { glide.process (dMono, GlideVerb::shapeFrom (prm.glideLen, prm.glideDepth, prm.glideStart, prm.glideTempo), a, b); acc (cfGlide, a * gain (lv[cfGlide]), b * gain (lv[cfGlide])); }
         if (on (cfReverse)) { reverse.processPre (t, xMono, L, prm.reverseDiv, prm.bpm, a, b); acc (cfReverse, a * gain (lv[cfReverse]), b * gain (lv[cfReverse])); }
 
         double vl = dl, vr = dr;
@@ -934,7 +959,7 @@ public:
     {
         CreativeMeters c;
         c.level = { (float) std::max (octMono.level, octWide.level), (float) doubles.level, (float) std::max (choirHi.level, choirLo.level),
-                    (float) stadium.level, (float) monster.level, (float) vinyl.level, (float) gate.level, (float) tthrow.level, (float) reverse.level };
+                    (float) stadium.level, (float) monster.level, (float) vinyl.level, (float) gate.level, (float) glide.level, (float) reverse.level };
         c.pitch = (float) (tracker.voiced ? tracker.f0 : 0.0); c.voiced = tracker.voiced; c.choirLow = choirLow;
         c.pitchProgress = (float) pitch.progress;
         return c;
@@ -950,7 +975,7 @@ private:
     PitchTracker tracker;
     std::array<DelayLine, 2> look;
     VoiceLayer octMono, octWide, doubles, choirHi, choirLo, stadium, monster;
-    RhythmicGate gate; TelephoneThrow tthrow; ReverseFx reverse; VinylGhost vinyl; PitchDrift pitch;
+    RhythmicGate gate; GlideVerb glide; ReverseFx reverse; VinylGhost vinyl; PitchDrift pitch;
     Biquad octHP, octLP, octPk;
     std::array<double, cfCount> lv {};
 };

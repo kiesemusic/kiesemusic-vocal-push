@@ -12,13 +12,15 @@ namespace pid
         revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck",
         cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn", satOn = "satOn", lofiOn = "lofiOn", dblOn = "dblOn",
         cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cStadium = "cStadium", cMonster = "cMonster",
-        cVinyl = "cVinyl", cGate = "cGate", cThrow = "cThrow", cRevDelay = "cRevDelay",
-        cRevDiv = "cRevDiv", cGateDiv = "cGateDiv", cThrowDiv = "cThrowDiv",
+        cVinyl = "cVinyl", cGate = "cGate", cGlide = "cGlide", cRevDelay = "cRevDelay",
+        cRevDiv = "cRevDiv", cGateDiv = "cGateDiv",
+        cGlideLen = "cGlideLen", cGlideDepth = "cGlideDepth", cGlideStart = "cGlideStart", cGlideTempo = "cGlideTempo",
+        breath = "breath", depop = "depop",
         cOctMode = "cOctMode", cChoirNote = "cChoirNote",
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount";
-    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cThrow, cRevDelay };
+    inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cGlide, cRevDelay };
 }
 
 namespace choices
@@ -32,7 +34,6 @@ namespace choices
     inline const juce::StringArray rev    { "HALL", "PLATE", "ROOM", "CHAMBER", "CATHEDRAL" };
     inline const juce::StringArray revDiv  { "1 BAR", "1/2", "1/4", "1/8" };
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
-    inline const juce::StringArray throwDiv { "1/2", "1/4", "1/8" };
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray pitchMode { "MAIN", "DUB" };
     inline const juce::StringArray pitchTime { "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS" };
@@ -55,7 +56,7 @@ struct MeterBus
     std::array<std::atomic<float>, km::cfCount> creative {};
     std::atomic<float> pitch { 0 }, net { 0 }, pitchProgress { 0 };
     std::atomic<bool> choirLow { false };
-    std::atomic<float> burp { 0 };
+    std::atomic<float> burp { 0 }, popDb { 0 }, clickAct { 0 }, breathDb { 0 }, breathK { 0 };
     std::atomic<int>   latencyMs { 0 };
     std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {};
 };
