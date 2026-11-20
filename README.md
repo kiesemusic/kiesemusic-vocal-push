@@ -1,4 +1,4 @@
-# KieseMusic Vocal Push v8.5
+# KieseMusic Vocal Push v8.6
 
 Vocal-Channelstrip als VST3 (Windows/macOS) und AU (macOS), dazu eine Standalone-App. Der Algorithmus ist eine eigene Entwicklung. Design: „Studio Glass“ mit Dark- und Light-Mode.
 
@@ -21,7 +21,7 @@ Tonhöhenerkennung v8: volle Auflösung, Oktav- und Unteroktav-Prüfung, Entsche
 Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 53 ms verzögert, damit alles exakt aufeinander liegt. Reverse Hall verzögert um seine Länge. Die DAW gleicht beides automatisch aus. Steht alles auf 0, entsteht keine Zusatzlatenz.
 
 ## Und dann wäre da noch …
-ein kleiner roter Punkt. Man sollte ihn nicht drücken.
+eine Faust. Man sollte sie nicht dreimal anklicken.
 
 (Technisch: erkennt mit ca. 1,4 s Vorlauf die Silben, misst Länge und Tonhöhe und ersetzt je nach Intensität einzelne Silben durch einen passenden Rülpser aus 41 Samples, ±2 Halbtöne Toleranz, Round Robin. Samples neu bauen: `python3 tools/make_burps.py <wav-ordner> Assets/burps.bin`.)
 

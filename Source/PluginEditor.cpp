@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v8.5", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v8.6", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -920,19 +920,40 @@ void DontPushPanel::resized()
     amount.setBounds (14, 160, getWidth() - 28, 34);
 }
 
-bool DontPushDot::active() const { return proc.apvts.getRawParameterValue (pid::burpOn)->load() > 0.5f; }
-void DontPushDot::paint (Graphics& g)
+bool FistButton::active() const { return proc.apvts.getRawParameterValue (pid::burpOn)->load() > 0.5f; }
+void FistButton::paint (Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().reduced (2.5f);
+    auto r = getLocalBounds().toFloat().reduced (1.5f);
+    const float w = r.getWidth(), h = r.getHeight(), x0 = r.getX(), y0 = r.getY();
+    auto R = [&] (float a, float b, float c, float d) { return Rectangle<float> (x0 + a * w, y0 + b * h, (c - a) * w, (d - b) * h); };
+    Path fistP;
+    for (int i = 0; i < 4; ++i) fistP.addRoundedRectangle (R (0.20f + i * 0.185f, 0.06f + (i == 0 ? 0.04f : 0.0f), 0.20f + i * 0.185f + 0.19f, 0.50f), 0.09f * w);
+    fistP.addRoundedRectangle (R (0.20f, 0.36f, 0.94f, 0.86f), 0.16f * w);         // Handrücken
+    fistP.addRoundedRectangle (R (0.04f, 0.44f, 0.64f, 0.66f), 0.10f * w);         // Daumen
+    fistP.addRoundedRectangle (R (0.34f, 0.82f, 0.82f, 1.0f), 0.04f * w);          // Handgelenk
     const bool on = active();
-    const float pulse = on ? 0.6f + 0.4f * std::sin (ph * MathConstants<float>::twoPi * 2.0f) : 0.0f;
-    if (on) { g.setColour (Colour (0xffff2a1a).withAlpha (0.25f * pulse)); g.fillEllipse (r.expanded (2.5f)); }
-    g.setColour (Colour (0xffd8281c).withAlpha (on ? 0.7f + 0.3f * pulse : (hover ? 0.9f : 0.35f)));
-    g.fillEllipse (r);
+    const float glow = on ? 0.5f + 0.5f * std::sin (ph * MathConstants<float>::twoPi * 1.5f) : 0.0f;
+    if (on) { g.setColour (col::red.withAlpha (0.25f * glow)); g.fillEllipse (r.expanded (1.0f)); }
+    g.setGradientFill (ColourGradient (col::gold.brighter (hover ? 0.25f : 0.0f), r.getX(), r.getY(), col::red.brighter (hover ? 0.2f : 0.0f), r.getRight(), r.getBottom(), false));
+    g.fillPath (fistP);
+    g.setColour (Colours::black.withAlpha (0.35f));
+    for (int i = 1; i < 4; ++i) g.fillRect (x0 + (0.20f + i * 0.185f) * w - 0.5f, y0 + 0.12f * h, 1.0f, 0.30f * h);
+    g.fillRect (R (0.12f, 0.655f, 0.62f, 0.675f));
 }
-void DontPushDot::mouseUp (const MouseEvent& e)
+void FistButton::mouseDown (const MouseEvent&)
 {
-    if (! e.mouseWasClicked()) return;
+    const double now = Time::getMillisecondCounterHiRes() * 0.001;
+    clicks[0] = clicks[1]; clicks[1] = clicks[2]; clicks[2] = now;
+    if (clicks[2] - clicks[0] > 1.2) return;
+    clicks = { -10.0, -10.0, -10.0 };
+    SafePointer<FistButton> safe (this);
+    AlertWindow::showAsync (MessageBoxOptions().withIconType (MessageBoxIconType::QuestionIcon).withTitle ("KieseMusic Vocal Push")
+                                .withMessage (String::fromUTF8 ("Bist du dir sicher, dass du das willst?"))
+                                .withButton ("JA").withButton ("NEIN").withAssociatedComponent (this),
+                            [safe] (int result) { if (result == 1 && safe != nullptr) safe->openGadget(); });
+}
+void FistButton::openGadget()
+{
     auto* top = getTopLevelComponent();
     CallOutBox::launchAsynchronously (std::make_unique<DontPushPanel> (proc), top->getLocalArea (this, getLocalBounds()), top);
 }
@@ -956,11 +977,11 @@ void ThemeButton::paintButton (Graphics& g, bool hi, bool)
 
 //==============================================================================
 KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel& l)
-    : proc (p), lnf (l), chain (p), creative (p), chainBypass (p.apvts, pid::chainOn), creativeBypass (p.apvts, pid::creativeOn), dontPush (p),
+    : proc (p), lnf (l), chain (p), creative (p), chainBypass (p.apvts, pid::chainOn), creativeBypass (p.apvts, pid::creativeOn), fist (p),
       output (p.apvts, pid::output, "OUTPUT")
 {
     logo = kmLogo();
-    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &chainBypass, &creativeBypass, &dontPush, &themeBtn, &output, &presetBox, &prev, &next, &save })
+    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &chainBypass, &creativeBypass, &fist, &themeBtn, &output, &presetBox, &prev, &next, &save })
         addAndMakeVisible (c);
     pageChain.getProperties().set ("iconPad", 22); pageCreative.getProperties().set ("iconPad", 22);
     chainBypass.setTooltip ("VOCAL CHAIN komplett an/aus (Bypass)");
@@ -1021,10 +1042,11 @@ void KMVocalPushEditor::Content::resized()
     pageChain.setBounds (getWidth() - 304, 16, 130, 28);
     // kleiner runder Bypass rechts im jeweiligen Seiten-Button
     chainBypass.setBounds (pageChain.getRight() - 24, pageChain.getY() + 5, 18, 18);
-    {   // unauffällig direkt hinter der Versionszeile im Footer
-        GlyphArrangement ga; ga.addLineOfText (font (9.5f, false), "KieseMusic Vocal Push v8.5", 0, 0);
-        const int x = 18 + (int) std::ceil (ga.getBoundingBox (0, -1, true).getWidth()) + 6;
-        dontPush.setBounds (x, getHeight() - 18, 12, 12);
+    {   // Faust direkt rechts neben dem Schriftzug VOCAL PUSH
+        GlyphArrangement ga; ga.addLineOfText (font (24.0f), "VOCAL PUSH", 0, 0);
+        Path tp; ga.createPath (tp);
+        const int x = 136 + (int) std::ceil (tp.getBounds().getWidth()) + 8;
+        fist.setBounds (x, 14, 26, 28);
     }
     creativeBypass.setBounds (pageCreative.getRight() - 24, pageCreative.getY() + 5, 18, 18);
 }
@@ -1034,7 +1056,7 @@ void KMVocalPushEditor::Content::tick()
     phase += 1.0f;
     if (chain.isVisible()) chain.tick (phase);
     if (creative.isVisible()) creative.tick (phase);
-    dontPush.tick (phase);
+    fist.tick (phase);
 }
 
 void KMVocalPushEditor::Content::refreshPresets()

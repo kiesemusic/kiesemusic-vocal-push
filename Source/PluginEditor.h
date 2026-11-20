@@ -185,19 +185,22 @@ private:
     kmui::HFader amount;
 };
 
-class DontPushDot : public juce::Component, public juce::SettableTooltipClient
+// Geheimer Zugang: Faust neben "VOCAL PUSH" – 3x klicken, Sicherheitsabfrage, dann das Gadget
+class FistButton : public juce::Component
 {
 public:
-    explicit DontPushDot (KMVocalPushProcessor& p) : proc (p) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    explicit FistButton (KMVocalPushProcessor& p) : proc (p) {}
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
-    void mouseUp (const juce::MouseEvent&) override;
-    void tick (float phase) { ph = phase; if (active() || hover) repaint(); }
+    void mouseDown (const juce::MouseEvent&) override;
+    void tick (float phase) { ph = phase; if (active()) repaint(); }
 private:
     bool active() const;
+    void openGadget();
     KMVocalPushProcessor& proc;
     bool hover = false; float ph = 0;
+    std::array<double, 3> clicks { -10.0, -10.0, -10.0 };
 };
 
 //==============================================================================
@@ -236,7 +239,7 @@ private:
         CreativePage creative;
         juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" };
         kmui::PowerButton chainBypass, creativeBypass;     // Modul-Bypass direkt im Seiten-Button
-        DontPushDot dontPush;
+        FistButton fist;
         ThemeButton themeBtn;
         kmui::HFader output;
         juce::ComboBox presetBox;
