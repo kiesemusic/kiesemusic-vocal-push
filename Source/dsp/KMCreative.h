@@ -391,7 +391,7 @@ private:
 class GlideVerb
 {
 public:
-    static constexpr int G = 28;
+    static constexpr int G = 40;
     struct Shape { double len = 4.0, depth = 7.0, start = 1.0, tempo = 2.0; };   // Sekunden / Halbtöne
 
     static Shape shapeFrom (double len, double depth, double startFrac, double tempoFrac)
@@ -412,22 +412,27 @@ public:
     {
         fs = sampleRate;
         hist.prepare ((int) (13.0 * fs));
-        gd = (int) (0.09 * fs);
+        gd = (int) (0.18 * fs);
         inHp.highPass (fs, 180);
-        fdn.prepare (fs);
+        fdn.prepare (fs); pre.prepare (fs);
+        // Vor-Hall: die Körner lesen nur bereits verhallten Klang -> keine erkennbaren Original-Echos
+        pre.configureCustom (1.7, 1.6, 6500.0, 12.0, 0.78, 1.4, 0.8);
         reset();
     }
     void reset()
     {
-        hist.reset(); inHp.reset(); fdn.reset();
+        hist.reset(); inHp.reset(); fdn.reset(); pre.reset();
         for (int i = 0; i < G; ++i) { grains[(size_t) i] = Grain(); grains[(size_t) i].pos = -(int) (rng.uni() * gd); }
         level = 0; lastLen = -1;
     }
 
     inline void process (double mono, const Shape& sh, double& outL, double& outR)
     {
-        hist.push (inHp.process (mono, 0));
-        if (std::abs (sh.len - lastLen) > 0.05) { fdn.configureCustom (1.7, std::clamp (sh.len * 0.35, 0.6, 4.0), 5500.0, 0.0, 0.72, 1.3, 0.6); lastLen = sh.len; }
+        double pl = 0, pr = 0;
+        const double xin = inHp.process (mono, 0);
+        pre.process (xin, xin, 1, pl, pr, 1.0, 0.0);
+        hist.push (pl);
+        if (std::abs (sh.len - lastLen) > 0.05) { fdn.configureCustom (1.7, std::clamp (sh.len * 0.6, 0.8, 6.0), 5000.0, 0.0, 0.8, 1.5, 0.9); lastLen = sh.len; }
         const double now = (double) hist.now();
         double cl = 0, cr = 0;
         for (auto& g : grains)
@@ -442,10 +447,11 @@ public:
             g.src += g.speed;
             if (++g.pos >= gd) g.pos = 0;
         }
-        cl *= 0.42; cr *= 0.42;
+        cl *= 0.3; cr *= 0.3;
         double fl = 0, fr = 0;
         fdn.process (cl, cr, 2, fl, fr, 1.0, 0.0);
-        outL = cl * 1.1 + fl * 2.2; outR = cr * 1.1 + fr * 2.2;
+        // fast nur die lange, dichte Hallfahne – die Kornwolke selbst nur dezent
+        outL = cl * 0.5 + fl * kOut; outR = cr * 0.5 + fr * kOut;
         level += 0.001 * (std::abs (outL) - level);
     }
     double level = 0;
@@ -470,7 +476,8 @@ private:
     int gd = 4320;
     History hist;
     Biquad inHp;
-    FdnReverb fdn;
+    FdnReverb fdn, pre;
+    static constexpr double kOut = 4.0;
     std::array<Grain, G> grains {};
     Noise rng { 1234u };
 };
