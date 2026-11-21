@@ -413,7 +413,8 @@ public:
         fs = sampleRate;
         hist.prepare ((int) (13.0 * fs));
         gd = (int) (0.18 * fs);
-        inHp.highPass (fs, 180);
+        inHp.highPass (fs, 30);
+        lc = hc = -1; setCuts (180.0, 12000.0);
         fdn.prepare (fs); pre.prepare (fs);
         // Vor-Hall: die Körner lesen nur bereits verhallten Klang -> keine erkennbaren Original-Echos
         pre.configureCustom (1.7, 1.6, 6500.0, 12.0, 0.78, 1.4, 0.8);
@@ -421,7 +422,7 @@ public:
     }
     void reset()
     {
-        hist.reset(); inHp.reset(); fdn.reset(); pre.reset();
+        hist.reset(); inHp.reset(); fdn.reset(); pre.reset(); outHp.reset(); outLp.reset();
         for (int i = 0; i < G; ++i) { grains[(size_t) i] = Grain(); grains[(size_t) i].pos = -(int) (rng.uni() * gd); }
         level = 0; lastLen = -1;
     }
@@ -451,8 +452,15 @@ public:
         double fl = 0, fr = 0;
         fdn.process (cl, cr, 2, fl, fr, 1.0, 0.0);
         // fast nur die lange, dichte Hallfahne – die Kornwolke selbst nur dezent
-        outL = cl * 0.5 + fl * kOut; outR = cr * 0.5 + fr * kOut;
+        outL = outLp.process (outHp.process (cl * 0.5 + fl * kOut, 0), 0);
+        outR = outLp.process (outHp.process (cr * 0.5 + fr * kOut, 1), 1);
         level += 0.001 * (std::abs (outL) - level);
+    }
+    // Low Cut / High Cut des Effekts (Schieber in der Grafik)
+    void setCuts (double lowCut, double highCut)
+    {
+        if (std::abs (lowCut - lc) > 0.5) { lc = lowCut; outHp.highPass (fs, std::clamp (lc, 20.0, 0.45 * fs)); }
+        if (std::abs (highCut - hc) > 1.0) { hc = highCut; outLp.lowPass (fs, std::clamp (hc, 200.0, 0.45 * fs)); }
     }
     double level = 0;
 
@@ -475,7 +483,8 @@ private:
     double fs = 48000, lastLen = -1;
     int gd = 4320;
     History hist;
-    Biquad inHp;
+    Biquad inHp, outHp, outLp;
+    double lc = -1, hc = -1;
     FdnReverb fdn, pre;
     static constexpr double kOut = 4.0;
     std::array<Grain, G> grains {};
@@ -759,6 +768,7 @@ struct CreativeParams
     std::array<bool, cfCount> solo {};   // Solo: Originalstimme stumm, nur gesolote Effekte hörbar
     int reverseDiv = 1, gateDiv = 2;
     double glideLen = 4.0, glideDepth = 7.0, glideStart = 0.25, glideTempo = 0.6;   // Sekunden, Halbtöne, Anteile
+    double glideLC = 180.0, glideHC = 12000.0, octLC = 50.0, octHC = 6000.0;        // Low/High Cut der Effekte
     bool octaveWide = true, enabled = true;
     double choirLimitHz = 440.0;                 // ab dieser Tonhöhe der Hauptstimme singt der Kinderchor eine Oktave tiefer
     bool pitchOn = false, pitchDub = false; int pitchTime = 2; double pitchDepth = 5.0, pitchLevel = 0.7;
@@ -780,7 +790,7 @@ public:
         psolaBase = tracker.lookaheadSamples() + (int) (0.011 * fs);
         for (auto& l : look) l.prepare ((int) (5.0 * fs));
         gate.prepare (fs); glide.prepare (fs); reverse.prepare (fs); vinyl.prepare (fs); pitch.prepare (fs);
-        octHP.highPass (fs, 70); octLP.lowPass (fs, 6000); octPk.peak (fs, 850, 1.0, 5.0);
+        octHP.highPass (fs, 50); octLP.lowPass (fs, 6000); octPk.peak (fs, 850, 1.0, 5.0); curOctLC = 50; curOctHC = 6000;
         Noise r (777u);
 
         // WARM OCTAVE: Klang des früheren Growl-Layers (dichter, leicht angerauter Unterton)
@@ -792,8 +802,8 @@ public:
             if (wide) { a.detuneCents = -8; b.detuneCents = 10; b.delayMs = 9; }
             return std::vector<PsolaVoice::Cfg> { a, b };
         };
-        { VoiceLayer::Setup s; s.hp = 70; s.lp = 6000; s.gain = 1.2; s.voices = octaveVoices (false); octMono.prepare (fs, s); }
-        { VoiceLayer::Setup s; s.hp = 70; s.lp = 6000; s.gain = 1.2; s.voices = octaveVoices (true);  octWide.prepare (fs, s); }
+        { VoiceLayer::Setup s; s.hp = 30; s.lp = 16000; s.gain = 1.2; s.voices = octaveVoices (false); octMono.prepare (fs, s); }
+        { VoiceLayer::Setup s; s.hp = 30; s.lp = 16000; s.gain = 1.2; s.voices = octaveVoices (true);  octWide.prepare (fs, s); }
 
         { VoiceLayer::Setup s; s.hp = 100; s.lp = 12000; s.gain = 1.0;
           const double dl[3] = { 12, 22, 30 }, pans[3] = { -0.85, 0.85, -0.25 }, rho[3] = { 0.98, 1.02, 1.0 }, lp[3] = { 9000, 7500, 0 };
@@ -908,6 +918,8 @@ public:
 
         if (on (cfOctave))
         {
+            if (std::abs (prm.octLC - curOctLC) > 0.5) { curOctLC = prm.octLC; octHP.highPass (fs, std::clamp (curOctLC, 20.0, 0.45 * fs)); }
+            if (std::abs (prm.octHC - curOctHC) > 1.0) { curOctHC = prm.octHC; octLP.lowPass (fs, std::clamp (curOctHC, 200.0, 0.45 * fs)); }
             wideX = std::clamp (wideX + (prm.octaveWide ? modeXStep : -modeXStep), 0.0, 1.0);
             double ml = 0, mr = 0, wl = 0, wr = 0;
             if (wideX < 1.0) octMono.process (hist, tracker, base, ml, mr);
@@ -944,7 +956,7 @@ public:
         if (on (cfStadium)) { stadium.process (hist, tracker, base, a, b); acc (cfStadium, a * gain (lv[cfStadium]), b * gain (lv[cfStadium])); }
         if (on (cfMonster)) { monster.process (hist, tracker, base, a, b); acc (cfMonster, a * gain (lv[cfMonster]), b * gain (lv[cfMonster])); }
         if (on (cfVinyl))   { vinyl.process (dMono, a, b);                 acc (cfVinyl, a * gain (lv[cfVinyl]), b * gain (lv[cfVinyl])); }
-        if (on (cfGlide))   { glide.process (dMono, GlideVerb::shapeFrom (prm.glideLen, prm.glideDepth, prm.glideStart, prm.glideTempo), a, b); acc (cfGlide, a * gain (lv[cfGlide]), b * gain (lv[cfGlide])); }
+        if (on (cfGlide))   { glide.setCuts (prm.glideLC, prm.glideHC); glide.process (dMono, GlideVerb::shapeFrom (prm.glideLen, prm.glideDepth, prm.glideStart, prm.glideTempo), a, b); acc (cfGlide, a * gain (lv[cfGlide]), b * gain (lv[cfGlide])); }
         if (on (cfReverse)) { reverse.processPre (t, xMono, L, prm.reverseDiv, prm.bpm, a, b); acc (cfReverse, a * gain (lv[cfReverse]), b * gain (lv[cfReverse])); }
 
         double vl = dl, vr = dr;
@@ -984,6 +996,7 @@ private:
     VoiceLayer octMono, octWide, doubles, choirHi, choirLo, stadium, monster;
     RhythmicGate gate; GlideVerb glide; ReverseFx reverse; VinylGhost vinyl; PitchDrift pitch;
     Biquad octHP, octLP, octPk;
+    double curOctLC = 50, curOctHC = 6000;
     std::array<double, cfCount> lv {};
 };
 

@@ -15,6 +15,7 @@ namespace pid
         cVinyl = "cVinyl", cGate = "cGate", cGlide = "cGlide", cRevDelay = "cRevDelay",
         cRevDiv = "cRevDiv", cGateDiv = "cGateDiv",
         cGlideLen = "cGlideLen", cGlideDepth = "cGlideDepth", cGlideStart = "cGlideStart", cGlideTempo = "cGlideTempo",
+        cGlideLC = "cGlideLC", cGlideHC = "cGlideHC", cOctLC = "cOctLC", cOctHC = "cOctHC",
         breath = "breath", depop = "depop",
         cOctMode = "cOctMode", cChoirNote = "cChoirNote",
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",

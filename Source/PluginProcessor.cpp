@@ -47,7 +47,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
 
     // Verstecktes Gadget: NICHT DRÜCKEN
     bl (pid::burpOn, "Don't Push", false);
-    fl (pid::burpAmt, "Don't Push Intensity", 0, 100, 30, pct);
+    fl (pid::burpAmt, "Don't Push Intensity", 0, 100, 0, pct);
     // Modul-Bypass (Header)
     bl (pid::chainOn, "Vocal Chain On", true);
     bl (pid::creativeOn, "Creative On", true);
@@ -113,6 +113,13 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v < 0.5f ? String ("0 ST") : "-" + String (roundToInt (v)) + " ST"; })));
         fl (pid::cGlideStart, "Glide Reverb Start (of length)", 0, 100, 25, pct);
         fl (pid::cGlideTempo, "Glide Reverb Glide Time (of rest)", 0, 100, 60, pct);
+        auto hzS = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"; };
+        auto freq = [&] (const String& id, const char* name, float lo, float hi, float def)
+        { L.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (lo, hi, 1.0f, 0.25f), def, AudioParameterFloatAttributes().withStringFromValueFunction (hzS))); };
+        freq (pid::cGlideLC, "Glide Reverb Low Cut", 20.0f, 2000.0f, 180.0f);
+        freq (pid::cGlideHC, "Glide Reverb High Cut", 1000.0f, 20000.0f, 12000.0f);
+        freq (pid::cOctLC, "Warm Octave Low Cut", 20.0f, 1000.0f, 50.0f);
+        freq (pid::cOctHC, "Warm Octave High Cut", 1000.0f, 20000.0f, 6000.0f);
     }
     ch (pid::cOctMode, "Warm Octave Mode", choices::octMode, 1);
     ch (pid::cChoirNote, "Kinderchor Octave Limit", choices::choirNotes(), 69 - choices::choirFirstMidi);
@@ -200,7 +207,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     p.creative.reverseDiv = (int) get (pid::cRevDiv);
     p.creative.gateDiv = (int) get (pid::cGateDiv);
     p.creative.glideLen = get (pid::cGlideLen); p.creative.glideDepth = get (pid::cGlideDepth);
-    p.creative.glideStart = get (pid::cGlideStart) / 100.0f; p.creative.glideTempo = get (pid::cGlideTempo) / 100.0f; p.creative.bpm = bpm; p.creative.ppq = ppq;
+    p.creative.glideStart = get (pid::cGlideStart) / 100.0f; p.creative.glideTempo = get (pid::cGlideTempo) / 100.0f;
+    p.creative.glideLC = get (pid::cGlideLC); p.creative.glideHC = get (pid::cGlideHC); p.creative.octLC = get (pid::cOctLC); p.creative.octHC = get (pid::cOctHC); p.creative.bpm = bpm; p.creative.ppq = ppq;
     p.creative.enabled = get (pid::creativeOn) > 0.5f;
     p.creative.octaveWide = (int) get (pid::cOctMode) == 1;
     p.creative.choirLimitHz = choices::midiToHz (choices::choirFirstMidi + get (pid::cChoirNote));

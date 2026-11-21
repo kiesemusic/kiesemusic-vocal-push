@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v9.1", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v9.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -176,6 +176,71 @@ void HarshRange::mouseUp (const MouseEvent&)
 void HarshRange::mouseDoubleClick (const MouseEvent&)
 {
     aLo->setValueAsCompleteGesture (1000.0f); aHi->setValueAsCompleteGesture (15000.0f);
+}
+
+//==============================================================================
+FreqRange::FreqRange (AudioProcessorValueTreeState& s, const String& loId, const String& hiId)
+{
+    pLo = s.getParameter (loId); pHi = s.getParameter (hiId);
+    aLo = std::make_unique<ParameterAttachment> (*pLo, [this] (float v) { lo = v; repaint(); }, nullptr);
+    aHi = std::make_unique<ParameterAttachment> (*pHi, [this] (float v) { hi = v; repaint(); }, nullptr);
+    aLo->sendInitialUpdate(); aHi->sendInitialUpdate();
+    setTooltip (String::fromUTF8 ("Schieber links = Low Cut, rechts = High Cut des Effekts (Doppelklick = Standard)"));
+    setMouseCursor (MouseCursor::LeftRightResizeCursor);
+}
+float FreqRange::xFor (float hz) const
+{
+    const auto a = area();
+    return a.getX() + a.getWidth() * (float) (std::log (jlimit (20.0f, 20000.0f, hz) / 20.0f) / std::log (1000.0f));
+}
+float FreqRange::hzFor (float x) const
+{
+    const auto a = area();
+    return 20.0f * std::pow (1000.0f, jlimit (0.0f, 1.0f, (x - a.getX()) / a.getWidth()));
+}
+void FreqRange::paint (Graphics& g)
+{
+    const auto a = area();
+    const float xl = xFor (lo), xr = xFor (hi);
+    g.setColour (Colours::black.withAlpha (0.5f));
+    if (xl > a.getX()) g.fillRect (a.withRight (xl));
+    if (xr < a.getRight()) g.fillRect (a.withLeft (xr));
+    auto handle = [&] (float x, bool active, float hz, bool left)
+    {
+        g.setColour (active ? col::gold : col::sText.withAlpha (0.8f));
+        g.fillRect (x - 1.0f, a.getY(), 2.0f, a.getHeight());
+        auto grip = Rectangle<float> (left ? x - 1.0f : x - 8.0f, a.getCentreY() - 10.0f, 9.0f, 20.0f);
+        g.fillRoundedRectangle (grip, 3.0f);
+        g.setColour (Colours::black.withAlpha (0.5f));
+        for (int k = -1; k <= 1; ++k) g.fillRect (grip.getCentreX() - 2.0f, grip.getCentreY() + k * 4.0f - 0.5f, 4.0f, 1.0f);
+        if (active)
+        {
+            const String t = (left ? "LC " : "HC ") + (hz >= 1000.0f ? String (hz / 1000.0f, 1) + "k" : String (roundToInt (hz)));
+            g.setColour (col::gold); g.setFont (font (8.5f));
+            g.drawText (t, Rectangle<float> (left ? x + 4.0f : x - 52.0f, a.getBottom() - 11.0f, 48.0f, 10.0f), left ? Justification::centredLeft : Justification::centredRight);
+        }
+    };
+    handle (xl, drag == 0, lo, true);
+    handle (xr, drag == 1, hi, false);
+}
+void FreqRange::mouseDown (const MouseEvent& e)
+{
+    drag = std::abs (e.position.x - xFor (lo)) <= std::abs (e.position.x - xFor (hi)) ? 0 : 1;
+    (drag == 0 ? aLo : aHi)->beginGesture();
+    mouseDrag (e);
+}
+void FreqRange::mouseDrag (const MouseEvent& e)
+{
+    if (drag < 0) return;
+    const float hz = hzFor (e.position.x);
+    if (drag == 0) aLo->setValueAsPartOfGesture (jlimit (pLo->getNormalisableRange().start, pLo->getNormalisableRange().end, jmin (hz, hi * 0.7f)));
+    else           aHi->setValueAsPartOfGesture (jlimit (pHi->getNormalisableRange().start, pHi->getNormalisableRange().end, jmax (hz, lo * 1.4f)));
+}
+void FreqRange::mouseUp (const MouseEvent&) { if (drag >= 0) (drag == 0 ? aLo : aHi)->endGesture(); drag = -1; repaint(); }
+void FreqRange::mouseDoubleClick (const MouseEvent&)
+{
+    aLo->setValueAsCompleteGesture (pLo->convertFrom0to1 (pLo->getDefaultValue()));
+    aHi->setValueAsCompleteGesture (pHi->convertFrom0to1 (pHi->getDefaultValue()));
 }
 
 //==============================================================================
@@ -655,6 +720,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
       octMode (p.apvts, pid::cOctMode, choices::octMode),
       glideLen (p.apvts, pid::cGlideLen, String::fromUTF8 ("HALL-LÄNGE")), glideDepth (p.apvts, pid::cGlideDepth, "GLIDE-TIEFE"),
       glideStart (p.apvts, pid::cGlideStart, "GLIDE-START"), glideTempo (p.apvts, pid::cGlideTempo, "GLIDE-DAUER"),
+      glideCut (p.apvts, pid::cGlideLC, pid::cGlideHC), octCut (p.apvts, pid::cOctLC, pid::cOctHC),
       choirRoll (p.apvts),
       pitchOn (p.apvts, pid::cPitchOn, "GO"), pitchMode (p.apvts, pid::cPitchMode, choices::pitchMode),
       pitchTime (p.apvts, pid::cPitchTime, choices::pitchTime), pitchDepth (p.apvts, pid::cPitchDepth, "DEPTH"),
@@ -683,7 +749,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.solo->setTooltip ("Solo: Originalstimme stumm, nur dieser Effekt");
         addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo);
     }
-    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &glideLen, &glideDepth, &glideStart, &glideTempo, &octMode, &choirOpen, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
+    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &glideLen, &glideDepth, &glideStart, &glideTempo, &glideCut, &octCut, &octMode, &choirOpen, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
         addAndMakeVisible (c);
     // Start und Dauer hängen von der Länge ab -> Anzeige in Sekunden, die sich mitbewegt
     auto glideShape = [this] { return km::GlideVerb::shapeFrom (param (proc, pid::cGlideLen), param (proc, pid::cGlideDepth),
@@ -917,6 +983,8 @@ void CreativePage::resized()
     auto extra = [] (const Rectangle<int>& b) { return Rectangle<int> (b.getX() + 96, b.getBottom() - 46, b.getWidth() - 104, 22); };
     revDiv.setBounds (extra (cards[km::cfReverse].bounds));
     gateDiv.setBounds (extra (cards[km::cfGate].bounds));
+    glideCut.setBounds (cards[km::cfGlide].screen->getBounds());
+    octCut.setBounds (cards[km::cfOctave].screen->getBounds());
     {   // GLIDE REVERB: vier kompakte Regler rechts neben dem (unveränderten) LEVEL-Fader
         const auto& b = cards[km::cfGlide].bounds;
         auto col = Rectangle<int> (b.getX() + 98, b.getY() + 124, b.getWidth() - 108, b.getBottom() - b.getY() - 132);

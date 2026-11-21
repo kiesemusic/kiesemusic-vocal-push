@@ -36,6 +36,27 @@ private:
 };
 
 //==============================================================================
+// Low Cut / High Cut eines Effekts als zwei Schieber links/rechts in der Effektgrafik (20 Hz … 20 kHz, logarithmisch)
+class FreqRange : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    FreqRange (juce::AudioProcessorValueTreeState&, const juce::String& lowCutId, const juce::String& highCutId);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    float lo = 100.0f, hi = 10000.0f;
+private:
+    juce::Rectangle<float> area() const { return getLocalBounds().toFloat().reduced (8, 6); }
+    float xFor (float hz) const;
+    float hzFor (float x) const;
+    int drag = -1;
+    juce::RangedAudioParameter* pLo = nullptr; juce::RangedAudioParameter* pHi = nullptr;
+    std::unique_ptr<juce::ParameterAttachment> aLo, aHi;
+};
+
+//==============================================================================
 // Kinderchor: Tonhöhen der letzten 2 Takte wie im MIDI-Fenster + Grenz-Schieber (rastet auf Halbtönen ein)
 class ChoirRoll : public juce::Component, public juce::SettableTooltipClient
 {
@@ -140,6 +161,7 @@ private:
     std::array<Card, km::cfCount> cards;
     kmui::Segments revDiv, gateDiv, octMode;
     kmui::MiniSlider glideLen, glideDepth, glideStart, glideTempo;    // GLIDE REVERB
+    FreqRange glideCut, octCut;                                       // Low/High Cut in der Grafik
     ChoirRoll choirRoll;                         // öffnet sich erst per Knopf (Popup)
     juce::TextButton choirOpen;
     juce::Component::SafePointer<juce::CallOutBox> rollBox;
