@@ -23,23 +23,25 @@ jobs:
 
       - name: ONNX Runtime laden (Harmony Engine)
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then PAT='onnxruntime-win-x64-[0-9.]+\.zip$'; else PAT='onnxruntime-osx-universal2-[0-9.]+\.tgz$'; fi
-          URL=""
-          for V in v1.20.1 v1.20.0 v1.21.0 v1.19.2; do
-            URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/microsoft/onnxruntime/releases/tags/$V" \
-                  | jq -r '.assets[].browser_download_url' | grep -E "$PAT" | head -1 || true)
-            echo "$V -> $URL"
-            [ -n "$URL" ] && break
-          done
-          [ -n "$URL" ] || { echo "Keine ONNX Runtime gefunden"; exit 1; }
-          mkdir -p build/ort
-          A="build/$(basename "$URL")"
-          curl -fL --retry 3 -o "$A" "$URL"
-          cd build/ort && cmake -E tar xf "../$(basename "$URL")"
-          find . -maxdepth 3 | head -40
+          V=1.20.1
+          mkdir -p build/ortpkg build/ort/onnxruntime-pkg/include build/ort/onnxruntime-pkg/lib
+          curl -fL --retry 3 -o build/ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$V"
+          cd build/ortpkg && cmake -E tar xf ../ort.nupkg && cd ../..
+          find build/ortpkg -name "*.h" -path "*include*" | head -5
+          find build/ortpkg/runtimes -maxdepth 3 | grep -E "win-x64|osx" | head -20
+          cp build/ortpkg/build/native/include/*.h build/ort/onnxruntime-pkg/include/
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp build/ortpkg/runtimes/win-x64/native/onnxruntime.dll build/ort/onnxruntime-pkg/lib/
+          else
+            LIBS=$(find build/ortpkg/runtimes -path "*osx*" -name "libonnxruntime*.dylib" | tr '\n' ' ')
+            echo "mac libs: $LIBS"
+            N=$(echo $LIBS | wc -w)
+            if [ "$N" -gt 1 ]; then lipo -create $LIBS -output build/ort/onnxruntime-pkg/lib/libonnxruntime.$V.dylib || cp $(echo $LIBS | cut -d' ' -f1) build/ort/onnxruntime-pkg/lib/libonnxruntime.$V.dylib
+            else cp $LIBS build/ort/onnxruntime-pkg/lib/libonnxruntime.$V.dylib; fi
+            lipo -info build/ort/onnxruntime-pkg/lib/*.dylib || true
+          fi
+          ls -la build/ort/onnxruntime-pkg/*
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF
