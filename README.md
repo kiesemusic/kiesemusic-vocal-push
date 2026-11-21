@@ -81,3 +81,6 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
 - PITCH HUMANIZE (wandernde Intonation, Schleifer abgeschwächt) und TIMING HUMANIZE (Einsatz pro Phrase neu) getrennt.
 - Latenz ca. 1,4 s, nur wenn die Engine läuft (wird der DAW gemeldet). Beim Export wird auf die Berechnung gewartet.
 - Test: `g++ -O2 -std=c++17 -pthread tests/harmony_test.cpp -ISource/dsp`
+- v10.4: Harmonie-Modus wird selbst gewählt (OKTAVE / BEAT (AUDIO) / MIDI), pro Stimme feste MIDI-Note (NOTE 1 = tiefste) oder AUTO,
+  Bühne: vorne = lauter, hinten = leiser; Anzeige für Sidechain-Signal und MIDI-Noten; Stimmen-Ordner wird dauerhaft gemerkt
+  (`%APPDATA%/KieseMusic/VocalPush_Einstellungen.xml`). Test: `tests/harmony_modes_test.cpp`.

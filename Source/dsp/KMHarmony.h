@@ -150,17 +150,20 @@ namespace harmony
 class HarmonyEngine
 {
 public:
-    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; };
+    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; int midiNote = 0; };   // midiNote: 0 = automatisch, 1..6 = n-te Note von unten
     struct Params
     {
         bool enabled = false;
+        int mode = harmony::modeLead;                      // vom Nutzer gewählt: OKTAVE / BEAT / MIDI
         float master = 0.8f, pitchHum = 0.3f, timeHum = 0.3f;
         std::array<Slot, harmony::kSlots> slot {};
         std::array<bool, harmony::kSlots> female {};      // für die Verteilung der Akkordtöne (Frauen höher)
     };
     struct Status
     {
-        std::atomic<int> mode { 0 }, keyTonic { 0 }, chordRoot { -1 }, loadedVoices { 0 };
+        std::atomic<int> mode { 0 }, keyTonic { 0 }, chordRoot { -1 }, loadedVoices { 0 }, midiHeld { 0 };
+        std::atomic<float> scDb { -100.0f };
+        std::atomic<bool> keyKnown { false };
         std::atomic<bool> keyMinor { false }, chordMinor { false }, contentReady { false }, overload { false }, loading { false };
         std::atomic<float> chunkMs { 0 }, cpu { 0 };
         std::array<std::atomic<float>, harmony::kSlots> level {};
@@ -214,6 +217,12 @@ public:
     void process (float* l, float* r, int numCh, int n, const float* scL, const float* scR, float* hl, float* hr)
     {
         Params p; { std::lock_guard<std::mutex> lk (paramMx); p = prm; }
+        {   // Anzeige: kommt etwas im Sidechain / per MIDI an?
+            float pk = 0; if (scL) for (int i = 0; i < n; ++i) pk = std::max (pk, std::abs (scR ? 0.5f * (scL[i] + scR[i]) : scL[i]));
+            const float db = pk > 1e-6f ? 20.0f * std::log10 (pk) : -100.0f;
+            status.scDb = std::max (db, status.scDb.load() - 1.5f);
+            status.midiHeld = heldN;
+        }
         bool anyOn = false; for (auto& s : p.slot) anyOn = anyOn || s.on;
         const bool want = p.enabled && anyOn && loadContent != nullptr;
         if (want != active)
@@ -456,20 +465,10 @@ private:
             std::memcpy (&phone[(size_t) f * 768], &feats[(size_t) src * 768], 768 * sizeof (float));
         }
 
-        // Modus: MIDI > Beat > Lead
-        bool midiNow = false;
-        for (long long f = s; f < s + C; ++f) if (midiRing[(size_t) (f % (long long) frameN)].count > 0) { midiNow = true; break; }
-        if (midiNow) lastMidiChunk = s;
-        double scE = 0;
-        for (long long k = s * hop; k < (s + C) * hop; k += 4) { const double v = ringAt (scRing, k); scE += v * v; }
-        scE = 10.0 * std::log10 (scE / (C * hop / 4.0) + 1e-12);
-        if (scE > -55.0) updateKey (s);
-        int mode = modeLead;
-        if (midiNow || (s - lastMidiChunk) < 200) mode = modeMidi;
-        else if (scE > -55.0 || (s - lastBeatChunk) < 300) mode = modeBeat;
-        if (scE > -55.0) lastBeatChunk = s;
+        // Modus: vom Nutzer gewählt
+        const int mode = std::clamp (p.mode, (int) modeLead, (int) modeMidi);
         status.mode = mode;
-
+        if (mode == modeBeat) updateKey (s);
         // Lead-Grundton pro Bild (mit Hysterese) für Schleifer-Abschwächung und Beat-Harmonien
         for (long long f = s; f < w1; ++f)
         {
@@ -483,16 +482,22 @@ private:
             centerRing (f) = leadCenter;
         }
 
-        // Akkordtöne verteilen (MIDI)
-        std::vector<int> order;
-        for (int sl = 0; sl < kSlots; ++sl) if (p.slot[(size_t) sl].on && wk[(size_t) sl].model) order.push_back (sl);
-        std::stable_sort (order.begin(), order.end(), [&] (int a, int b) { return (int) p.female[(size_t) a] < (int) p.female[(size_t) b]; });   // Männer unten
+        // Akkordtöne verteilen (MIDI): feste Zuordnung (n-te Note von unten) oder automatisch auf die übrigen Stimmen
+        std::vector<int> autoOrder;
+        for (int sl = 0; sl < kSlots; ++sl) if (p.slot[(size_t) sl].on && p.slot[(size_t) sl].midiNote == 0) autoOrder.push_back (sl);
+        std::stable_sort (autoOrder.begin(), autoOrder.end(), [&] (int a, int b) { return (int) p.female[(size_t) a] < (int) p.female[(size_t) b]; });   // Männer unten
         for (long long f = s; f < w1; ++f)
         {
             const auto& mf = midiRing[(size_t) (f % (long long) frameN)];
             int notes[12]; const int m = mf.count; for (int i = 0; i < m; ++i) notes[i] = mf.n[(size_t) i];
             std::sort (notes, notes + m);
-            const int nv = (int) order.size();
+            const size_t fi = (size_t) (f % (long long) frameN);
+            for (int sl = 0; sl < kSlots; ++sl)
+            {
+                const int k = p.slot[(size_t) sl].midiNote;
+                if (k > 0) assigned[(size_t) sl][fi] = k <= m ? notes[k - 1] : -1;
+            }
+            const int nv = (int) autoOrder.size();
             for (int i = 0; i < nv; ++i)
             {
                 int note = -1;
@@ -501,7 +506,7 @@ private:
                     if (m >= nv) note = notes[nv == 1 ? m - 1 : (int) std::lround (i * (m - 1) / (double) std::max (1, nv - 1))];
                     else note = notes[std::min (m - 1, i * m / nv)];
                 }
-                assigned[(size_t) order[(size_t) i]][(size_t) (f % (long long) frameN)] = note;
+                assigned[(size_t) autoOrder[(size_t) i]][fi] = note;
             }
         }
 
@@ -607,28 +612,49 @@ private:
         std::array<double, 12> ch {};
         const long long a = s * hop, b = (s + C) * hop;
         const int step = std::max (1, (int) (fs / 8000.0));
-        for (int midi = 36; midi < 96; ++midi)
+        double scE = 0;
+        for (long long k = a; k < b; k += step) { const double v = ringAt (scRing, k); scE += v * v; }
+        scE /= std::max (1.0, (double) (b - a) / step);
+        const bool hasBeat = scE > 1e-7;   // ca. -70 dB
+        if (hasBeat)
         {
-            const double fhz = midiToHz (midi), w = 2.0 * std::cos (2.0 * kPi * fhz * step / fs);
-            double s1 = 0, s2 = 0;
-            for (long long k = a; k < b; k += step) { const double s0 = ringAt (scRing, k) + w * s1 - s2; s2 = s1; s1 = s0; }
-            const double pw = s1 * s1 + s2 * s2 - w * s1 * s2;
-            ch[(size_t) (midi % 12)] += std::sqrt (std::max (0.0, pw)) * (midi < 60 ? 1.3 : 1.0);
-        }
-        double mx = 0; for (double v : ch) mx = std::max (mx, v);
-        if (mx <= 0) return;
-        for (auto& v : ch) v /= mx;
-        key.decay (0.93); key.add (ch); key.estimate();
-        status.keyTonic = key.tonic; status.keyMinor = key.minor;
-        // aktueller Akkord (Dur/Moll-Dreiklang mit bester Übereinstimmung)
-        double best = -1; int br = -1; bool bm = false;
-        for (int r = 0; r < 12; ++r)
-            for (int m = 0; m < 2; ++m)
+            // Goertzel auf allen Halbtönen (C2..B6) mit Fenster, basslastig gewichtet
+            const long long nWin = (b - a) / step;
+            for (int midi = 36; midi < 96; ++midi)
             {
-                const double v = ch[(size_t) r] + ch[(size_t) ((r + (m ? 3 : 4)) % 12)] + ch[(size_t) ((r + 7) % 12)];
-                if (v > best) { best = v; br = r; bm = m == 1; }
+                const double fhz = midiToHz (midi), w = 2.0 * std::cos (2.0 * kPi * fhz * step / fs);
+                double s1 = 0, s2 = 0; long long j = 0;
+                for (long long k = a; k < b; k += step, ++j)
+                {
+                    const double win = 0.5 - 0.5 * std::cos (2.0 * kPi * (double) j / (double) nWin);
+                    const double s0 = ringAt (scRing, k) * win + w * s1 - s2; s2 = s1; s1 = s0;
+                }
+                const double pw = s1 * s1 + s2 * s2 - w * s1 * s2;
+                ch[(size_t) (midi % 12)] += std::sqrt (std::max (0.0, pw)) * (midi < 60 ? 1.3 : 1.0);
             }
-        status.chordRoot = br; status.chordMinor = bm;
+            double mx = 0; for (double v : ch) mx = std::max (mx, v);
+            if (mx <= 0) return;
+            for (auto& v : ch) v /= mx;
+            // Akkord jetzt (nur aus dem Beat)
+            double best = -1; int br = -1; bool bm = false;
+            for (int r = 0; r < 12; ++r)
+                for (int m = 0; m < 2; ++m)
+                {
+                    const double v = ch[(size_t) r] + ch[(size_t) ((r + (m ? 3 : 4)) % 12)] + ch[(size_t) ((r + 7) % 12)];
+                    if (v > best) { best = v; br = r; bm = m == 1; }
+                }
+            status.chordRoot = br; status.chordMinor = bm;
+        }
+        else status.chordRoot = -1;
+        {   // die gesungenen Töne der Lead zählen schwächer mit (hilft, falls der Beat dünn ist)
+            std::array<double, 12> lc {}; double tot = 0;
+            for (long long f = s; f < s + C; ++f) { const float v = fr (f0Clean, f); if (v > 0) { lc[(size_t) (((int) std::lround (hzToMidi (v)) % 12 + 12) % 12)] += 1; tot += 1; } }
+            if (tot > 0) for (int i = 0; i < 12; ++i) ch[(size_t) i] += (hasBeat ? 0.35 : 1.0) * lc[(size_t) i] / tot;
+        }
+        double sum = 0; for (double v : ch) sum += v;
+        if (sum <= 0) return;
+        key.decay (0.93); key.add (ch); key.estimate();
+        status.keyTonic = key.tonic; status.keyMinor = key.minor; status.keyKnown = true;
     }
 
     double fs = 48000;

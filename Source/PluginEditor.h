@@ -196,6 +196,9 @@ public:
     int selected = -1;
 private:
     juce::Point<float> figurePos (int slot) const;
+    float depthY (float depth) const;
+    float halfWidth (float depth) const;
+    juce::Point<float> grabOffset;
     float figureScale (int slot) const;
     int hit (juce::Point<float>) const;
     KMVocalPushProcessor& proc;
@@ -222,7 +225,7 @@ private:
     int mode = 0, note = -1; float meter = 0; bool selected = false;
     kmui::MiniSlider level;
     kmui::Segments octave;
-    kmui::Choice interval;
+    kmui::Choice interval, midiNote;
 };
 
 class HarmonyPage : public juce::Component
@@ -240,6 +243,7 @@ private:
     kmui::BackgroundCache cache;
     juce::Rectangle<int> leftCard, stageCard, tilesCard;
     juce::TextButton folderBtn;
+    kmui::Segments modeSel;
     kmui::Fader master, pitchHum, timeHum;
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
@@ -247,7 +251,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::StringArray names;
     juce::String folderText, errText, backend { "-" };
-    int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0; bool keyMinor = false, chordMinor = false, overload = false, active = false, loading = false;
+    int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0, midiHeld = 0; float scDb = -100.0f; bool keyKnown = false; bool keyMinor = false, chordMinor = false, overload = false, active = false, loading = false;
     float cpu = 0;
     int slowTick = 0, rescanCount = 0, logCount = 0;
 };

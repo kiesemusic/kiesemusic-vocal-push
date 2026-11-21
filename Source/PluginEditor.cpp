@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v10.3 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v10.4 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1366,16 +1366,26 @@ void HarmonyStage::update (const StringArray& n, float phase)
     repaint();
 }
 
-float HarmonyStage::figureScale (int slot) const { return slot < KMVocalPushProcessor::kFemaleSlots ? 0.82f : 1.0f; }
+// Bühnengeometrie: hinten (Pegel 0 %) bis vorne (Pegel 100 %), Breite wächst nach vorne (Perspektive)
+float HarmonyStage::depthY (float depth) const
+{
+    const auto r = getLocalBounds().toFloat();
+    const float back = r.getY() + r.getHeight() * 0.50f, front = r.getBottom() - 34.0f;
+    return back + (front - back) * jlimit (0.0f, 1.0f, depth);
+}
+float HarmonyStage::halfWidth (float depth) const
+{
+    const auto r = getLocalBounds().toFloat();
+    return (r.getWidth() * 0.5f - 60.0f) * (0.62f + 0.38f * jlimit (0.0f, 1.0f, depth));
+}
+float HarmonyStage::figureScale (int slot) const { return 0.72f + 0.38f * param (proc, pid::hLvl (slot)) / 100.0f; }
 
 Point<float> HarmonyStage::figurePos (int slot) const
 {
     const auto r = getLocalBounds().toFloat();
+    const float depth = param (proc, pid::hLvl (slot)) / 100.0f;
     const float pan = param (proc, pid::hPan (slot)) / 100.0f;
-    const float x = r.getCentreX() + pan * (r.getWidth() * 0.5f - 60.0f);
-    // Frauen hinten (kleiner, höher), Männer vorne
-    const float y = slot < KMVocalPushProcessor::kFemaleSlots ? r.getY() + r.getHeight() * 0.56f : r.getY() + r.getHeight() * 0.80f;
-    return { x, y };
+    return { r.getCentreX() + pan * halfWidth (depth), depthY (depth) };
 }
 
 int HarmonyStage::hit (Point<float> p) const
@@ -1428,8 +1438,14 @@ void HarmonyStage::paint (Graphics& g)
     g.drawText ("R", Rectangle<float> (sx1 - 10, r.getBottom() - 18, 20, 14), Justification::centred);
 
     bool any = false;
-    // erst hinten (Frauen), dann vorne (Männer)
-    for (int i = 0; i < km::harmony::kSlots; ++i)
+    // hinten -> vorne zeichnen (vorne steht vor hinten)
+    std::array<int, km::harmony::kSlots> ord {}; for (int i = 0; i < km::harmony::kSlots; ++i) ord[(size_t) i] = i;
+    std::stable_sort (ord.begin(), ord.end(), [this] (int a, int b) { return param (proc, pid::hLvl (a)) < param (proc, pid::hLvl (b)); });
+    // Hilfslinien: vorne = laut, hinten = leise
+    g.setColour (col::sDim); g.setFont (font (8.5f, false));
+    g.drawText (String::fromUTF8 ("hinten = leiser"), Rectangle<float> (r.getRight() - 150, depthY (0.0f) - 16, 108, 12), Justification::centredRight);
+    g.drawText ("vorne = lauter", Rectangle<float> (r.getRight() - 150, depthY (1.0f) + 4, 108, 12), Justification::centredRight);
+    for (int i : ord)
     {
         if (names[i].isEmpty() || param (proc, pid::hOn (i)) < 0.5f) continue;
         any = true;
@@ -1476,17 +1492,19 @@ void HarmonyStage::paint (Graphics& g)
         g.drawText (displayName (names[i]), Rectangle<float> (f.x - 50, f.y + 14 * sc, 100, 13), Justification::centred);
         const float pan = param (proc, pid::hPan (i));
         g.setColour (col::sDim); g.setFont (font (8.5f, false));
-        g.drawText (std::abs (pan) < 0.5f ? String ("C") : (pan < 0 ? "L" : "R") + String (roundToInt (std::abs (pan))),
+        g.drawText ((std::abs (pan) < 0.5f ? String ("C") : (pan < 0 ? "L" : "R") + String (roundToInt (std::abs (pan))))
+                        + "  ·  " + String (roundToInt (param (proc, pid::hLvl (i)))) + " %",
                     Rectangle<float> (f.x - 50, f.y + 26 * sc, 100, 11), Justification::centred);
     }
     if (! any)
     {
         g.setColour (col::sDim); g.setFont (font (12.0f, false));
         bool anyVoice = false; for (auto& n : names) anyVoice = anyVoice || n.isNotEmpty();
-        const String msg = anyVoice ? String::fromUTF8 ("Die Bühne ist leer – unten auf den Namen einer Stimme klicken.\nAuf der Bühne nach links/rechts ziehen = Position im Stereobild.")
+        const String msg = anyVoice ? String::fromUTF8 ("Die Bühne ist leer – unten auf den Namen einer Stimme klicken.\nZiehen: links/rechts = Stereobild, vorne = lauter, hinten = leiser.")
                                     : String::fromUTF8 ("Noch keine Stimmen gefunden.\n") + (hint.isNotEmpty() ? hint : String())
                                       + String::fromUTF8 ("\n\nLege contentvec.onnx, female1.onnx, male1.onnx in den Ordner  Dokumente\\KieseMusic Stimmen\noder klicke links auf  STIMMEN-ORDNER WÄHLEN.");
         g.drawFittedText (msg, getLocalBounds().reduced (60, 30), Justification::centred, 7);
+        return;
     }
 }
 
@@ -1497,20 +1515,27 @@ void HarmonyStage::mouseDown (const MouseEvent& e)
     {
         selected = dragging;
         if (onSelect) onSelect (dragging);
-        if (auto* p = proc.apvts.getParameter (pid::hPan (dragging))) p->beginChangeGesture();
+        grabOffset = e.position - figurePos (dragging);
+        for (auto id : { pid::hPan (dragging), pid::hLvl (dragging) }) if (auto* p = proc.apvts.getParameter (id)) p->beginChangeGesture();
     }
 }
 void HarmonyStage::mouseDrag (const MouseEvent& e)
 {
     if (dragging < 0) return;
+    const auto pos = e.position - grabOffset;
     const auto r = getLocalBounds().toFloat();
-    const float pan = jlimit (-1.0f, 1.0f, (e.position.x - r.getCentreX()) / (r.getWidth() * 0.5f - 60.0f));
+    // nach vorne/hinten = Lautstärke, links/rechts = Stereoposition
+    const float back = depthY (0.0f), front = depthY (1.0f);
+    const float depth = jlimit (0.0f, 1.0f, (pos.y - back) / (front - back));
+    const float pan = jlimit (-1.0f, 1.0f, (pos.x - r.getCentreX()) / halfWidth (depth));
     if (auto* p = proc.apvts.getParameter (pid::hPan (dragging))) p->setValueNotifyingHost (p->convertTo0to1 (std::round (pan * 100.0f)));
+    if (auto* p = proc.apvts.getParameter (pid::hLvl (dragging))) p->setValueNotifyingHost (p->convertTo0to1 (std::round (depth * 100.0f)));
     repaint();
 }
 void HarmonyStage::mouseUp (const MouseEvent&)
 {
-    if (dragging >= 0) if (auto* p = proc.apvts.getParameter (pid::hPan (dragging))) p->endChangeGesture();
+    if (dragging >= 0)
+        for (auto id : { pid::hPan (dragging), pid::hLvl (dragging) }) if (auto* p = proc.apvts.getParameter (id)) p->endChangeGesture();
     dragging = -1;
 }
 void HarmonyStage::mouseDoubleClick (const MouseEvent& e)
@@ -1522,9 +1547,11 @@ void HarmonyStage::mouseDoubleClick (const MouseEvent& e)
 //------------------------------------------------------------------------------
 VoiceTile::VoiceTile (KMVocalPushProcessor& p, int s)
     : slot (s), proc (p), level (p.apvts, pid::hLvl (s), "LEVEL"), octave (p.apvts, pid::hOct (s), choices::hOctave),
-      interval (p.apvts, pid::hInt (s), choices::hInterval)
+      interval (p.apvts, pid::hInt (s), choices::hInterval), midiNote (p.apvts, pid::hMidi (s), choices::hMidiNote)
 {
-    addAndMakeVisible (level); addAndMakeVisible (octave); addAndMakeVisible (interval);
+    addAndMakeVisible (level); addAndMakeVisible (octave); addAndMakeVisible (interval); addChildComponent (midiNote);
+    midiNote.setTooltip (String::fromUTF8 ("Welche MIDI-Note diese Stimme singt: NOTE 1 = tiefste gehaltene Note, NOTE 2 = zweittiefste … AUTO = automatisch verteilt"));
+    midiNote.setJustificationType (Justification::centred);
     octave.setTooltip ("Oktave der Stimme (ohne Sidechain und bei MIDI)");
     interval.setTooltip (String::fromUTF8 ("Intervall zur Leadstimme – nur mit Beat im Sidechain (passend zur erkannten Tonart)"));
     interval.setJustificationType (Justification::centred);
@@ -1537,11 +1564,12 @@ void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel)
     meter = jmax (jlimit (0.0f, 1.0f, lv * 4.0f), meter * 0.88f);
     const bool on = param (proc, pid::hOn (slot)) > 0.5f;
     const bool has = name.isNotEmpty();
-    level.setEnabled (has); octave.setEnabled (has); interval.setEnabled (has);
+    level.setEnabled (has); octave.setEnabled (has && mode != km::harmony::modeBeat); interval.setEnabled (has); midiNote.setEnabled (has);
     const float a = ! has ? 0.25f : (on ? 1.0f : 0.5f);
     level.setAlpha (a);
-    octave.setAlpha (has && mode != km::harmony::modeBeat ? a : 0.2f);
-    interval.setAlpha (has && mode == km::harmony::modeBeat ? a : 0.2f);
+    octave.setAlpha (mode != km::harmony::modeBeat ? a : 0.15f);
+    interval.setVisible (mode == km::harmony::modeBeat); interval.setAlpha (a);
+    midiNote.setVisible (mode == km::harmony::modeMidi); midiNote.setAlpha (a);
     if (changedName) resized();
     repaint();
 }
@@ -1580,7 +1608,8 @@ void VoiceTile::resized()
     r.removeFromTop (24);
     level.setBounds (r.removeFromTop (28)); r.removeFromTop (4);
     octave.setBounds (r.removeFromTop (20)); r.removeFromTop (4);
-    interval.setBounds (r.removeFromTop (22));
+    const auto row = r.removeFromTop (22);
+    interval.setBounds (row); midiNote.setBounds (row);
 }
 
 void VoiceTile::mouseUp (const MouseEvent& e)
@@ -1593,10 +1622,11 @@ void VoiceTile::mouseUp (const MouseEvent& e)
 
 //------------------------------------------------------------------------------
 HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
-    : proc (p), master (p.apvts, pid::hMaster, "HARMONY LEVEL"), pitchHum (p.apvts, pid::hPitchHum, "PITCH HUMANIZE"),
-      timeHum (p.apvts, pid::hTimeHum, "TIMING HUMANIZE"), stage (p)
+    : proc (p), modeSel (p.apvts, pid::hMode, choices::hModes), master (p.apvts, pid::hMaster, "HARMONY LEVEL"),
+      pitchHum (p.apvts, pid::hPitchHum, "PITCH HUMANIZE"), timeHum (p.apvts, pid::hTimeHum, "TIMING HUMANIZE"), stage (p)
 {
-    for (auto* c : std::initializer_list<Component*> { &folderBtn, &master, &pitchHum, &timeHum, &modeScreen, &stage }) addAndMakeVisible (c);
+    modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nOKTAVE: jede Stimme singt die Lead in der gewählten Oktave\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
+    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &pitchHum, &timeHum, &modeScreen, &stage }) addAndMakeVisible (c);
     folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER WÄHLEN"));
     folderBtn.onClick = [this] { chooseFolder(); };
     master.setTooltip (String::fromUTF8 ("Gesamtlautstärke aller Harmonie-Stimmen"));
@@ -1610,7 +1640,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         addAndMakeVisible (t);
     }
     stage.onSelect = [this] (int s) { select (s); };
-    stage.setTooltip (String::fromUTF8 ("Sänger nach links/rechts ziehen = Position im Stereobild · Doppelklick = Mitte"));
+    stage.setTooltip (String::fromUTF8 ("Sänger ziehen: links/rechts = Stereobild, nach vorne = lauter, nach hinten = leiser · Doppelklick = Mitte"));
     modeScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
         auto line = [&] (const String& a, const String& b, Colour cb = col::sText)
@@ -1619,11 +1649,24 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
             screenText (g, row, a, Justification::centredLeft, 9.5f);
             g.setColour (cb); g.setFont (font (11.0f)); g.drawText (b, row, Justification::centredRight);
         };
-        const char* modes[3] = { "OKTAVE", "BEAT · TONART", "MIDI · AKKORDE" };
+        const char* modes[3] = { "OKTAVE", "BEAT (AUDIO)", "MIDI" };
         line ("MODUS", modes[jlimit (0, 2, mode)], col::gold);
-        if (mode == km::harmony::modeBeat) line ("TONART", String (kNoteNames[keyTonic]) + (keyMinor ? "-Moll" : "-Dur"));
-        else line ("SIDECHAIN", mode == km::harmony::modeMidi ? "MIDI" : "-");
-        line ("AKKORD", chordRoot >= 0 && mode != km::harmony::modeLead ? String (kNoteNames[chordRoot]) + (chordMinor ? "m" : "") : String ("-"));
+        const Colour okC (0xff7ee08a), badC (0xffff6a50);
+        if (mode == km::harmony::modeBeat)
+        {
+            const bool sig = scDb > -60.0f;
+            line ("SIDECHAIN", sig ? String::fromUTF8 ("Signal ✓  ") + String (roundToInt (scDb)) + " dB" : String ("kein Signal!"), sig ? okC : badC);
+            static const char* minorNames[12] = { "c", "cis", "d", "es", "e", "f", "fis", "g", "gis", "a", "b", "h" };
+            const int maj = keyMinor ? (keyTonic + 3) % 12 : keyTonic, mnr = (maj + 9) % 12;
+            line ("TONART", keyKnown ? String (kNoteNames[maj]) + "-Dur / " + minorNames[mnr] + "-Moll" : String::fromUTF8 ("wird erkannt …"));
+            line ("AKKORD", chordRoot >= 0 ? String (kNoteNames[chordRoot]) + (chordMinor ? "m" : "") : String ("-"));
+        }
+        else if (mode == km::harmony::modeMidi)
+        {
+            line ("MIDI-EINGANG", midiHeld > 0 ? String (midiHeld) + (midiHeld == 1 ? " Note" : " Noten") + String::fromUTF8 (" ✓") : String ("keine Noten"), midiHeld > 0 ? okC : col::sDim);
+            line ("AKKORD", chordRoot >= 0 ? String (kNoteNames[chordRoot]) + (chordMinor ? "m" : "") : String ("-"));
+        }
+        else line ("OKTAVE", "pro Stimme unten");
         line ("STIMMEN", loading ? String::fromUTF8 ("lädt …") : String (loaded) + " geladen", loading ? col::gold : col::sText);
         line ("RECHNET MIT", backend);
         auto bar = r.removeFromTop (17);
@@ -1645,8 +1688,10 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         else
         {
             g.setColour (col::sDim); g.setFont (font (9.0f, false));
-            g.drawFittedText (String::fromUTF8 ("Ohne Sidechain: Oktave pro Stimme.\nBeat in den Sidechain: Terz/Quinte passend zur Tonart.\nMIDI-Akkorde: werden auf die Stimmen verteilt."),
-                              r.toNearestInt(), Justification::topLeft, 5, 0.85f);
+            const String help = mode == km::harmony::modeBeat ? String::fromUTF8 ("Beat-Spur an den Sidechain-Eingang des Plugins schicken. Pro Stimme unten Terz/Quinte/Oktave wählen.")
+                              : mode == km::harmony::modeMidi ? String::fromUTF8 ("MIDI-Spur an das Plugin schicken. Pro Stimme unten wählen, welche Note sie singt (NOTE 1 = tiefste).")
+                              : String::fromUTF8 ("Jede Stimme singt die Lead – pro Stimme unten die Oktave wählen.");
+            g.drawFittedText (help, r.toNearestInt(), Justification::topLeft, 5, 0.85f);
         }
     };
 }
@@ -1693,6 +1738,8 @@ void HarmonyPage::renderStatic (Graphics& g)
     g.drawText (String::fromUTF8 ("SÄNGER"), tilesCard.getX() + 16, tiles[KMVocalPushProcessor::kFemaleSlots]->getY() - 14, 200, 12, Justification::centredLeft);
     g.setFont (font (9.0f, false));
     g.drawFittedText (folderText, Rectangle<int> (leftCard.getX() + 14, folderBtn.getBottom() + 4, leftCard.getWidth() - 28, 26), Justification::centredLeft, 2, 0.8f);
+    g.setColour (t.dim); g.setFont (font (9.0f));
+    g.drawText ("HARMONIE-MODUS", leftCard.getX() + 14, modeSel.getY() - 15, 200, 12, Justification::centredLeft);
 }
 
 void HarmonyPage::paint (Graphics& g) { cache.draw (g, *this, [this] (Graphics& ig) { renderStatic (ig); }); }
@@ -1705,7 +1752,8 @@ void HarmonyPage::resized()
     stageCard = { 326, top, getWidth() - 326 - 16, 300 };
     tilesCard = { 326, stageCard.getBottom() + 10, stageCard.getWidth(), bottom - stageCard.getBottom() - 10 };
     folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28, 28);
-    auto fr = Rectangle<int> (leftCard.getX() + 10, folderBtn.getBottom() + 36, leftCard.getWidth() - 20, 250);
+    modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
+    auto fr = Rectangle<int> (leftCard.getX() + 10, modeSel.getBottom() + 12, leftCard.getWidth() - 20, 210);
     const int fw = fr.getWidth() / 3;
     master.setBounds (fr.removeFromLeft (fw)); pitchHum.setBounds (fr.removeFromLeft (fw)); timeHum.setBounds (fr);
     modeScreen.setBounds (leftCard.getX() + 12, master.getBottom() + 10, leftCard.getWidth() - 24, leftCard.getBottom() - master.getBottom() - 22);
@@ -1744,6 +1792,8 @@ void HarmonyPage::tick (float phase)
     if (! isVisible()) return;
     mode = st.mode.load(); keyTonic = st.keyTonic.load(); keyMinor = st.keyMinor.load();
     chordRoot = st.chordRoot.load(); chordMinor = st.chordMinor.load(); loaded = st.loadedVoices.load();
+    midiHeld = st.midiHeld.load(); scDb = st.scDb.load(); keyKnown = st.keyKnown.load();
+    mode = (int) param (proc, pid::hMode);   // Anzeige folgt sofort der Auswahl
     overload = st.overload.load(); loading = st.loading.load(); active = proc.harmony.isActive();
     if (active) errText = proc.harmonyError();
     cpu = cpu * 0.8f + st.cpu.load() * 0.2f;

@@ -70,6 +70,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
 
     // HARMONY ENGINE
     bl (pid::harmonyOn, "Harmony On", true);
+    ch (pid::hMode, "Harmony Mode", choices::hModes, 0);
     fl (pid::hMaster, "Harmony Level", 0, 100, 80, pct);
     fl (pid::hPitchHum, "Harmony Pitch Humanize", 0, 100, 35, pct);
     fl (pid::hTimeHum, "Harmony Timing Humanize", 0, 100, 35, pct);
@@ -82,6 +83,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return std::abs (v) < 0.5f ? String ("C") : (v < 0 ? "L" + String (roundToInt (-v)) : "R" + String (roundToInt (v))); })));
         ch (pid::hOct (i), n + "Octave", choices::hOctave, 1);
         ch (pid::hInt (i), n + "Interval", choices::hInterval, 1);
+        ch (pid::hMidi (i), n + "MIDI Note", choices::hMidiNote, 0);
     }
     // Verstecktes Gadget: NICHT DRÜCKEN
     bl (pid::burpOn, "Don't Push", false);
@@ -292,6 +294,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     {
         km::HarmonyEngine::Params hp;
         hp.enabled = get (pid::harmonyOn) > 0.5f;
+        hp.mode = (int) get (pid::hMode);
         hp.master = get (pid::hMaster) / 100.0f; hp.pitchHum = get (pid::hPitchHum) / 100.0f; hp.timeHum = get (pid::hTimeHum) / 100.0f;
         const uint32_t mask = slotMask.load();
         for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -299,7 +302,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             auto& sl = hp.slot[(size_t) i];
             sl.on = ((mask >> i) & 1u) != 0 && get (pid::hOn (i)) > 0.5f;
             sl.level = get (pid::hLvl (i)) / 100.0f; sl.pan = get (pid::hPan (i)) / 100.0f;
-            sl.octave = (int) get (pid::hOct (i)) - 1; sl.interval = (int) get (pid::hInt (i));
+            sl.octave = (int) get (pid::hOct (i)) - 1; sl.interval = (int) get (pid::hInt (i)); sl.midiNote = (int) get (pid::hMidi (i));
             hp.female[(size_t) i] = i < kFemaleSlots;
         }
         harmony.setParams (hp);
@@ -524,8 +527,13 @@ void KMVocalPushProcessor::rescanHarmony()
 {
     File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
     if (! dir.isDirectory() || ! folderHasContent (dir))
+    {
+        // 1. der zuletzt gewählte Ordner, 2. die üblichen Orte
+        const auto mem = rememberedHarmonyFolder();
+        if (mem.isDirectory() && folderHasContent (mem)) { setHarmonyFolder (mem, false); return; }
         for (auto& c : harmonyFolderCandidates())
-            if (folderHasContent (c)) { setHarmonyFolder (c); return; }
+            if (folderHasContent (c)) { setHarmonyFolder (c, true); return; }
+    }
     scanHarmonyFolder();
 }
 
@@ -560,10 +568,32 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     else if (harmonyErr.startsWith ("Kein") || harmonyErr.startsWith ("Im Ordner") || harmonyErr.startsWith ("contentvec")) harmonyErr.clear();
 }
 
-void KMVocalPushProcessor::setHarmonyFolder (const File& dir)
+// Der gewählte Stimmen-Ordner wird dauerhaft gemerkt (für alle Projekte, nicht nur im Projekt)
+static File settingsFile()
+{
+    return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("KieseMusic").getChildFile ("VocalPush_Einstellungen.xml");
+}
+File KMVocalPushProcessor::rememberedHarmonyFolder()
+{
+    if (auto xml = parseXML (settingsFile()))
+        return File (xml->getStringAttribute ("harmonyFolder"));
+    return {};
+}
+static void rememberHarmonyFolder (const File& dir)
+{
+    auto f = settingsFile();
+    f.getParentDirectory().createDirectory();
+    std::unique_ptr<XmlElement> xml (parseXML (f));
+    if (xml == nullptr) xml = std::make_unique<XmlElement> ("KieseMusicVocalPush");
+    xml->setAttribute ("harmonyFolder", dir.getFullPathName());
+    xml->writeTo (f);
+}
+
+void KMVocalPushProcessor::setHarmonyFolder (const File& dir, bool remember)
 {
     { const ScopedLock sl (harmonyLock); harmonyDir = dir; }
     apvts.state.setProperty ("harmonyFolder", dir.getFullPathName(), nullptr);
+    if (remember) rememberHarmonyFolder (dir);
     scanHarmonyFolder();
 }
 
@@ -582,7 +612,9 @@ void KMVocalPushProcessor::setStateInformation (const void* data, int sizeInByte
         {
             apvts.replaceState (ValueTree::fromXml (*xml));
             const String hf = apvts.state.getProperty ("harmonyFolder", String()).toString();
-            if (hf.isNotEmpty() && File (hf) != getHarmonyFolder()) setHarmonyFolder (File (hf));
+            // Ordner aus dem Projekt nur übernehmen, wenn es ihn auf diesem Rechner gibt – sonst bleibt der gemerkte
+            if (hf.isNotEmpty() && File (hf) != getHarmonyFolder() && folderHasContent (File (hf))) setHarmonyFolder (File (hf), false);
+            else apvts.state.setProperty ("harmonyFolder", getHarmonyFolder().getFullPathName(), nullptr);
         }
 }
 

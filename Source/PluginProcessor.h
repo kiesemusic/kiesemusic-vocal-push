@@ -22,13 +22,14 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
+        harmonyOn = "harmonyOn", hMode = "hMode", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
     inline juce::String hPan (int i) { return "hPan" + juce::String (i); }
     inline juce::String hOct (int i) { return "hOct" + juce::String (i); }
     inline juce::String hInt (int i) { return "hInt" + juce::String (i); }
+    inline juce::String hMidi (int i) { return "hMidi" + juce::String (i); }
     inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cGlide, cRevDelay };
 }
 
@@ -45,6 +46,8 @@ namespace choices
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
+    inline const juce::StringArray hModes { "OKTAVE", "BEAT (AUDIO)", "MIDI" };
+    inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };
     inline const juce::StringArray hInterval { "UNISONO", "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -" };
     inline const juce::StringArray pitchMode { "MAIN", "DUB" };
     inline const juce::StringArray pitchTime { "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS" };
@@ -128,7 +131,8 @@ public:
     void rescanHarmony();
     void harmonyLog (const juce::String& line);                                    // Ordner neu einlesen (sucht auch selbst in Dokumente/Desktop/Downloads)
     km::HarmonyEngine harmony;
-    void setHarmonyFolder (const juce::File& dir);          // Ordner mit contentvec.onnx + Stimmen
+    void setHarmonyFolder (const juce::File& dir, bool remember = true);   // Ordner mit contentvec.onnx + Stimmen (wird dauerhaft gemerkt)
+    static juce::File rememberedHarmonyFolder();
     juce::File getHarmonyFolder() const;
     static juce::File defaultHarmonyFolder() { return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KieseMusic Stimmen"); }
     juce::StringArray harmonySlotNames() const;              // Name pro Slot ("" = frei)
