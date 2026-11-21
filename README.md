@@ -71,3 +71,13 @@ cd tests && g++ -O2 -std=c++17 dsp_test.cpp -I../Source/dsp -o dsp_test && ./dsp
 ## Hinweise
 
 VST ist eine Marke der Steinberg Media Technologies GmbH. Für den kommerziellen Vertrieb gelten die JUCE-Lizenzbedingungen (kostenlos bis zu einem bestimmten Umsatz) und das Steinberg-VST3-Lizenzabkommen.
+
+## v10 – HARMONY ENGINE (Beta)
+Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
+- Stimmen-Ordner wählen (Standard: `Dokumente/KieseMusic Stimmen`) mit `contentvec.onnx` und z. B. `female1.onnx`, `male1.onnx`.
+  Frauen (`female…`) landen auf den Plätzen 1–9, Männer auf 10–20.
+- Bühne: Sänger ziehen = Stereoposition, Doppelklick = Mitte. Kacheln: an/aus, Level, Oktave, Intervall.
+- Modi: ohne Sidechain = Oktave · Beat im Sidechain = Terz/Quinte/Oktave passend zur erkannten Tonart · MIDI = Akkordtöne auf die Stimmen verteilt (hat Vorrang).
+- PITCH HUMANIZE (wandernde Intonation, Schleifer abgeschwächt) und TIMING HUMANIZE (Einsatz pro Phrase neu) getrennt.
+- Latenz ca. 1,4 s, nur wenn die Engine läuft (wird der DAW gemeldet). Beim Export wird auf die Berechnung gewartet.
+- Test: `g++ -O2 -std=c++17 -pthread tests/harmony_test.cpp -ISource/dsp`

@@ -1,0 +1,664 @@
+#pragma once
+// KieseMusic Vocal Push – HARMONY ENGINE
+// Echte KI-Stimmen (RVC v2, ONNX) singen Harmonien zur Leadstimme.
+//  * Töne: ohne Sidechain = Oktave der Lead · MIDI-Sidechain = gespielte Akkorde auf die Stimmen verteilt ·
+//    Beat-Sidechain = Tonart wird erkannt, pro Stimme Terz/Quinte/Oktave drüber/drunter (leitereigen)
+//  * Berechnung läuft in einem eigenen Thread in Stücken von 0,6 s mit Vorlauf; das Plugin meldet die Latenz.
+//  * Pitch-/Timing-Humanize: dynamische, sich ständig ändernde Abweichungen pro Stimme; Schleifer der Lead werden
+//    je nach Humanize abgeschwächt übernommen.
+// Die eigentliche KI-Berechnung steckt hinter ContentModel/VoiceModel (ONNX-Anbindung in KMOrt.*).
+#include "KMCreative.h"
+#include <thread>
+#include <chrono>
+#include <mutex>
+#include <condition_variable>
+#include <memory>
+#include <functional>
+#include <atomic>
+#include <string>
+
+namespace km
+{
+
+struct ContentModel
+{
+    virtual ~ContentModel() = default;
+    // wav16k (mono, 16 kHz) -> feats [t x 768] (50 Bilder/s)
+    virtual bool run (const float* wav16k, int n, std::vector<float>& feats, int& t) = 0;
+};
+struct VoiceModel
+{
+    virtual ~VoiceModel() = default;
+    // phone [T x 768], pitch [T], nsff0 [T] (Hz, 0 = stimmlos), rnd [192 x T] -> audio (48 kHz, T*480 Samples)
+    virtual bool run (const float* phone, int T, const int64_t* pitch, const float* nsff0, const float* rnd, std::vector<float>& audio) = 0;
+};
+
+namespace harmony
+{
+    constexpr int kSlots = 20;
+    constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
+    constexpr int C = 60, K = 16, R = 8, X = 4, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
+    enum Mode { modeLead = 0, modeBeat, modeMidi };
+    enum Interval { ivUnison = 0, ivThirdUp, ivThirdDown, ivFifthUp, ivFifthDown, ivOctUp, ivOctDown, ivCount };
+
+    // deterministisches Rauschen (gleicher Wert für gleiches Bild in überlappenden Fenstern)
+    inline uint32_t hash32 (uint32_t a, uint32_t b)
+    {
+        uint32_t h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u + (a << 6) + (a >> 2));
+        h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; h ^= h >> 16;
+        return h;
+    }
+    inline double hashUni (uint32_t a, uint32_t b) { return (hash32 (a, b) & 0xFFFFFF) / 16777216.0; }   // [0,1)
+    inline double hashSigned (uint32_t a, uint32_t b) { return hashUni (a, b) * 2.0 - 1.0; }
+    inline double hashGauss (uint32_t a, uint32_t b)
+    {
+        const double u1 = std::max (1e-9, hashUni (a, b * 2u + 1u)), u2 = hashUni (a ^ 0x5bd1e995u, b * 2u + 7u);
+        return std::sqrt (-2.0 * std::log (u1)) * std::cos (2.0 * kPi * u2);
+    }
+    // glattes Wertrauschen über Bilder (Periode in Bildern), -1..1
+    inline double smoothNoise (uint32_t seed, long long frame, double period)
+    {
+        const double x = (double) frame / period;
+        const long long i = (long long) std::floor (x); const double f = x - (double) i;
+        auto v = [&] (long long k) { return hashSigned (seed, (uint32_t) (k & 0xFFFFFFFF)); };
+        const double a = v (i - 1), b = v (i), c = v (i + 1), d = v (i + 2);
+        // Catmull-Rom
+        return 0.5 * ((2 * b) + (-a + c) * f + (2 * a - 5 * b + 4 * c - d) * f * f + (-a + 3 * b - 3 * c + d) * f * f * f);
+    }
+
+    // Abtastratenwandlung mit gefenstertem Sinc: out[j] = in(start + j*step)
+    inline void resample (const float* in, long long nIn, double start, double step, int nOut, float* out)
+    {
+        constexpr int H = 12;
+        const double fc = std::min (1.0, 1.0 / step) * 0.94;
+        for (int j = 0; j < nOut; ++j)
+        {
+            const double t = start + j * step;
+            const long long c = (long long) std::floor (t);
+            double acc = 0, wsum = 0;
+            for (long long k = c - H + 1; k <= c + H; ++k)
+            {
+                const double x = t - (double) k;
+                const double w = 0.42 + 0.5 * std::cos (kPi * x / H) + 0.08 * std::cos (2 * kPi * x / H);   // Blackman
+                const double s = std::abs (x) < 1e-9 ? 1.0 : std::sin (kPi * fc * x) / (kPi * fc * x);
+                const double g = w * s * fc;
+                wsum += g;
+                if (k >= 0 && k < nIn) acc += in[k] * g;
+            }
+            out[j] = (float) (wsum > 1e-9 ? acc / wsum * (1.0) : 0.0);
+        }
+    }
+
+    inline int coarsePitch (double f0)
+    {
+        if (f0 <= 0) return 1;
+        static const double mn = 1127.0 * std::log (1.0 + 50.0 / 700.0), mx = 1127.0 * std::log (1.0 + 1100.0 / 700.0);
+        const double mel = 1127.0 * std::log (1.0 + f0 / 700.0);
+        return std::clamp ((int) std::lround ((mel - mn) * 254.0 / (mx - mn) + 1.0), 1, 255);
+    }
+    inline double midiToHz (double m) { return 440.0 * std::pow (2.0, (m - 69.0) / 12.0); }
+    inline double hzToMidi (double f) { return 69.0 + 12.0 * std::log2 (f / 440.0); }
+
+    // Tonart aus dem Beat (Krumhansl-Schmuckler)
+    struct KeyDetector
+    {
+        std::array<double, 12> chroma {};
+        int tonic = 0; bool minor = false; double confidence = 0;
+        void decay (double k) { for (auto& c : chroma) c *= k; }
+        void add (const std::array<double, 12>& c) { for (int i = 0; i < 12; ++i) chroma[(size_t) i] += c[(size_t) i]; }
+        void estimate()
+        {
+            static const double maj[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
+            static const double mnr[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+            double sum = 0; for (double c : chroma) sum += c;
+            if (sum < 1e-9) { confidence = 0; return; }
+            double best = -2, second = -2; int bt = 0; bool bm = false;
+            for (int m = 0; m < 2; ++m)
+                for (int t = 0; t < 12; ++t)
+                {
+                    const double* p = m ? mnr : maj;
+                    double mx = 0, mp = 0; for (int i = 0; i < 12; ++i) { mx += chroma[(size_t) i]; mp += p[i]; } mx /= 12; mp /= 12;
+                    double num = 0, dx = 0, dp = 0;
+                    for (int i = 0; i < 12; ++i)
+                    {
+                        const double a = chroma[(size_t) ((i + t) % 12)] - mx, b = p[i] - mp;
+                        num += a * b; dx += a * a; dp += b * b;
+                    }
+                    const double r = num / std::sqrt (dx * dp + 1e-12);
+                    if (r > best) { second = best; best = r; bt = t; bm = m == 1; } else if (r > second) second = r;
+                }
+            tonic = bt; minor = bm; confidence = std::max (0.0, best - second) + std::max (0.0, best);
+        }
+        // leitereigene Verschiebung um 'steps' Stufen ausgehend von MIDI-Note n
+        int diatonic (int n, int steps) const
+        {
+            static const int majS[7] = { 0, 2, 4, 5, 7, 9, 11 }, minS[7] = { 0, 2, 3, 5, 7, 8, 10 };
+            const int* sc = minor ? minS : majS;
+            const int rel = ((n - tonic) % 12 + 12) % 12;
+            int deg = 0, bestD = 99;
+            for (int d = 0; d < 7; ++d) { const int dd = std::abs (sc[d] - rel); const int dist = std::min (dd, 12 - dd); if (dist < bestD) { bestD = dist; deg = d; } }
+            const int base = n - rel + sc[deg] + (rel - sc[deg] > 6 ? 12 : (sc[deg] - rel > 6 ? -12 : 0));
+            const int target = deg + steps;
+            const int oct = (int) std::floor (target / 7.0);
+            const int d2 = ((target % 7) + 7) % 7;
+            return base - sc[deg] + sc[d2] + 12 * oct;
+        }
+    };
+}
+
+//==============================================================================
+class HarmonyEngine
+{
+public:
+    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; };
+    struct Params
+    {
+        bool enabled = false;
+        float master = 0.8f, pitchHum = 0.3f, timeHum = 0.3f;
+        std::array<Slot, harmony::kSlots> slot {};
+        std::array<bool, harmony::kSlots> female {};      // für die Verteilung der Akkordtöne (Frauen höher)
+    };
+    struct Status
+    {
+        std::atomic<int> mode { 0 }, keyTonic { 0 }, chordRoot { -1 }, loadedVoices { 0 };
+        std::atomic<bool> keyMinor { false }, chordMinor { false }, contentReady { false }, overload { false };
+        std::atomic<float> chunkMs { 0 }, cpu { 0 };
+        std::array<std::atomic<float>, harmony::kSlots> level {};
+        std::array<std::atomic<int>, harmony::kSlots> note {};
+    };
+
+    std::function<std::shared_ptr<ContentModel>()> loadContent;
+    std::function<std::shared_ptr<VoiceModel> (int slot)> loadVoice;
+    Status status;
+
+    ~HarmonyEngine() { stopWorker(); }
+
+    void prepare (double sampleRate, int /*maxBlock*/)
+    {
+        stopWorker();
+        fs = sampleRate;
+        hop = std::max (1, (int) std::lround (fs / 100.0));
+        ringN = (size_t) (24.0 * fs);
+        for (auto& r : leadRing) r.assign (ringN, 0.0f);
+        monoRing.assign (ringN, 0.0f); scRing.assign (ringN, 0.0f);
+        for (auto& r : outRing) r.assign (ringN, 0.0f);
+        frameN = (size_t) (ringN / (size_t) hop) + 4;
+        midiRing.assign (frameN, {}); f0Raw.assign (frameN, 0.0f); f0Clean.assign (frameN, 0.0f); eDb.assign (frameN, -120.0f);
+        for (auto& a : assigned) a.assign (frameN, -1);
+        tracker.prepare (fs);
+        la = tracker.lookaheadSamples();
+        margin = (int) (0.05 * fs);
+        latency = (2 * harmony::C + harmony::R) * hop + la + margin;   // ein ganzes Stück Rechenzeit als Puffer
+        writePos = 0; chunkDone = 0; nextChunk = -1; trackPos = 0; active = false;
+        for (auto& s : slotRt) s = SlotRt();
+        centers.fill (-1); leadCenter = -1;
+        envDelayed = 0; heldN = 0;
+        startWorker();
+    }
+
+    int latencySamples() const { return active ? latency : 0; }
+    bool isActive() const { return active; }
+    void setParams (const Params& p) { std::lock_guard<std::mutex> lk (paramMx); prm = p; paramsDirty = true; }
+    void setNonRealtime (bool b) { offline = b; }
+
+    // MIDI für den nächsten Block (vor process aufrufen)
+    void midiNote (int note, bool on)
+    {
+        if (on) { for (int i = 0; i < heldN; ++i) if (held[(size_t) i] == note) return; if (heldN < 12) held[(size_t) heldN++] = (uint8_t) note; }
+        else { for (int i = 0; i < heldN; ++i) if (held[(size_t) i] == note) { held[(size_t) i] = held[(size_t) --heldN]; break; } }
+    }
+    void allNotesOff() { heldN = 0; }
+
+    // l/r: Leadstimme (wird um die Latenz verzögert zurückgeschrieben), hl/hr: Harmonien (gleiche Zeitachse)
+    void process (float* l, float* r, int numCh, int n, const float* scL, const float* scR, float* hl, float* hr)
+    {
+        Params p; { std::lock_guard<std::mutex> lk (paramMx); p = prm; }
+        bool anyOn = false; for (auto& s : p.slot) anyOn = anyOn || s.on;
+        const bool want = p.enabled && anyOn && loadContent != nullptr;
+        if (want != active)
+        {
+            active = want;
+            if (active) { nextChunk = -1; restartRequested = true; }
+            cv.notify_all();
+        }
+        if (! active)
+        {
+            for (int i = 0; i < n; ++i) { hl[i] = hr[i] = 0.0f; }
+            // Ringe trotzdem füttern, damit beim Einschalten Vorlauf da ist
+            for (int i = 0; i < n; ++i) pushInput (l[i], numCh > 1 ? r[i] : l[i], scL ? (scR ? 0.5f * (scL[i] + scR[i]) : scL[i]) : 0.0f);
+            return;
+        }
+        // Offline-Export: auf die Berechnung warten, damit nichts fehlt
+        if (offline)
+        {
+            const long long need = writePos + n - latency + margin;
+            std::unique_lock<std::mutex> lk (doneMx);
+            doneCv.wait_for (lk, std::chrono::seconds (30), [&] { return chunkDone.load() * hop >= need || ! workerRun; });
+        }
+        const long long ready = chunkDone.load() * hop;
+        bool under = false;
+        for (int i = 0; i < n; ++i)
+        {
+            pushInput (l[i], numCh > 1 ? r[i] : l[i], scL ? (scR ? 0.5f * (scL[i] + scR[i]) : scL[i]) : 0.0f);
+            const long long rp = writePos - 1 - latency;
+            // verzögerte Leadstimme
+            const size_t ri = (size_t) ((rp % (long long) ringN + (long long) ringN) % (long long) ringN);
+            const float dl = rp >= 0 ? leadRing[0][ri] : 0.0f, dr = rp >= 0 ? leadRing[1][ri] : 0.0f;
+            l[i] = dl; if (numCh > 1) r[i] = dr;
+            // Lücken in der Lead erkennen (Timing-Humanize springt nur in Pausen -> keine Artefakte)
+            const double a = std::abs (0.5 * (dl + dr));
+            envDelayed += (a > envDelayed ? 0.01 : 0.0015) * (a - envDelayed);
+            const bool gap = envDelayed < 0.003;
+            double sl = 0, sr = 0;
+            for (int s = 0; s < harmony::kSlots; ++s)
+            {
+                auto& rt = slotRt[(size_t) s]; const auto& sp = p.slot[(size_t) s];
+                rt.lvl += 0.0008 * ((sp.on ? (double) sp.level * sp.level * 1.6 : 0.0) - rt.lvl);
+                rt.pan += 0.0008 * ((double) sp.pan - rt.pan);
+                if (rt.lvl < 1e-5) continue;
+                if (gap && ++rt.gapCount == (int) (0.03 * fs))
+                {
+                    // neuer, zufälliger Einsatzversatz für die nächste Phrase
+                    rt.offTarget = p.timeHum * 0.035 * fs * harmony::hashSigned (1000u + (uint32_t) s, rt.phrase++);
+                    rt.offset = rt.offTarget;
+                }
+                if (! gap) rt.gapCount = 0;
+                // langsames Mitschwimmen innerhalb der Phrase (nur wenige ms, unhörbar in der Tonhöhe)
+                const double drift = p.timeHum * 0.004 * fs * harmony::smoothNoise (2000u + (uint32_t) s, writePos / hop, 300.0);
+                const long long pos = rp + (long long) std::lround (rt.offset + drift);
+                float v = 0.0f;
+                if (pos >= 0 && pos < ready) v = outRing[(size_t) s][(size_t) (pos % (long long) ringN)];
+                else if (pos >= ready && sp.on) under = true;
+                const double ang = (rt.pan * 0.5 + 0.5) * kPi * 0.5;
+                const double g = rt.lvl * p.master;
+                sl += v * g * std::cos (ang) * 1.4142; sr += v * g * std::sin (ang) * 1.4142;
+            }
+            hl[i] = (float) sl; hr[i] = (float) sr;
+        }
+        if (under) underruns++;
+        status.overload = underruns > 3;
+        if (blockCount++ % 64 == 0 && underruns > 0) underruns--;
+        cv.notify_all();
+    }
+
+private:
+    struct SlotRt { double lvl = 0, pan = 0, offset = 0, offTarget = 0; int gapCount = 0; uint32_t phrase = 0; };
+    struct SlotWk
+    {
+        std::shared_ptr<VoiceModel> model;
+        std::vector<float> tail; double gain = -1; int lastNote = -1000; uint32_t noteCounter = 0; double noteOff = 0;
+        bool wasOn = false;
+        std::chrono::steady_clock::time_point retryAt {};
+    };
+    struct MidiFrame { std::array<uint8_t, 12> n {}; uint8_t count = 0; };
+
+    void pushInput (float l, float r, float sc)
+    {
+        const size_t wi = (size_t) (writePos % (long long) ringN);
+        leadRing[0][wi] = l; leadRing[1][wi] = r; monoRing[wi] = 0.5f * (l + r); scRing[wi] = sc;
+        if (writePos % hop == 0)
+        {
+            auto& mf = midiRing[(size_t) ((writePos / hop) % (long long) frameN)];
+            mf.count = (uint8_t) heldN;
+            for (int i = 0; i < heldN; ++i) mf.n[(size_t) i] = held[(size_t) i];
+        }
+        ++writePos;
+    }
+
+    void startWorker()
+    {
+        workerRun = true;
+        worker = std::thread ([this] { workerLoop(); });
+    }
+    void stopWorker()
+    {
+        if (! worker.joinable()) return;
+        workerRun = false; cv.notify_all(); doneCv.notify_all();
+        worker.join();
+    }
+
+    void workerLoop()
+    {
+        while (workerRun)
+        {
+            {
+                std::unique_lock<std::mutex> lk (cvMx);
+                cv.wait_for (lk, std::chrono::milliseconds (8));
+            }
+            if (! workerRun) break;
+            if (! active) { continue; }
+            Params p; { std::lock_guard<std::mutex> lk (paramMx); p = prm; }
+            // Modelle laden / freigeben
+            if (! content && loadContent && std::chrono::steady_clock::now() > retryAt) { content = loadContent(); status.contentReady = content != nullptr; if (! content) retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3); }
+            if (! content) continue;
+            int loaded = 0;
+            for (int s = 0; s < harmony::kSlots; ++s)
+            {
+                auto& w = wk[(size_t) s];
+                if (p.slot[(size_t) s].on && ! w.model && loadVoice && std::chrono::steady_clock::now() > w.retryAt) { w.model = loadVoice (s); if (! w.model) w.retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3); }
+                if (! p.slot[(size_t) s].on && w.model) { w.model.reset(); w.tail.clear(); w.gain = -1; }
+                if (w.model) ++loaded;
+            }
+            status.loadedVoices = loaded;
+
+            const long long wp = writePos.load();
+            if (restartRequested.exchange (false) || nextChunk < 0)
+            {
+                nextChunk = std::max (0LL, wp / hop - 2);
+                trackPos = std::max (0LL, nextChunk * hop - (long long) (0.5 * fs));
+                tracker.reset();
+                chunkDone = nextChunk;
+                for (auto& w : wk) { w.tail.clear(); }
+            }
+            // zu weit zurück (Rechner zu langsam)? -> aufholen
+            const long long newest = (wp - la) / hop - harmony::R - harmony::C;
+            if (newest - nextChunk > 3 * harmony::C) { nextChunk = newest; chunkDone = nextChunk; for (auto& w : wk) w.tail.clear(); }
+            while (workerRun && active && (writePos.load() - la) / hop - harmony::R >= nextChunk + harmony::C)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                processChunk (nextChunk, *content, p);
+                nextChunk += harmony::C;
+                chunkDone = nextChunk;
+                doneCv.notify_all();
+                const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+                status.chunkMs = (float) ms;
+                status.cpu = (float) (ms / (harmony::C * 10.0));
+            }
+        }
+    }
+
+    float ringAt (const std::vector<float>& rg, long long i) const { return i < 0 ? 0.0f : rg[(size_t) (i % (long long) ringN)]; }
+
+    void analyseUpTo (long long frameEnd)
+    {
+        const long long target = frameEnd * hop + la;
+        while (trackPos < target && trackPos < writePos.load())
+        {
+            tracker.push (ringAt (monoRing, trackPos));
+            const long long c = trackPos - la;
+            if (c >= 0 && c % hop == 0)
+            {
+                const long long f = c / hop;
+                f0Raw[(size_t) (f % (long long) frameN)] = tracker.voiced ? (float) tracker.f0 : 0.0f;
+                double e = 0; for (int k = 0; k < hop; ++k) { const double v = ringAt (monoRing, c + k); e += v * v; }
+                eDb[(size_t) (f % (long long) frameN)] = (float) (10.0 * std::log10 (e / hop + 1e-12));
+            }
+            ++trackPos;
+        }
+    }
+    float fr (const std::vector<float>& v, long long f) const { return f < 0 ? 0.0f : v[(size_t) (f % (long long) frameN)]; }
+    float& frw (std::vector<float>& v, long long f) { return v[(size_t) (f % (long long) frameN)]; }
+
+    // Tonhöhe bereinigen: Hallfahnen weg, Oktavausreißer falten, glätten, kurze Lücken überbrücken
+    void cleanF0 (long long a, long long b)
+    {
+        std::vector<double> lf ((size_t) (b - a), 0.0);
+        for (long long f = a; f < b; ++f)
+        {
+            float ref = -120; for (long long k = f - 150; k <= std::min (b - 1, f + 8); k += 3) ref = std::max (ref, fr (eDb, k));
+            const float e = fr (eDb, f), v = fr (f0Raw, f);
+            lf[(size_t) (f - a)] = (v > 0 && e > -50.0f && e > ref - 30.0f) ? std::log2 (v) : 0.0;
+        }
+        const int n = (int) lf.size();
+        std::vector<double> o = lf;
+        for (int i = 0; i < n; ++i)
+        {
+            if (lf[(size_t) i] <= 0) continue;
+            double w[31]; int m = 0;
+            for (int k = std::max (0, i - 15); k <= std::min (n - 1, i + 15); ++k) if (lf[(size_t) k] > 0) w[m++] = lf[(size_t) k];
+            if (m > 4) { std::nth_element (w, w + m / 2, w + m); const double d = lf[(size_t) i] - w[m / 2]; if (d > 0.75) o[(size_t) i] -= 1; else if (d < -0.75) o[(size_t) i] += 1; }
+        }
+        lf = o;
+        for (int i = 0; i < n; ++i)
+        {
+            if (lf[(size_t) i] <= 0) continue;
+            double w[5]; int m = 0;
+            for (int k = std::max (0, i - 2); k <= std::min (n - 1, i + 2); ++k) if (lf[(size_t) k] > 0) w[m++] = lf[(size_t) k];
+            std::sort (w, w + m); o[(size_t) i] = w[m / 2];
+        }
+        for (int i = 0; i < n;)
+        {
+            if (o[(size_t) i] > 0) { ++i; continue; }
+            int j = i; while (j < n && o[(size_t) j] <= 0) ++j;
+            float emax = -120; for (int k = i; k < j; ++k) emax = std::max (emax, fr (eDb, a + k));
+            if (i > 0 && j < n && j - i <= 8 && emax > -50.0f)
+                for (int k = i; k < j; ++k) o[(size_t) k] = o[(size_t) i - 1] + (o[(size_t) j] - o[(size_t) i - 1]) * (k - i + 1) / (double) (j - i + 1);
+            i = j;
+        }
+        for (long long f = a; f < b; ++f) frw (f0Clean, f) = o[(size_t) (f - a)] > 0 ? (float) std::exp2 (o[(size_t) (f - a)]) : 0.0f;
+    }
+
+    void processChunk (long long s, ContentModel& content, const Params& p)
+    {
+        using namespace harmony;
+        const long long w0 = s - K, w1 = s + C + R; const int W = (int) (w1 - w0);
+        analyseUpTo (w1);
+        cleanF0 (s, w1);
+
+        // ContentVec (einmal für alle Stimmen)
+        const long long c0 = s - KC;
+        const int n16 = (int) ((w1 - c0) * kCvHop);
+        wav16.resize ((size_t) n16);
+        {
+            // Lead aus dem Ring holen (mit Rand für den Sinc-Kernel)
+            const long long a0 = c0 * hop - 32, a1 = w1 * hop + 32;
+            seg.resize ((size_t) (a1 - a0));
+            for (long long k = a0; k < a1; ++k) seg[(size_t) (k - a0)] = ringAt (monoRing, k);
+            resample (seg.data(), (long long) seg.size(), 32.0, fs / 16000.0, n16, wav16.data());
+        }
+        int t50 = 0;
+        if (! content.run (wav16.data(), n16, feats, t50) || t50 <= 0) return;
+        phone.assign ((size_t) W * 768, 0.0f);
+        for (int f = 0; f < W; ++f)
+        {
+            const int src = std::clamp ((int) ((f + (w0 - c0)) / 2), 0, t50 - 1);
+            std::memcpy (&phone[(size_t) f * 768], &feats[(size_t) src * 768], 768 * sizeof (float));
+        }
+
+        // Modus: MIDI > Beat > Lead
+        bool midiNow = false;
+        for (long long f = s; f < s + C; ++f) if (midiRing[(size_t) (f % (long long) frameN)].count > 0) { midiNow = true; break; }
+        if (midiNow) lastMidiChunk = s;
+        double scE = 0;
+        for (long long k = s * hop; k < (s + C) * hop; k += 4) { const double v = ringAt (scRing, k); scE += v * v; }
+        scE = 10.0 * std::log10 (scE / (C * hop / 4.0) + 1e-12);
+        if (scE > -55.0) updateKey (s);
+        int mode = modeLead;
+        if (midiNow || (s - lastMidiChunk) < 200) mode = modeMidi;
+        else if (scE > -55.0 || (s - lastBeatChunk) < 300) mode = modeBeat;
+        if (scE > -55.0) lastBeatChunk = s;
+        status.mode = mode;
+
+        // Lead-Grundton pro Bild (mit Hysterese) für Schleifer-Abschwächung und Beat-Harmonien
+        for (long long f = s; f < w1; ++f)
+        {
+            const float v = fr (f0Clean, f);
+            if (v <= 0) { centerRing (f) = leadCenter; continue; }
+            double w[25]; int m = 0;
+            for (long long k = f - 12; k <= std::min (w1 - 1, f + 4); ++k) { const float q = fr (f0Clean, k); if (q > 0) w[m++] = hzToMidi (q); }
+            std::nth_element (w, w + m / 2, w + m);
+            const double med = w[m / 2];
+            if (leadCenter < 0 || std::abs (med - leadCenter) > 0.65) leadCenter = (int) std::lround (med);
+            centerRing (f) = leadCenter;
+        }
+
+        // Akkordtöne verteilen (MIDI)
+        std::vector<int> order;
+        for (int sl = 0; sl < kSlots; ++sl) if (p.slot[(size_t) sl].on && wk[(size_t) sl].model) order.push_back (sl);
+        std::stable_sort (order.begin(), order.end(), [&] (int a, int b) { return (int) p.female[(size_t) a] < (int) p.female[(size_t) b]; });   // Männer unten
+        for (long long f = s; f < w1; ++f)
+        {
+            const auto& mf = midiRing[(size_t) (f % (long long) frameN)];
+            int notes[12]; const int m = mf.count; for (int i = 0; i < m; ++i) notes[i] = mf.n[(size_t) i];
+            std::sort (notes, notes + m);
+            const int nv = (int) order.size();
+            for (int i = 0; i < nv; ++i)
+            {
+                int note = -1;
+                if (m > 0)
+                {
+                    if (m >= nv) note = notes[nv == 1 ? m - 1 : (int) std::lround (i * (m - 1) / (double) std::max (1, nv - 1))];
+                    else note = notes[std::min (m - 1, i * m / nv)];
+                }
+                assigned[(size_t) order[(size_t) i]][(size_t) (f % (long long) frameN)] = note;
+            }
+        }
+
+        const double ph = std::clamp ((double) p.pitchHum, 0.0, 1.0);
+        int midiChord = -1; bool midiMinor = false;
+        { const auto& mf = midiRing[(size_t) ((s + C / 2) % (long long) frameN)]; if (mf.count >= 3) chordFromNotes (mf, midiChord, midiMinor); }
+        if (mode == modeMidi) { status.chordRoot = midiChord; status.chordMinor = midiMinor; }
+
+        pitchBuf.resize ((size_t) W); f0Buf.resize ((size_t) W); rnd.resize ((size_t) 192 * W);
+        double leadRms = 0; int leadN = 0;
+        for (long long k = s * hop; k < (s + C) * hop; k += 2) { const double v = ringAt (monoRing, k); if (std::abs (v) > 1e-3) { leadRms += v * v; ++leadN; } }
+        leadRms = leadN > 0 ? std::sqrt (leadRms / leadN) : 0.0;
+
+        for (int sl = 0; sl < kSlots; ++sl)
+        {
+            auto& w = wk[(size_t) sl];
+            if (! w.model || ! p.slot[(size_t) sl].on) { w.wasOn = false; continue; }
+            const auto& sp = p.slot[(size_t) sl];
+            for (int f = 0; f < W; ++f)
+            {
+                const long long af = w0 + f;
+                const float lv = fr (f0Clean, af);
+                double target = -1;
+                if (lv > 0)
+                {
+                    const double lm = hzToMidi (lv);
+                    const int center = centerAt (af) >= 0 ? centerAt (af) : (int) std::lround (lm);
+                    const double dev = lm - center;                                // Vibrato / Schleifer der Lead
+                    int base = center;
+                    if (mode == modeMidi)
+                    {
+                        const int an = assigned[(size_t) sl][(size_t) (af % (long long) frameN)];
+                        if (an < 0) { target = -1; goto done; }
+                        base = an + 12 * sp.octave;
+                    }
+                    else if (mode == modeBeat)
+                    {
+                        static const int steps[ivCount] = { 0, 2, -2, 4, -4, 7, -7 };
+                        base = key.diatonic (center, steps[std::clamp (sp.interval, 0, ivCount - 1)]);
+                    }
+                    else base = center + 12 * sp.octave;
+                    // dynamische Menschlichkeit: Schleifer abgeschwächt, wanderndes Verstimmen, pro Ton eigener Ansatz
+                    if (base != (int) (w.lastNote)) { w.lastNote = base; w.noteOff = ph * 0.09 * hashSigned (3000u + (uint32_t) sl, w.noteCounter++); }
+                    const double hum = ph * (0.18 * smoothNoise (4000u + (uint32_t) sl, af, 70.0) + 0.07 * smoothNoise (5000u + (uint32_t) sl, af, 23.0));
+                    target = base + dev * (1.0 - 0.75 * ph) + hum + w.noteOff;
+                }
+            done:
+                const double hz = target > 0 ? midiToHz (target) : 0.0;
+                f0Buf[(size_t) f] = (float) hz; pitchBuf[(size_t) f] = coarsePitch (hz);
+                for (int c = 0; c < 192; ++c) rnd[(size_t) c * W + f] = (float) (0.66666 * hashGauss ((uint32_t) (af & 0xFFFFFFFF) * 193u + (uint32_t) c, 77u + (uint32_t) sl));
+                if (f == K + C / 2) status.note[(size_t) sl] = target > 0 ? (int) std::lround (target) : -1;
+            }
+            if (! w.model->run (phone.data(), W, pitchBuf.data(), f0Buf.data(), rnd.data(), audio48)) continue;
+            if ((int) audio48.size() < W * kModelHop) audio48.resize ((size_t) W * kModelHop, 0.0f);
+
+            // Pegel an die Lead anpassen (langsam)
+            double orms = 0; int on = 0;
+            for (int k = K * kModelHop; k < (K + C) * kModelHop; k += 2) { const double v = audio48[(size_t) k]; if (std::abs (v) > 1e-3) { orms += v * v; ++on; } }
+            orms = on > 0 ? std::sqrt (orms / on) : 0.0;
+            if (orms > 1e-4 && leadRms > 1e-4)
+            {
+                const double tg = std::clamp (leadRms / orms, 0.1, 30.0);
+                w.gain = w.gain < 0 ? tg : 0.75 * w.gain + 0.25 * tg;
+            }
+            const double g = w.gain < 0 ? 1.0 : w.gain;
+
+            // 48 kHz -> Plugin-Rate, Überblendung mit dem vorigen Stück
+            const int bodyN = (C + X) * hop;
+            body.resize ((size_t) bodyN);
+            resample (audio48.data(), (long long) audio48.size(), (double) K * kModelHop, (double) kModelSr / fs, bodyN, body.data());
+            const int xN = X * hop;
+            if (! w.tail.empty() && w.wasOn)
+                for (int k = 0; k < xN; ++k) { const double a = std::sin (0.5 * kPi * (k + 0.5) / xN); const double x = a * a; body[(size_t) k] = (float) (w.tail[(size_t) k] * (1.0 - x) + body[(size_t) k] * g * x); }
+            else
+                for (int k = 0; k < xN; ++k) body[(size_t) k] *= (float) (g * k / (double) xN);
+            for (int k = xN; k < bodyN; ++k) body[(size_t) k] *= (float) g;
+            auto& out = outRing[(size_t) sl];
+            for (int k = 0; k < C * hop; ++k) out[(size_t) ((s * hop + k) % (long long) ringN)] = body[(size_t) k];
+            w.tail.assign (body.begin() + C * hop, body.end());
+            w.wasOn = true;
+            status.level[(size_t) sl] = (float) (orms * g);
+        }
+    }
+
+    int& centerRing (long long f) { return centers[(size_t) (f % (long long) centers.size())]; }
+    int centerAt (long long f) { return centers[(size_t) (f % (long long) centers.size())]; }
+
+    void chordFromNotes (const MidiFrame& mf, int& root, bool& minor)
+    {
+        int pcs[12] = {}; for (int i = 0; i < mf.count; ++i) pcs[mf.n[(size_t) i] % 12] = 1;
+        for (int r = 0; r < 12; ++r)
+        {
+            if (! pcs[r]) continue;
+            if (pcs[(r + 7) % 12] && pcs[(r + 4) % 12]) { root = r; minor = false; return; }
+            if (pcs[(r + 7) % 12] && pcs[(r + 3) % 12]) { root = r; minor = true; return; }
+        }
+    }
+
+    void updateKey (long long s)
+    {
+        // Chroma des Beats per Goertzel auf allen Halbtönen (C2..B6), basslastig gewichtet
+        using namespace harmony;
+        std::array<double, 12> ch {};
+        const long long a = s * hop, b = (s + C) * hop;
+        const int step = std::max (1, (int) (fs / 8000.0));
+        for (int midi = 36; midi < 96; ++midi)
+        {
+            const double fhz = midiToHz (midi), w = 2.0 * std::cos (2.0 * kPi * fhz * step / fs);
+            double s1 = 0, s2 = 0;
+            for (long long k = a; k < b; k += step) { const double s0 = ringAt (scRing, k) + w * s1 - s2; s2 = s1; s1 = s0; }
+            const double pw = s1 * s1 + s2 * s2 - w * s1 * s2;
+            ch[(size_t) (midi % 12)] += std::sqrt (std::max (0.0, pw)) * (midi < 60 ? 1.3 : 1.0);
+        }
+        double mx = 0; for (double v : ch) mx = std::max (mx, v);
+        if (mx <= 0) return;
+        for (auto& v : ch) v /= mx;
+        key.decay (0.93); key.add (ch); key.estimate();
+        status.keyTonic = key.tonic; status.keyMinor = key.minor;
+        // aktueller Akkord (Dur/Moll-Dreiklang mit bester Übereinstimmung)
+        double best = -1; int br = -1; bool bm = false;
+        for (int r = 0; r < 12; ++r)
+            for (int m = 0; m < 2; ++m)
+            {
+                const double v = ch[(size_t) r] + ch[(size_t) ((r + (m ? 3 : 4)) % 12)] + ch[(size_t) ((r + 7) % 12)];
+                if (v > best) { best = v; br = r; bm = m == 1; }
+            }
+        status.chordRoot = br; status.chordMinor = bm;
+    }
+
+    double fs = 48000;
+    int hop = 480, la = 0, latency = 0, margin = 0;
+    size_t ringN = 0, frameN = 0;
+    std::array<std::vector<float>, 2> leadRing;
+    std::vector<float> monoRing, scRing;
+    std::array<std::vector<float>, harmony::kSlots> outRing;
+    std::vector<MidiFrame> midiRing;
+    std::vector<float> f0Raw, f0Clean, eDb;
+    std::array<std::vector<int>, harmony::kSlots> assigned;
+    std::array<int, 4096> centers {};
+    std::atomic<long long> writePos { 0 }, chunkDone { 0 };
+    long long nextChunk = -1, trackPos = 0, lastMidiChunk = -100000, lastBeatChunk = -100000;
+    int leadCenter = -1;
+    std::array<uint8_t, 12> held {}; int heldN = 0;
+    std::atomic<bool> active { false }, restartRequested { false }, workerRun { false }, offline { false }, paramsDirty { false };
+    Params prm;
+    std::mutex paramMx, cvMx, doneMx;
+    std::condition_variable cv, doneCv;
+    std::thread worker;
+    std::array<SlotRt, harmony::kSlots> slotRt {};
+    std::array<SlotWk, harmony::kSlots> wk {};
+    PitchTracker tracker;
+    std::shared_ptr<ContentModel> content;   // bleibt über prepare() hinweg geladen
+    harmony::KeyDetector key;
+    double envDelayed = 0;
+    std::chrono::steady_clock::time_point retryAt {};
+    int underruns = 0; unsigned blockCount = 0;
+    std::vector<float> seg, wav16, feats, phone, f0Buf, rnd, audio48, body;
+    std::vector<int64_t> pitchBuf;
+};
+
+} // namespace km

@@ -1,0 +1,15 @@
+#pragma once
+// ONNX-Runtime-Anbindung für die Harmony Engine.
+// Die Runtime (onnxruntime.dll / libonnxruntime.dylib) liegt im Plugin-Paket und wird erst zur Laufzeit geladen.
+#include <JuceHeader.h>
+#include "dsp/KMHarmony.h"
+
+namespace kmort
+{
+    // Lädt die Runtime einmal pro Prozess. Gibt false + Fehlermeldung zurück, wenn es nicht geht.
+    bool ensureRuntime (juce::String& error);
+    bool runtimeAvailable();
+
+    std::shared_ptr<km::ContentModel> loadContent (const juce::File& onnx, juce::String& error);
+    std::shared_ptr<km::VoiceModel> loadVoice (const juce::File& onnx, juce::String& error);
+}

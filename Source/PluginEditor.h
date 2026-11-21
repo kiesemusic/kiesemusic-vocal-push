@@ -181,6 +181,76 @@ private:
 };
 
 //==============================================================================
+// HARMONY: Bühne (Ziehen = Stereoposition) + Stimmen-Kacheln
+class HarmonyStage : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit HarmonyStage (KMVocalPushProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void update (const juce::StringArray& names, float phase);
+    std::function<void (int)> onSelect;
+    int selected = -1;
+private:
+    juce::Point<float> figurePos (int slot) const;
+    float figureScale (int slot) const;
+    int hit (juce::Point<float>) const;
+    KMVocalPushProcessor& proc;
+    juce::StringArray names;
+    std::array<float, km::harmony::kSlots> lvl {};
+    int dragging = -1; float ph = 0;
+};
+
+class VoiceTile : public juce::Component
+{
+public:
+    VoiceTile (KMVocalPushProcessor&, int slot);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void setVoice (const juce::String& name, int mode, float level, int note, bool sel);
+    const int slot;
+    std::function<void (int)> onSelect;
+private:
+    KMVocalPushProcessor& proc;
+    juce::String name;
+    int mode = 0, note = -1; float meter = 0; bool selected = false;
+    kmui::MiniSlider level;
+    kmui::Segments octave;
+    kmui::Choice interval;
+};
+
+class HarmonyPage : public juce::Component
+{
+public:
+    explicit HarmonyPage (KMVocalPushProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick (float phase);
+private:
+    void renderStatic (juce::Graphics&);
+    void chooseFolder();
+    void select (int slot);
+    KMVocalPushProcessor& proc;
+    kmui::BackgroundCache cache;
+    juce::Rectangle<int> leftCard, stageCard, tilesCard;
+    juce::TextButton folderBtn;
+    kmui::Fader master, pitchHum, timeHum;
+    kmui::VisualScreen modeScreen { "" };
+    HarmonyStage stage;
+    juce::OwnedArray<VoiceTile> tiles;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::StringArray names;
+    juce::String folderText, errText;
+    int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0; bool keyMinor = false, chordMinor = false, overload = false, active = false;
+    float cpu = 0;
+    int slowTick = 0;
+};
+
+//==============================================================================
 class ThemeButton : public juce::Button
 {
 public:
@@ -264,8 +334,9 @@ private:
         juce::Image logo;
         ChainPage chain;
         CreativePage creative;
-        juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" };
-        kmui::PowerButton chainBypass, creativeBypass;     // Modul-Bypass direkt im Seiten-Button
+        HarmonyPage harmony;
+        juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" }, pageHarmony { "HARMONY" };
+        kmui::PowerButton chainBypass, creativeBypass, harmonyBypass;     // Modul-Bypass direkt im Seiten-Button
         FistButton fist;
         ThemeButton themeBtn;
         kmui::HFader output;

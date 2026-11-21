@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "KMOrt.h"
 #include "dsp/KMVocalChain.h"
 
 // Parameter-IDs
@@ -20,7 +21,14 @@ namespace pid
         cOctMode = "cOctMode", cChoirNote = "cChoirNote",
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
-        burpOn = "dontPush", burpAmt = "dontPushAmount";
+        burpOn = "dontPush", burpAmt = "dontPushAmount",
+        harmonyOn = "harmonyOn", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
+    // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
+    inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
+    inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
+    inline juce::String hPan (int i) { return "hPan" + juce::String (i); }
+    inline juce::String hOct (int i) { return "hOct" + juce::String (i); }
+    inline juce::String hInt (int i) { return "hInt" + juce::String (i); }
     inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cGlide, cRevDelay };
 }
 
@@ -36,6 +44,8 @@ namespace choices
     inline const juce::StringArray revDiv  { "1 BAR", "1/2", "1/4", "1/8" };
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
     inline const juce::StringArray octMode { "MONO", "WIDE" };
+    inline const juce::StringArray hOctave { "-1", "0", "+1" };
+    inline const juce::StringArray hInterval { "UNISONO", "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -" };
     inline const juce::StringArray pitchMode { "MAIN", "DUB" };
     inline const juce::StringArray pitchTime { "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS" };
     // Kinderchor-Oktavgrenze: C3 ... C6
@@ -78,7 +88,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override  { return false; }
+    bool acceptsMidi() const override  { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 8.0; }
@@ -110,11 +120,30 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     MeterBus meters;
 
+    // HARMONY ENGINE
+    static constexpr int kFemaleSlots = 9;
+    static bool isFemaleVoiceName (const juce::String& n) { const auto lo = n.toLowerCase(); return lo.startsWith ("female") || lo.startsWith ("frau") || lo.startsWith ("w"); }
+    km::HarmonyEngine harmony;
+    void setHarmonyFolder (const juce::File& dir);          // Ordner mit contentvec.onnx + Stimmen
+    juce::File getHarmonyFolder() const;
+    static juce::File defaultHarmonyFolder() { return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KieseMusic Stimmen"); }
+    juce::StringArray harmonySlotNames() const;              // Name pro Slot ("" = frei)
+    juce::String harmonyError() const { const juce::ScopedLock sl (harmonyLock); return harmonyErr; }
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     float get (const juce::String& id) const { return apvts.getRawParameterValue (id)->load(); }
     void handleAsyncUpdate() override;
     int totalLatency() const;
+
+    void scanHarmonyFolder();
+    mutable juce::CriticalSection harmonyLock;
+    juce::File harmonyDir;
+    juce::StringArray slotNames;
+    std::atomic<uint32_t> slotMask { 0 };
+    juce::String harmonyErr;
+    juce::AudioBuffer<float> harmonyBuf;
+    std::atomic<int> harmonyLatency { 0 };
 
     km::CoreChain core;
     km::PostChain post;

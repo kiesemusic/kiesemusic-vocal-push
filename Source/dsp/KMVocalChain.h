@@ -162,18 +162,20 @@ public:
     {
         fs = sampleRate;
         creative.prepare (fs); delay.prepare (fs); reverb.prepare (fs); limiter.prepare (fs);
+        for (auto& d : harmDelay) d.prepare ((int) (9.0 * fs));
         fadeStep = 1.0 / (0.02 * fs);
         outC = timeCoef (20.0, fs); outG = 1.0;
         reset();
     }
-    void reset() { creative.reset(); delay.reset(); reverb.reset(); limiter.reset(); dlyFade = revFade = 0; }
+    void reset() { creative.reset(); delay.reset(); reverb.reset(); limiter.reset(); dlyFade = revFade = 0; for (auto& d : harmDelay) d.reset(); }
 
     // Latenz = Limiter + Creative-Lookahead (nur wenn Tonhöhen-Layer oder Reverse PRE aktiv)
     int latencySamples() const { return limiter.latencySamples() + creative.currentLookahead(); }
 
     void setParams (const ChainParams& p) { target = p; creative.setParams (p.creative); }
 
-    void process (float* const* ch, int numCh, int n, ChainMeters& m)
+    // hL/hR (optional): Harmonien, werden nach Creative (gleich verzögert) dazugemischt – vor Delay und Hall
+    void process (float* const* ch, int numCh, int n, ChainMeters& m, const float* hL = nullptr, const float* hR = nullptr)
     {
         numCh = std::min (numCh, 2);
         const auto& p = target;
@@ -185,6 +187,13 @@ public:
         {
             double l = ch[0][i], r = numCh > 1 ? ch[1][i] : l;
             creative.process (l, r, numCh);
+            harmDelay[0].push (hL ? hL[i] : 0.0f); harmDelay[1].push (hR ? hR[i] : 0.0f);
+            if (hL != nullptr || hasHarm)
+            {
+                const int Lc = creative.currentLookahead();
+                const double a = Lc > 0 ? harmDelay[0].readInt (Lc) : (hL ? hL[i] : 0.0), b = Lc > 0 ? harmDelay[1].readInt (Lc) : (hR ? hR[i] : 0.0);
+                l += a; if (numCh > 1) r += b; else l += b;
+            }
 
             double oL = l, oR = r;
             dlyFade = std::clamp (dlyFade + ((p.dlyOn && p.spaceOn && p.chainOn) ? fadeStep : -fadeStep), 0.0, 1.0);
@@ -207,6 +216,7 @@ public:
         m.outPeak = (float) outPk;
         m.creative = creative.meters();
         m.creative.pitchFinished = creative.takePitchFinished();
+        hasHarm = hL != nullptr;
     }
 
 private:
@@ -214,6 +224,8 @@ private:
     ChainParams target;
     CreativeRack creative;
     TempoDelay delay; FdnReverb reverb; OutputLimiter limiter;
+    std::array<DelayLine, 2> harmDelay;
+    bool hasHarm = false;
 };
 
 } // namespace km

@@ -34,17 +34,48 @@ juce_add_plugin(KMVocalPush
     PLUGIN_CODE                 Kvp1
     FORMATS                     ${KM_FORMATS}
     IS_SYNTH                    FALSE
-    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_INPUT            TRUE
     NEEDS_MIDI_OUTPUT           FALSE
     VST3_CATEGORIES             Fx Dynamics
-    AU_MAIN_TYPE                kAudioUnitType_Effect
+    AU_MAIN_TYPE                kAudioUnitType_MusicEffect
     COPY_PLUGIN_AFTER_BUILD     ${KM_COPY_AFTER_BUILD})
 
 juce_generate_juce_header(KMVocalPush)
 
 target_sources(KMVocalPush PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/KMOrt.cpp)
+
+# HARMONY ENGINE: ONNX Runtime (nur die Header werden zum Bauen gebraucht; die Bibliothek wird
+# vom Build-Skript neben das Plugin kopiert und zur Laufzeit geladen)
+set(KM_ORT_VERSION 1.20.1)
+if(WIN32)
+    set(KM_ORT_PKG onnxruntime-win-x64-${KM_ORT_VERSION})
+    set(KM_ORT_URL https://github.com/microsoft/onnxruntime/releases/download/v${KM_ORT_VERSION}/${KM_ORT_PKG}.zip)
+    set(KM_ORT_ARCHIVE ${CMAKE_BINARY_DIR}/${KM_ORT_PKG}.zip)
+elseif(APPLE)
+    set(KM_ORT_PKG onnxruntime-osx-universal2-${KM_ORT_VERSION})
+    set(KM_ORT_URL https://github.com/microsoft/onnxruntime/releases/download/v${KM_ORT_VERSION}/${KM_ORT_PKG}.tgz)
+    set(KM_ORT_ARCHIVE ${CMAKE_BINARY_DIR}/${KM_ORT_PKG}.tgz)
+endif()
+if(KM_ORT_URL)
+    set(KM_ORT_DIR ${CMAKE_BINARY_DIR}/ort/${KM_ORT_PKG})
+    if(NOT EXISTS ${KM_ORT_DIR}/include/onnxruntime_c_api.h)
+        file(DOWNLOAD ${KM_ORT_URL} ${KM_ORT_ARCHIVE} STATUS KM_ORT_DL SHOW_PROGRESS)
+        list(GET KM_ORT_DL 0 KM_ORT_DL_CODE)
+        if(KM_ORT_DL_CODE EQUAL 0)
+            file(ARCHIVE_EXTRACT INPUT ${KM_ORT_ARCHIVE} DESTINATION ${CMAKE_BINARY_DIR}/ort)
+        endif()
+    endif()
+    if(EXISTS ${KM_ORT_DIR}/include/onnxruntime_c_api.h)
+        target_include_directories(KMVocalPush PRIVATE ${KM_ORT_DIR}/include)
+        target_compile_definitions(KMVocalPush PRIVATE KM_HAS_ORT=1)
+        message(STATUS "ONNX Runtime: ${KM_ORT_DIR}")
+    else()
+        message(WARNING "ONNX Runtime konnte nicht geladen werden - Harmony Engine deaktiviert")
+    endif()
+endif()
 
 # Eingebettete Dateien: Logo (Header) und Rülps-Samples (Gadget "NICHT DRÜCKEN", siehe tools/make_burps.py)
 set(KM_ASSETS "")

@@ -10,13 +10,36 @@ using namespace juce;
 KMVocalPushProcessor::KMVocalPushProcessor()
     : AudioProcessor (BusesProperties()
                         .withInput  ("Input",  AudioChannelSet::stereo(), true)
-                        .withOutput ("Output", AudioChannelSet::stereo(), true)),
+                        .withOutput ("Output", AudioChannelSet::stereo(), true)
+                        .withInput  ("Sidechain (Beat)", AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "KMVocalPush", createLayout())
 {
     apvts.state.setProperty ("darkMode", true, nullptr);
    #if KM_HAS_BURPS
     burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
    #endif
+    harmony.loadContent = [this]() -> std::shared_ptr<km::ContentModel>
+    {
+        File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
+        if (! dir.isDirectory()) return nullptr;
+        String err; auto m = kmort::loadContent (dir.getChildFile ("contentvec.onnx"), err);
+        if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = err.isNotEmpty() ? err : String ("contentvec.onnx fehlt"); }
+        else { const ScopedLock sl (harmonyLock); harmonyErr.clear(); }
+        return m;
+    };
+    harmony.loadVoice = [this] (int slot) -> std::shared_ptr<km::VoiceModel>
+    {
+        File dir; String name;
+        { const ScopedLock sl (harmonyLock); dir = harmonyDir; name = slot < slotNames.size() ? slotNames[slot] : String(); }
+        if (name.isEmpty()) return nullptr;
+        String err; auto m = kmort::loadVoice (dir.getChildFile (name + ".onnx"), err);
+        if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = name + ": " + err; }
+        return m;
+    };
+    {   // Standard-Ordner: Dokumente/KieseMusic Stimmen
+        const auto def = defaultHarmonyFolder();
+        if (def.isDirectory()) setHarmonyFolder (def); else scanHarmonyFolder();
+    }
 }
 
 AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout()
@@ -45,6 +68,21 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     auto bl = [&] (const String& id, const String& name, bool def) { L.add (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def)); };
     auto ch = [&] (const String& id, const String& name, const StringArray& c, int def) { L.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, c, def)); };
 
+    // HARMONY ENGINE
+    bl (pid::harmonyOn, "Harmony On", true);
+    fl (pid::hMaster, "Harmony Level", 0, 100, 80, pct);
+    fl (pid::hPitchHum, "Harmony Pitch Humanize", 0, 100, 35, pct);
+    fl (pid::hTimeHum, "Harmony Timing Humanize", 0, 100, 35, pct);
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        const String n = "Voice " + String (i + 1) + " ";
+        bl (pid::hOn (i), n + "On", false);
+        fl (pid::hLvl (i), n + "Level", 0, 100, 75, pct);
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hPan (i), 1 }, n + "Pan", NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return std::abs (v) < 0.5f ? String ("C") : (v < 0 ? "L" + String (roundToInt (-v)) : "R" + String (roundToInt (v))); })));
+        ch (pid::hOct (i), n + "Octave", choices::hOctave, 1);
+        ch (pid::hInt (i), n + "Interval", choices::hInterval, 1);
+    }
     // Verstecktes Gadget: NICHT DRÜCKEN
     bl (pid::burpOn, "Don't Push", false);
     fl (pid::burpAmt, "Don't Push Intensity", 0, 100, 0, pct);
@@ -138,13 +176,19 @@ bool KMVocalPushProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
 {
     const auto out = layouts.getMainOutputChannelSet();
     if (out != AudioChannelSet::mono() && out != AudioChannelSet::stereo()) return false;
-    return out == layouts.getMainInputChannelSet();
+    if (out != layouts.getMainInputChannelSet()) return false;
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto sc = layouts.getChannelSet (true, 1);
+        if (! sc.isDisabled() && sc != AudioChannelSet::mono() && sc != AudioChannelSet::stereo()) return false;
+    }
+    return true;
 }
 
 int KMVocalPushProcessor::totalLatency() const
 {
     const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
-    return roundToInt (os + core.latencySamples() / 2.0) + postLatency.load() + preLatency.load();
+    return roundToInt (os + core.latencySamples() / 2.0) + postLatency.load() + preLatency.load() + harmonyLatency.load();
 }
 
 void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -159,6 +203,9 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     burpStage.setBank (&burpBank);
     burpStage.prepare (sampleRate);
     preLatency = burpStage.latencySamples();
+    harmony.prepare (sampleRate, samplesPerBlock);
+    harmonyBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
+    harmonyLatency = harmony.latencySamples();
     postLatency = post.latencySamples();
     setLatencySamples (totalLatency());
 }
@@ -171,10 +218,14 @@ void KMVocalPushProcessor::handleAsyncUpdate()
     if (totalLatency() != getLatencySamples()) setLatencySamples (totalLatency());
 }
 
-void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
+void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer& midi)
 {
+    // Sidechain (Beat) getrennt vom Hauptsignal
+    auto buffer = getBusBuffer (fullBuffer, false, 0);
+    const bool hasSc = getBusCount (true) > 1 && getBus (true, 1) != nullptr && getBus (true, 1)->isEnabled() && getBus (true, 1)->getNumberOfChannels() > 0;
+    auto scBuf = hasSc ? getBusBuffer (fullBuffer, true, 1) : AudioBuffer<float>();
     ScopedNoDenormals noDenormals;
-    for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c)
+    for (int c = getMainBusNumInputChannels(); c < getMainBusNumOutputChannels(); ++c)
         buffer.clear (c, 0, buffer.getNumSamples());
 
     double bpm = 120.0, ppq = blockPpq;
@@ -234,9 +285,43 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
     oversampler->processSamplesDown (block);
 
-    // POST (Creative, Space, Limiter) mit Basisrate
+    // HARMONY: KI-Stimmen aus der (bearbeiteten) Leadstimme, vor Creative/Space
     float* base[2] = { buffer.getWritePointer (0), buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr };
-    post.process (base, jmin (buffer.getNumChannels(), 2), buffer.getNumSamples(), chainMeters);
+    const int nS = buffer.getNumSamples();
+    if (harmonyBuf.getNumSamples() < nS) harmonyBuf.setSize (2, nS, false, false, true);
+    {
+        km::HarmonyEngine::Params hp;
+        hp.enabled = get (pid::harmonyOn) > 0.5f;
+        hp.master = get (pid::hMaster) / 100.0f; hp.pitchHum = get (pid::hPitchHum) / 100.0f; hp.timeHum = get (pid::hTimeHum) / 100.0f;
+        const uint32_t mask = slotMask.load();
+        for (int i = 0; i < km::harmony::kSlots; ++i)
+        {
+            auto& sl = hp.slot[(size_t) i];
+            sl.on = ((mask >> i) & 1u) != 0 && get (pid::hOn (i)) > 0.5f;
+            sl.level = get (pid::hLvl (i)) / 100.0f; sl.pan = get (pid::hPan (i)) / 100.0f;
+            sl.octave = (int) get (pid::hOct (i)) - 1; sl.interval = (int) get (pid::hInt (i));
+            hp.female[(size_t) i] = i < kFemaleSlots;
+        }
+        harmony.setParams (hp);
+        harmony.setNonRealtime (isNonRealtime());
+        for (const auto meta : midi)
+        {
+            const auto msg = meta.getMessage();
+            if (msg.isNoteOn()) harmony.midiNote (msg.getNoteNumber(), true);
+            else if (msg.isNoteOff()) harmony.midiNote (msg.getNoteNumber(), false);
+            else if (msg.isAllNotesOff() || msg.isAllSoundOff()) harmony.allNotesOff();
+        }
+        const float* scL = hasSc && scBuf.getNumChannels() > 0 ? scBuf.getReadPointer (0) : nullptr;
+        const float* scR = hasSc && scBuf.getNumChannels() > 1 ? scBuf.getReadPointer (1) : nullptr;
+        harmony.process (base[0], base[1] != nullptr ? base[1] : base[0], buffer.getNumChannels(), nS, scL, scR,
+                         harmonyBuf.getWritePointer (0), harmonyBuf.getWritePointer (1));
+        const int hl = harmony.latencySamples();
+        if (hl != harmonyLatency.load()) { harmonyLatency = hl; triggerAsyncUpdate(); }
+    }
+
+    // POST (Creative, Space, Limiter) mit Basisrate; Harmonien kommen nach Creative, vor Delay/Hall dazu
+    post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters,
+                  harmony.isActive() ? harmonyBuf.getReadPointer (0) : nullptr, harmony.isActive() ? harmonyBuf.getReadPointer (1) : nullptr);
 
     // Latenz geändert (Reverse Hall an/aus)? -> Host informieren (Message-Thread)
     const int pl = post.latencySamples();
@@ -375,6 +460,41 @@ bool KMVocalPushProcessor::loadUserPreset (const File& file)
     return false;
 }
 
+void KMVocalPushProcessor::scanHarmonyFolder()
+{
+    // feste Plätze: Frauenstimmen 0..8, Männerstimmen 9..19 (so bleiben Einstellungen gültig, wenn Stimmen dazukommen)
+    StringArray fem, mal;
+    File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
+    if (dir.isDirectory())
+        for (auto f : dir.findChildFiles (File::findFiles, false, "*.onnx"))
+        {
+            const auto n = f.getFileNameWithoutExtension();
+            if (n.equalsIgnoreCase ("contentvec")) continue;
+            (isFemaleVoiceName (n) ? fem : mal).add (n);
+        }
+    fem.sortNatural(); mal.sortNatural();
+    StringArray all;
+    for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
+    for (int i = 0; i < jmin (fem.size(), kFemaleSlots); ++i) all.set (i, fem[i]);
+    for (int i = 0; i < jmin (mal.size(), km::harmony::kSlots - kFemaleSlots); ++i) all.set (kFemaleSlots + i, mal[i]);
+    uint32_t m = 0; for (int i = 0; i < all.size(); ++i) if (all[i].isNotEmpty()) m |= 1u << i;
+    slotMask = m;
+    const ScopedLock sl (harmonyLock);
+    slotNames = all;
+    harmonyErr = ! dir.isDirectory() ? String ("Kein Stimmen-Ordner gewählt")
+               : (! dir.getChildFile ("contentvec.onnx").existsAsFile() ? String ("contentvec.onnx fehlt im Ordner") : String());
+}
+
+void KMVocalPushProcessor::setHarmonyFolder (const File& dir)
+{
+    { const ScopedLock sl (harmonyLock); harmonyDir = dir; }
+    apvts.state.setProperty ("harmonyFolder", dir.getFullPathName(), nullptr);
+    scanHarmonyFolder();
+}
+
+File KMVocalPushProcessor::getHarmonyFolder() const { const ScopedLock sl (harmonyLock); return harmonyDir; }
+StringArray KMVocalPushProcessor::harmonySlotNames() const { const ScopedLock sl (harmonyLock); return slotNames; }
+
 void KMVocalPushProcessor::getStateInformation (MemoryBlock& destData)
 {
     if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, destData);
@@ -384,7 +504,11 @@ void KMVocalPushProcessor::setStateInformation (const void* data, int sizeInByte
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
+        {
             apvts.replaceState (ValueTree::fromXml (*xml));
+            const String hf = apvts.state.getProperty ("harmonyFolder", String()).toString();
+            if (hf.isNotEmpty() && File (hf) != getHarmonyFolder()) setHarmonyFolder (File (hf));
+        }
 }
 
 AudioProcessorEditor* KMVocalPushProcessor::createEditor() { return new KMVocalPushEditor (*this); }

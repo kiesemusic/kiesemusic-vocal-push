@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v9.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v10 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1135,13 +1135,16 @@ void ThemeButton::paintButton (Graphics& g, bool hi, bool)
 
 //==============================================================================
 KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel& l)
-    : proc (p), lnf (l), chain (p), creative (p), chainBypass (p.apvts, pid::chainOn), creativeBypass (p.apvts, pid::creativeOn), fist (p),
+    : proc (p), lnf (l), chain (p), creative (p), harmony (p), chainBypass (p.apvts, pid::chainOn), creativeBypass (p.apvts, pid::creativeOn),
+      harmonyBypass (p.apvts, pid::harmonyOn), fist (p),
       output (p.apvts, pid::output, "OUTPUT")
 {
     logo = kmLogo();
-    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &pageChain, &pageCreative, &chainBypass, &creativeBypass, &fist, &themeBtn, &output, &presetBox, &prev, &next, &save })
+    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &harmony, &pageChain, &pageCreative, &pageHarmony, &chainBypass, &creativeBypass, &harmonyBypass, &fist, &themeBtn, &output, &presetBox, &prev, &next, &save })
         addAndMakeVisible (c);
-    pageChain.getProperties().set ("iconPad", 22); pageCreative.getProperties().set ("iconPad", 22);
+    pageChain.getProperties().set ("iconPad", 22); pageCreative.getProperties().set ("iconPad", 22); pageHarmony.getProperties().set ("iconPad", 22);
+    harmonyBypass.setTooltip ("HARMONY komplett an/aus (Bypass)");
+    pageHarmony.onClick = [this] { showPage (2); };
     chainBypass.setTooltip ("VOCAL CHAIN komplett an/aus (Bypass)");
     creativeBypass.setTooltip ("CREATIVE komplett an/aus (Bypass)");
     pageChain.onClick = [this] { showPage (0); };
@@ -1160,11 +1163,12 @@ KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel&
 
 void KMVocalPushEditor::Content::showPage (int i)
 {
-    chain.setVisible (i == 0); creative.setVisible (i == 1);
+    chain.setVisible (i == 0); creative.setVisible (i == 1); harmony.setVisible (i == 2);
     pageChain.setToggleState (i == 0, dontSendNotification);
     pageCreative.setToggleState (i == 1, dontSendNotification);
-    chainBypass.getProperties().set ("onActive", i == 0); creativeBypass.getProperties().set ("onActive", i == 1);
-    chainBypass.repaint(); creativeBypass.repaint();
+    pageHarmony.setToggleState (i == 2, dontSendNotification);
+    chainBypass.getProperties().set ("onActive", i == 0); creativeBypass.getProperties().set ("onActive", i == 1); harmonyBypass.getProperties().set ("onActive", i == 2);
+    chainBypass.repaint(); creativeBypass.repaint(); harmonyBypass.repaint();
 }
 
 void KMVocalPushEditor::Content::toggleTheme()
@@ -1187,26 +1191,28 @@ void KMVocalPushEditor::Content::resized()
 {
     chain.setBounds (getLocalBounds());
     creative.setBounds (getLocalBounds());
-    // Header: Presets und Output nur so weit nach links, wie die Bypass-Knöpfe Platz brauchen
-    constexpr int shift = 56;
-    auto bar = Rectangle<int> (getWidth() / 2 - 200 - shift, 16, 400, 28);
+    harmony.setBounds (getLocalBounds());
+    // Header (von rechts): Theme | HARMONY | CREATIVE | VOCAL CHAIN | OUTPUT | Presets
+    themeBtn.setBounds (getWidth() - 46, 16, 28, 28);
+    pageHarmony.setBounds (getWidth() - 170, 16, 120, 28);
+    pageCreative.setBounds (pageHarmony.getX() - 124, 16, 120, 28);
+    pageChain.setBounds (pageCreative.getX() - 134, 16, 130, 28);
+    output.setBounds (pageChain.getX() - 216, 16, 204, 28);
+    auto bar = Rectangle<int> (output.getX() - 392, 16, 380, 28);
     prev.setBounds (bar.removeFromLeft (30));
     save.setBounds (bar.removeFromRight (58)); bar.removeFromRight (6);
     next.setBounds (bar.removeFromRight (30));
     presetBox.setBounds (bar.reduced (6, 0));
-    themeBtn.setBounds (getWidth() - 46, 16, 28, 28);
-    output.setBounds (getWidth() / 2 + 212 - shift, 16, 236, 28);
-    pageCreative.setBounds (getWidth() - 170, 16, 120, 28);
-    pageChain.setBounds (getWidth() - 304, 16, 130, 28);
     // kleiner runder Bypass rechts im jeweiligen Seiten-Button
     chainBypass.setBounds (pageChain.getRight() - 24, pageChain.getY() + 5, 18, 18);
+    creativeBypass.setBounds (pageCreative.getRight() - 24, pageCreative.getY() + 5, 18, 18);
+    harmonyBypass.setBounds (pageHarmony.getRight() - 24, pageHarmony.getY() + 5, 18, 18);
     {   // Faust direkt rechts neben dem Schriftzug VOCAL PUSH
         GlyphArrangement ga; ga.addLineOfText (font (24.0f), "VOCAL PUSH", 0, 0);
         Path tp; ga.createPath (tp);
         const int x = 136 + (int) std::ceil (tp.getBounds().getWidth()) + 8;
         fist.setBounds (x, 13, 30, 30);
     }
-    creativeBypass.setBounds (pageCreative.getRight() - 24, pageCreative.getY() + 5, 18, 18);
 }
 
 void KMVocalPushEditor::Content::tick()
@@ -1214,6 +1220,7 @@ void KMVocalPushEditor::Content::tick()
     phase += 1.0f;
     if (chain.isVisible()) chain.tick (phase);
     if (creative.isVisible()) creative.tick (phase);
+    harmony.tick (phase);
     fist.tick (phase);
 }
 
@@ -1324,3 +1331,400 @@ void KMVocalPushEditor::resized()
 }
 
 void KMVocalPushEditor::timerCallback() { content.tick(); }
+
+//==============================================================================
+// HARMONY
+//==============================================================================
+static const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+static void setParamGesture (KMVocalPushProcessor& p, const String& id, float value)
+{
+    if (auto* prm = p.apvts.getParameter (id))
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+        prm->endChangeGesture();
+    }
+}
+static String displayName (const String& n)
+{
+    // "female1" -> "Female 1"
+    String s = n.replaceCharacter ('_', ' ');
+    int i = s.length(); while (i > 0 && CharacterFunctions::isDigit (s[i - 1])) --i;
+    if (i > 0 && i < s.length() && s[i - 1] != ' ') s = s.substring (0, i) + " " + s.substring (i);
+    return s.substring (0, 1).toUpperCase() + s.substring (1);
+}
+
+//------------------------------------------------------------------------------
+void HarmonyStage::update (const StringArray& n, float phase)
+{
+    names = n; ph = phase;
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        const float v = proc.harmony.status.level[(size_t) i].load();
+        lvl[(size_t) i] = jmax (v, lvl[(size_t) i] * 0.9f);
+    }
+    repaint();
+}
+
+float HarmonyStage::figureScale (int slot) const { return slot < KMVocalPushProcessor::kFemaleSlots ? 0.82f : 1.0f; }
+
+Point<float> HarmonyStage::figurePos (int slot) const
+{
+    const auto r = getLocalBounds().toFloat();
+    const float pan = param (proc, pid::hPan (slot)) / 100.0f;
+    const float x = r.getCentreX() + pan * (r.getWidth() * 0.5f - 60.0f);
+    // Frauen hinten (kleiner, höher), Männer vorne
+    const float y = slot < KMVocalPushProcessor::kFemaleSlots ? r.getY() + r.getHeight() * 0.56f : r.getY() + r.getHeight() * 0.80f;
+    return { x, y };
+}
+
+int HarmonyStage::hit (Point<float> p) const
+{
+    int best = -1; float bd = 1e9f;
+    for (int i = km::harmony::kSlots - 1; i >= 0; --i)
+    {
+        if (names[i].isEmpty() || param (proc, pid::hOn (i)) < 0.5f) continue;
+        const auto f = figurePos (i); const float sc = figureScale (i);
+        const Rectangle<float> box (f.x - 26 * sc, f.y - 92 * sc, 52 * sc, 104 * sc);
+        if (box.contains (p)) { const float d = std::abs (p.x - f.x); if (d < bd) { bd = d; best = i; } }
+    }
+    return best;
+}
+
+void HarmonyStage::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    // Bühne: dunkler Raum, Bühnenboden in Perspektive, Lichtkegel
+    g.setColour (col::screen); g.fillRoundedRectangle (r, 14.0f);
+    Graphics::ScopedSaveState ss (g);
+    Path clip; clip.addRoundedRectangle (r, 14.0f); g.reduceClipRegion (clip);
+    const float floorY = r.getY() + r.getHeight() * 0.42f;
+    Path floor;
+    floor.startNewSubPath (r.getX() + r.getWidth() * 0.12f, floorY);
+    floor.lineTo (r.getRight() - r.getWidth() * 0.12f, floorY);
+    floor.lineTo (r.getRight(), r.getBottom()); floor.lineTo (r.getX(), r.getBottom()); floor.closeSubPath();
+    g.setGradientFill (ColourGradient (Colour (0xff1a1510), 0, floorY, Colour (0xff2a1c10), 0, r.getBottom(), false));
+    g.fillPath (floor);
+    g.setColour (col::orange.withAlpha (0.25f));
+    for (int k = 1; k < 6; ++k)
+    {
+        const float t = k / 6.0f, yy = floorY + (r.getBottom() - floorY) * t * t;
+        g.drawHorizontalLine ((int) yy, r.getX(), r.getRight());
+    }
+    // Vorhang links/rechts
+    for (int side = 0; side < 2; ++side)
+    {
+        Rectangle<float> cur (side == 0 ? r.getX() : r.getRight() - 34, r.getY(), 34, r.getHeight());
+        g.setGradientFill (ColourGradient (Colour (0xff5a0a0a), cur.getX(), 0, Colour (0xff220404), cur.getRight(), 0, false));
+        g.fillRect (cur);
+        g.setColour (Colours::black.withAlpha (0.35f));
+        for (int k = 0; k < 4; ++k) g.drawVerticalLine ((int) (cur.getX() + 5 + k * 8), cur.getY(), cur.getBottom());
+    }
+    // Panorama-Skala
+    g.setColour (col::sDim); g.setFont (font (9.0f));
+    const float sx0 = r.getCentreX() - (r.getWidth() * 0.5f - 60.0f), sx1 = r.getCentreX() + (r.getWidth() * 0.5f - 60.0f);
+    g.drawText ("L", Rectangle<float> (sx0 - 10, r.getBottom() - 18, 20, 14), Justification::centred);
+    g.drawText ("C", Rectangle<float> (r.getCentreX() - 10, r.getBottom() - 18, 20, 14), Justification::centred);
+    g.drawText ("R", Rectangle<float> (sx1 - 10, r.getBottom() - 18, 20, 14), Justification::centred);
+
+    bool any = false;
+    // erst hinten (Frauen), dann vorne (Männer)
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        if (names[i].isEmpty() || param (proc, pid::hOn (i)) < 0.5f) continue;
+        any = true;
+        const auto f = figurePos (i); const float sc = figureScale (i);
+        const bool fem = i < KMVocalPushProcessor::kFemaleSlots;
+        const float lv = jlimit (0.0f, 1.0f, lvl[(size_t) i] * 4.0f);
+        const Colour c = fem ? col::gold : col::orange;
+        // Lichtkegel (pulsiert mit dem Gesang)
+        Path cone;
+        cone.startNewSubPath (f.x - 8, r.getY()); cone.lineTo (f.x + 8, r.getY());
+        cone.lineTo (f.x + 44 * sc, f.y + 10 * sc); cone.lineTo (f.x - 44 * sc, f.y + 10 * sc); cone.closeSubPath();
+        g.setGradientFill (ColourGradient (c.withAlpha (0.05f + 0.22f * lv), f.x, r.getY(), c.withAlpha (0.0f), f.x, f.y + 10, false));
+        g.fillPath (cone);
+        g.setColour (c.withAlpha (0.12f + 0.25f * lv));
+        g.fillEllipse (f.x - 40 * sc, f.y + 2 * sc, 80 * sc, 14 * sc);
+        // Figur: Kopf, Körper, Mikrofon
+        const float bob = std::sin (ph * 0.12f + i) * 1.2f * lv;
+        const Colour body = i == selected ? Colours::white : c;
+        g.setColour (Colours::black.withAlpha (0.5f));
+        g.fillEllipse (f.x - 18 * sc, f.y + 3 * sc, 36 * sc, 8 * sc);
+        Path b;
+        if (fem)
+        {   // Kleid
+            b.startNewSubPath (f.x - 9 * sc, f.y - 58 * sc + bob); b.lineTo (f.x + 9 * sc, f.y - 58 * sc + bob);
+            b.lineTo (f.x + 20 * sc, f.y); b.lineTo (f.x - 20 * sc, f.y); b.closeSubPath();
+        }
+        else
+        {
+            b.addRoundedRectangle (f.x - 13 * sc, f.y - 60 * sc + bob, 26 * sc, 40 * sc, 6 * sc);
+            b.addRoundedRectangle (f.x - 11 * sc, f.y - 24 * sc + bob, 9 * sc, 24 * sc - bob, 3 * sc);
+            b.addRoundedRectangle (f.x + 2 * sc, f.y - 24 * sc + bob, 9 * sc, 24 * sc - bob, 3 * sc);
+        }
+        g.setGradientFill (ColourGradient (body, f.x, f.y - 60 * sc, body.darker (0.6f), f.x, f.y, false));
+        g.fillPath (b);
+        g.setColour (body);
+        g.fillEllipse (f.x - 10 * sc, f.y - 82 * sc + bob, 20 * sc, 20 * sc);
+        if (fem) { g.setColour (body.darker (0.5f)); g.fillEllipse (f.x - 12 * sc, f.y - 84 * sc + bob, 24 * sc, 12 * sc); }
+        // Mikrofon
+        g.setColour (Colour (0xff9aa0ad));
+        g.drawLine (f.x + 16 * sc, f.y, f.x + 16 * sc, f.y - 64 * sc, 1.6f);
+        g.fillEllipse (f.x + 11 * sc, f.y - 72 * sc, 10 * sc, 10 * sc);
+        // Name
+        g.setColour (i == selected ? Colours::white : col::sText); g.setFont (font (10.0f));
+        g.drawText (displayName (names[i]), Rectangle<float> (f.x - 50, f.y + 14 * sc, 100, 13), Justification::centred);
+        const float pan = param (proc, pid::hPan (i));
+        g.setColour (col::sDim); g.setFont (font (8.5f, false));
+        g.drawText (std::abs (pan) < 0.5f ? String ("C") : (pan < 0 ? "L" : "R") + String (roundToInt (std::abs (pan))),
+                    Rectangle<float> (f.x - 50, f.y + 26 * sc, 100, 11), Justification::centred);
+    }
+    if (! any)
+    {
+        g.setColour (col::sDim); g.setFont (font (12.0f, false));
+        g.drawFittedText (String::fromUTF8 ("Die Bühne ist leer – unten Stimmen anklicken.\nAuf der Bühne nach links/rechts ziehen = Position im Stereobild."),
+                          getLocalBounds().reduced (60, 40), Justification::centred, 3);
+    }
+}
+
+void HarmonyStage::mouseDown (const MouseEvent& e)
+{
+    dragging = hit (e.position);
+    if (dragging >= 0)
+    {
+        selected = dragging;
+        if (onSelect) onSelect (dragging);
+        if (auto* p = proc.apvts.getParameter (pid::hPan (dragging))) p->beginChangeGesture();
+    }
+}
+void HarmonyStage::mouseDrag (const MouseEvent& e)
+{
+    if (dragging < 0) return;
+    const auto r = getLocalBounds().toFloat();
+    const float pan = jlimit (-1.0f, 1.0f, (e.position.x - r.getCentreX()) / (r.getWidth() * 0.5f - 60.0f));
+    if (auto* p = proc.apvts.getParameter (pid::hPan (dragging))) p->setValueNotifyingHost (p->convertTo0to1 (std::round (pan * 100.0f)));
+    repaint();
+}
+void HarmonyStage::mouseUp (const MouseEvent&)
+{
+    if (dragging >= 0) if (auto* p = proc.apvts.getParameter (pid::hPan (dragging))) p->endChangeGesture();
+    dragging = -1;
+}
+void HarmonyStage::mouseDoubleClick (const MouseEvent& e)
+{
+    const int h = hit (e.position);
+    if (h >= 0) setParamGesture (proc, pid::hPan (h), 0.0f);
+}
+
+//------------------------------------------------------------------------------
+VoiceTile::VoiceTile (KMVocalPushProcessor& p, int s)
+    : slot (s), proc (p), level (p.apvts, pid::hLvl (s), "LEVEL"), octave (p.apvts, pid::hOct (s), choices::hOctave),
+      interval (p.apvts, pid::hInt (s), choices::hInterval)
+{
+    addAndMakeVisible (level); addAndMakeVisible (octave); addAndMakeVisible (interval);
+    octave.setTooltip ("Oktave der Stimme (ohne Sidechain und bei MIDI)");
+    interval.setTooltip (String::fromUTF8 ("Intervall zur Leadstimme – nur mit Beat im Sidechain (passend zur erkannten Tonart)"));
+    interval.setJustificationType (Justification::centred);
+}
+
+void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel)
+{
+    const bool changedName = n != name;
+    name = n; mode = m; note = nt; selected = sel;
+    meter = jmax (jlimit (0.0f, 1.0f, lv * 4.0f), meter * 0.88f);
+    const bool on = param (proc, pid::hOn (slot)) > 0.5f;
+    const bool has = name.isNotEmpty();
+    level.setEnabled (has); octave.setEnabled (has); interval.setEnabled (has);
+    const float a = ! has ? 0.25f : (on ? 1.0f : 0.5f);
+    level.setAlpha (a);
+    octave.setAlpha (has && mode != km::harmony::modeBeat ? a : 0.2f);
+    interval.setAlpha (has && mode == km::harmony::modeBeat ? a : 0.2f);
+    if (changedName) resized();
+    repaint();
+}
+
+void VoiceTile::paint (Graphics& g)
+{
+    const auto& t = th();
+    auto r = getLocalBounds().toFloat().reduced (2.0f);
+    const bool on = param (proc, pid::hOn (slot)) > 0.5f && name.isNotEmpty();
+    const bool fem = slot < KMVocalPushProcessor::kFemaleSlots;
+    const Colour c = fem ? col::gold : col::orange;
+    g.setColour (on ? c.withAlpha (0.12f) : t.well); g.fillRoundedRectangle (r, 10.0f);
+    g.setColour (selected ? Colours::white.withAlpha (0.8f) : (on ? c : t.wellBorder)); g.drawRoundedRectangle (r, 10.0f, selected ? 1.6f : 1.0f);
+    // Kopfzeile: LED + Name (klicken = an/aus)
+    auto head = r.removeFromTop (22).reduced (7, 0);
+    auto led = head.removeFromLeft (10).withSizeKeepingCentre (9, 9);
+    g.setColour (on ? c : t.dim.withAlpha (0.4f)); g.fillEllipse (led);
+    if (on) { g.setColour (c.withAlpha (0.3f)); g.drawEllipse (led.expanded (2.0f), 1.5f); }
+    head.removeFromLeft (5);
+    g.setColour (name.isEmpty() ? t.dim.withAlpha (0.5f) : t.text); g.setFont (font (10.0f));
+    g.drawFittedText (name.isEmpty() ? String::fromUTF8 ("– frei –") : displayName (name), head.toNearestInt(), Justification::centredLeft, 1, 0.7f);
+    // Pegelanzeige unten
+    auto mr = getLocalBounds().toFloat().reduced (9.0f, 0).removeFromBottom (8).withTrimmedBottom (4);
+    g.setColour (Colours::white.withAlpha (0.06f)); g.fillRoundedRectangle (mr, 2.0f);
+    if (on) { g.setColour (c); g.fillRoundedRectangle (mr.withWidth (mr.getWidth() * meter), 2.0f); }
+    if (on && note >= 0)
+    {
+        g.setColour (t.dim); g.setFont (font (8.5f, false));
+        g.drawText (String (kNoteNames[note % 12]) + String (note / 12 - 1), Rectangle<float> (r.getX(), mr.getY() - 13, r.getWidth() - 6, 11), Justification::centredRight);
+    }
+}
+
+void VoiceTile::resized()
+{
+    auto r = getLocalBounds().reduced (7, 0);
+    r.removeFromTop (24);
+    level.setBounds (r.removeFromTop (28)); r.removeFromTop (4);
+    octave.setBounds (r.removeFromTop (20)); r.removeFromTop (4);
+    interval.setBounds (r.removeFromTop (22));
+}
+
+void VoiceTile::mouseUp (const MouseEvent& e)
+{
+    if (name.isEmpty() || e.y > 24) { if (onSelect && name.isNotEmpty()) onSelect (slot); return; }
+    setParamGesture (proc, pid::hOn (slot), param (proc, pid::hOn (slot)) > 0.5f ? 0.0f : 1.0f);
+    if (onSelect) onSelect (slot);
+}
+
+//------------------------------------------------------------------------------
+HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
+    : proc (p), master (p.apvts, pid::hMaster, "HARMONY LEVEL"), pitchHum (p.apvts, pid::hPitchHum, "PITCH HUMANIZE"),
+      timeHum (p.apvts, pid::hTimeHum, "TIMING HUMANIZE"), stage (p)
+{
+    for (auto* c : std::initializer_list<Component*> { &folderBtn, &master, &pitchHum, &timeHum, &modeScreen, &stage }) addAndMakeVisible (c);
+    folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER WÄHLEN"));
+    folderBtn.onClick = [this] { chooseFolder(); };
+    master.setTooltip (String::fromUTF8 ("Gesamtlautstärke aller Harmonie-Stimmen"));
+    pitchHum.setTooltip (String::fromUTF8 ("Wie menschlich die Tonhöhe ist: mehr = leicht wandernde Intonation pro Stimme, Schleifer der Lead werden abgeschwächt übernommen"));
+    timeHum.setTooltip (String::fromUTF8 ("Wie menschlich das Timing ist: mehr = jede Stimme setzt pro Phrase etwas anders ein (wechselt immer wieder)"));
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        auto* t = tiles.add (new VoiceTile (p, i));
+        t->onSelect = [this] (int s) { select (s); };
+        addAndMakeVisible (t);
+    }
+    stage.onSelect = [this] (int s) { select (s); };
+    stage.setTooltip (String::fromUTF8 ("Sänger nach links/rechts ziehen = Position im Stereobild · Doppelklick = Mitte"));
+    modeScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
+    {
+        auto line = [&] (const String& a, const String& b, Colour cb = col::sText)
+        {
+            auto row = r.removeFromTop (17);
+            screenText (g, row, a, Justification::centredLeft, 9.5f);
+            g.setColour (cb); g.setFont (font (11.0f)); g.drawText (b, row, Justification::centredRight);
+        };
+        const char* modes[3] = { "OKTAVE", "BEAT · TONART", "MIDI · AKKORDE" };
+        line ("MODUS", modes[jlimit (0, 2, mode)], col::gold);
+        if (mode == km::harmony::modeBeat) line ("TONART", String (kNoteNames[keyTonic]) + (keyMinor ? "-Moll" : "-Dur"));
+        else line ("SIDECHAIN", mode == km::harmony::modeMidi ? "MIDI" : "-");
+        line ("AKKORD", chordRoot >= 0 && mode != km::harmony::modeLead ? String (kNoteNames[chordRoot]) + (chordMinor ? "m" : "") : String ("-"));
+        line ("STIMMEN", String (loaded) + " geladen");
+        auto bar = r.removeFromTop (17);
+        screenText (g, bar, "CPU", Justification::centredLeft, 9.5f);
+        drawBar (g, bar.withTrimmedLeft (40).withSizeKeepingCentre (bar.getWidth() - 40, 6), jlimit (0.0f, 1.0f, cpu));
+        r.removeFromTop (4);
+        if (errText.isNotEmpty() || overload)
+        {
+            g.setColour (Colour (0xffff6a50)); g.setFont (font (9.5f, false));
+            g.drawFittedText (overload ? String::fromUTF8 ("Rechner kommt nicht hinterher – weniger Stimmen aktivieren") : errText, r.toNearestInt(), Justification::topLeft, 4, 0.85f);
+        }
+        else
+        {
+            g.setColour (col::sDim); g.setFont (font (9.0f, false));
+            g.drawFittedText (String::fromUTF8 ("Ohne Sidechain: Oktave pro Stimme.\nBeat in den Sidechain: Terz/Quinte passend zur Tonart.\nMIDI-Akkorde: werden auf die Stimmen verteilt."),
+                              r.toNearestInt(), Justification::topLeft, 5, 0.85f);
+        }
+    };
+}
+
+void HarmonyPage::select (int s)
+{
+    stage.selected = s;
+}
+
+void HarmonyPage::chooseFolder()
+{
+    auto start = proc.getHarmonyFolder();
+    if (! start.isDirectory()) start = KMVocalPushProcessor::defaultHarmonyFolder();
+    if (! start.isDirectory()) start = File::getSpecialLocation (File::userDocumentsDirectory);
+    chooser = std::make_unique<FileChooser> (String::fromUTF8 ("Ordner mit den Stimmen (contentvec.onnx + female1.onnx …) wählen"), start);
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc)
+    {
+        const auto dir = fc.getResult();
+        if (dir.isDirectory()) { proc.setHarmonyFolder (dir); slowTick = 0; cache.invalidate(); repaint(); }
+    });
+}
+
+void HarmonyPage::renderStatic (Graphics& g)
+{
+    const auto& t = th();
+    drawBackground (g, getLocalBounds().toFloat());
+    drawHeader (g, kmLogo(), getWidth(), getHeight());
+    drawSectionLabel (g, Rectangle<float> (0, 70, (float) getWidth(), 16), "HARMONY ENGINE  ·  KI-STIMMEN");
+    drawGlassCard (g, leftCard.toFloat(), "01", "", 18.0f);
+    drawGlassCard (g, stageCard.toFloat(), "02", "", 18.0f);
+    drawGlassCard (g, tilesCard.toFloat(), "03", "", 18.0f);
+    g.setColour (t.text); g.setFont (font (11.0f));
+    g.drawText ("STIMMEN & STEUERUNG", leftCard.getX() + 44, leftCard.getY() + 12, leftCard.getWidth() - 60, 18, Justification::centredLeft);
+    g.drawText (String::fromUTF8 ("BÜHNE  ·  STEREOBILD"), stageCard.getX() + 44, stageCard.getY() + 12, 300, 18, Justification::centredLeft);
+    g.drawText ("STIMMEN", tilesCard.getX() + 44, tilesCard.getY() + 12, 300, 18, Justification::centredLeft);
+    g.setColour (t.dim); g.setFont (font (9.0f));
+    g.drawText ("SÄNGERINNEN", tilesCard.getX() + 16, tilesCard.getY() + 36, 200, 12, Justification::centredLeft);
+    g.drawText (String::fromUTF8 ("SÄNGER"), tilesCard.getX() + 16, tiles[KMVocalPushProcessor::kFemaleSlots]->getY() - 14, 200, 12, Justification::centredLeft);
+    g.setFont (font (9.0f, false));
+    g.drawFittedText (folderText, Rectangle<int> (leftCard.getX() + 14, folderBtn.getBottom() + 4, leftCard.getWidth() - 28, 26), Justification::centredLeft, 2, 0.8f);
+}
+
+void HarmonyPage::paint (Graphics& g) { cache.draw (g, *this, [this] (Graphics& ig) { renderStatic (ig); }); }
+
+void HarmonyPage::resized()
+{
+    cache.invalidate();
+    const int top = 96, bottom = getHeight() - 30;
+    leftCard = { 16, top, 300, bottom - top };
+    stageCard = { 326, top, getWidth() - 326 - 16, 300 };
+    tilesCard = { 326, stageCard.getBottom() + 10, stageCard.getWidth(), bottom - stageCard.getBottom() - 10 };
+    folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28, 28);
+    auto fr = Rectangle<int> (leftCard.getX() + 10, folderBtn.getBottom() + 36, leftCard.getWidth() - 20, 250);
+    const int fw = fr.getWidth() / 3;
+    master.setBounds (fr.removeFromLeft (fw)); pitchHum.setBounds (fr.removeFromLeft (fw)); timeHum.setBounds (fr);
+    modeScreen.setBounds (leftCard.getX() + 12, master.getBottom() + 10, leftCard.getWidth() - 24, leftCard.getBottom() - master.getBottom() - 22);
+    stage.setBounds (stageCard.reduced (12).withTrimmedTop (26));
+    // Kacheln: oben 9 Frauen, unten 11 Männer (gleiche Kachelbreite)
+    auto area = tilesCard.reduced (12).withTrimmedTop (38);
+    const int rowH = (area.getHeight() - 16) / 2;
+    const int cols = km::harmony::kSlots - KMVocalPushProcessor::kFemaleSlots;
+    const int tw = area.getWidth() / cols;
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        const bool fem = i < KMVocalPushProcessor::kFemaleSlots;
+        const int col = fem ? i : i - KMVocalPushProcessor::kFemaleSlots;
+        const int y = fem ? area.getY() : area.getY() + rowH + 16;
+        tiles[i]->setBounds (area.getX() + col * tw, y, tw - 4, rowH);
+    }
+}
+
+void HarmonyPage::tick (float phase)
+{
+    auto& st = proc.harmony.status;
+    if (slowTick-- <= 0)
+    {
+        slowTick = 15;
+        names = proc.harmonySlotNames();
+        const auto dir = proc.getHarmonyFolder();
+        const String ft = dir.isDirectory() ? dir.getFullPathName() : String::fromUTF8 ("Noch kein Ordner – bitte wählen");
+        if (ft != folderText) { folderText = ft; cache.invalidate(); repaint(); }
+        errText = proc.harmonyError();
+    }
+    if (! isVisible()) return;
+    mode = st.mode.load(); keyTonic = st.keyTonic.load(); keyMinor = st.keyMinor.load();
+    chordRoot = st.chordRoot.load(); chordMinor = st.chordMinor.load(); loaded = st.loadedVoices.load();
+    overload = st.overload.load(); active = proc.harmony.isActive();
+    cpu = cpu * 0.8f + st.cpu.load() * 0.2f;
+    modeScreen.repaint();
+    stage.update (names, phase);
+    for (auto* t : tiles)
+        t->setVoice (t->slot < names.size() ? names[t->slot] : String(), mode, st.level[(size_t) t->slot].load(),
+                     active ? st.note[(size_t) t->slot].load() : -1, stage.selected == t->slot);
+}

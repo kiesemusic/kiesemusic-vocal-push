@@ -34,6 +34,10 @@ jobs:
           mkdir -p out
           cp -r "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
           cp "build/KMVocalPush_artefacts/Release/Standalone/KieseMusic Vocal Push.exe" out/ || true
+          # ONNX Runtime für die Harmony Engine neben das Plugin legen (eigener Name, damit keine fremde Version greift)
+          ORT=$(ls build/ort/*/lib/onnxruntime.dll | head -1)
+          cp "$ORT" "out/KieseMusic Vocal Push.vst3/Contents/x86_64-win/kmonnxruntime.dll"
+          cp "$ORT" "out/kmonnxruntime.dll"
 
       - name: Collect + Ad-hoc-Signatur (macOS)
         if: runner.os == 'macOS'
@@ -42,6 +46,13 @@ jobs:
           cp -R "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
           cp -R "build/KMVocalPush_artefacts/Release/AU/KieseMusic Vocal Push.component" out/
           cp -R "build/KMVocalPush_artefacts/Release/Standalone/KieseMusic Vocal Push.app" out/ || true
+          ORT=$(ls build/ort/*/lib/libonnxruntime.*.dylib | head -1)
+          for b in "out/KieseMusic Vocal Push.vst3" "out/KieseMusic Vocal Push.component" "out/KieseMusic Vocal Push.app"; do
+            [ -d "$b" ] || continue
+            mkdir -p "$b/Contents/Frameworks"
+            cp "$ORT" "$b/Contents/Frameworks/libkmonnxruntime.dylib"
+            codesign --force -s - "$b/Contents/Frameworks/libkmonnxruntime.dylib"
+          done
           for f in out/*; do codesign --force --deep -s - "$f"; done
 
       - uses: actions/upload-artifact@v4
