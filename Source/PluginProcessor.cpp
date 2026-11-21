@@ -26,6 +26,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
         String err; auto m = kmort::loadContent (cf, err);
         if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = err.isNotEmpty() ? err : String ("contentvec.onnx fehlt"); }
         else { const ScopedLock sl (harmonyLock); harmonyErr.clear(); }
+        harmonyLog (m ? "contentvec geladen: " + cf.getFullPathName() : "FEHLER contentvec: " + err);
         return m;
     };
     harmony.loadVoice = [this] (int slot) -> std::shared_ptr<km::VoiceModel>
@@ -35,6 +36,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
         if (name.isEmpty() || ! vf.existsAsFile()) return nullptr;
         String err; auto m = kmort::loadVoice (vf, err);
         if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = name + ": " + err; }
+        harmonyLog (m ? "Stimme geladen: " + vf.getFullPathName() : "FEHLER " + name + ": " + err);
         return m;
     };
     rescanHarmony();
@@ -506,6 +508,16 @@ Array<File> KMVocalPushProcessor::harmonyFolderCandidates()
     }
     c.addIfNotAlreadyThere (home.getChildFile ("Downloads"));   // falls die Dateien einfach im Download-Ordner liegen
     return c;
+}
+
+void KMVocalPushProcessor::harmonyLog (const String& line)
+{
+    // kleine Protokolldatei im Stimmen-Ordner (hilft bei der Fehlersuche)
+    File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
+    if (! dir.isDirectory()) return;
+    auto f = dir.getChildFile ("KieseMusic_Harmony_Protokoll.txt");
+    if (f.getSize() > 200000) f.deleteFile();
+    f.appendText (Time::getCurrentTime().toString (true, true) + "  " + line + "\r\n");
 }
 
 void KMVocalPushProcessor::rescanHarmony()

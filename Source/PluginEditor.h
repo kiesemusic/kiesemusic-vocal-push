@@ -247,7 +247,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::StringArray names;
     juce::String folderText, errText;
-    int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0; bool keyMinor = false, chordMinor = false, overload = false, active = false;
+    int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0; bool keyMinor = false, chordMinor = false, overload = false, active = false, loading = false;
     float cpu = 0;
     int slowTick = 0, rescanCount = 0;
 };

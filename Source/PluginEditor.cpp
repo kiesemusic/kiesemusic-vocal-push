@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v10.1 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v10.2 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1624,15 +1624,20 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         if (mode == km::harmony::modeBeat) line ("TONART", String (kNoteNames[keyTonic]) + (keyMinor ? "-Moll" : "-Dur"));
         else line ("SIDECHAIN", mode == km::harmony::modeMidi ? "MIDI" : "-");
         line ("AKKORD", chordRoot >= 0 && mode != km::harmony::modeLead ? String (kNoteNames[chordRoot]) + (chordMinor ? "m" : "") : String ("-"));
-        line ("STIMMEN", String (loaded) + " geladen");
+        line ("STIMMEN", loading ? String::fromUTF8 ("lädt …") : String (loaded) + " geladen", loading ? col::gold : col::sText);
         auto bar = r.removeFromTop (17);
         screenText (g, bar, "CPU", Justification::centredLeft, 9.5f);
         drawBar (g, bar.withTrimmedLeft (40).withSizeKeepingCentre (bar.getWidth() - 40, 6), jlimit (0.0f, 1.0f, cpu));
         r.removeFromTop (4);
-        if (errText.isNotEmpty() || overload)
+        if (loading)
         {
-            g.setColour (Colour (0xffff6a50)); g.setFont (font (9.5f, false));
-            g.drawFittedText (overload ? String::fromUTF8 ("Rechner kommt nicht hinterher – weniger Stimmen aktivieren") : errText, r.toNearestInt(), Justification::topLeft, 4, 0.85f);
+            g.setColour (col::gold); g.setFont (font (9.5f, false));
+            g.drawFittedText (String::fromUTF8 ("KI-Stimmen werden geladen – das dauert beim ersten Mal 10–30 Sekunden …"), r.toNearestInt(), Justification::topLeft, 4, 0.85f);
+        }
+        else if (errText.isNotEmpty() || overload)
+        {
+            g.setColour (Colour (0xffff6a50)); g.setFont (font (9.0f, false));
+            g.drawFittedText (errText.isNotEmpty() ? errText : String::fromUTF8 ("Rechner kommt nicht hinterher – weniger Stimmen aktivieren"), r.toNearestInt(), Justification::topLeft, 8, 0.8f);
         }
         else
         {
@@ -1732,11 +1737,12 @@ void HarmonyPage::tick (float phase)
     if (! isVisible()) return;
     mode = st.mode.load(); keyTonic = st.keyTonic.load(); keyMinor = st.keyMinor.load();
     chordRoot = st.chordRoot.load(); chordMinor = st.chordMinor.load(); loaded = st.loadedVoices.load();
-    overload = st.overload.load(); active = proc.harmony.isActive();
+    overload = st.overload.load(); loading = st.loading.load(); active = proc.harmony.isActive();
+    if (active) errText = proc.harmonyError();
     cpu = cpu * 0.8f + st.cpu.load() * 0.2f;
     modeScreen.repaint();
     stage.update (names, phase);
     for (auto* t : tiles)
         t->setVoice (t->slot < names.size() ? names[t->slot] : String(), mode, st.level[(size_t) t->slot].load(),
-                     active ? st.note[(size_t) t->slot].load() : -1, stage.selected == t->slot);
+                     active && loaded > 0 ? st.note[(size_t) t->slot].load() : -1, stage.selected == t->slot);
 }

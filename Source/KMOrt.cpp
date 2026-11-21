@@ -1,3 +1,12 @@
+#ifdef _WIN32
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
+#endif
 #include "KMOrt.h"
 
 #if KM_HAS_ORT
@@ -157,7 +166,15 @@ bool ensureRuntime (juce::String& error)
     {
         if (! f.existsAsFile()) continue;
         auto* l = new juce::DynamicLibrary();
-        if (! l->open (f.getFullPathName())) { delete l; continue; }
+        if (! l->open (f.getFullPathName()))
+        {
+           #if JUCE_WINDOWS
+            initError = "kmonnxruntime.dll laesst sich nicht laden (Fehler " + juce::String ((int) GetLastError()) + ") - evtl. fehlt das Microsoft Visual C++ Redistributable";
+           #else
+            initError = "libkmonnxruntime laesst sich nicht laden";
+           #endif
+            delete l; continue;
+        }
         using GetBase = const OrtApiBase* (ORT_API_CALL*) (void);
         auto fn = (GetBase) l->getFunction ("OrtGetApiBase");
         if (fn == nullptr) { delete l; continue; }
@@ -168,7 +185,12 @@ bool ensureRuntime (juce::String& error)
         lib = l;
         return true;
     }
-    if (initError.isEmpty()) initError = "ONNX Runtime nicht gefunden (onnxruntime im Plugin-Ordner fehlt)";
+    if (initError.isEmpty())
+    {
+        juce::StringArray tried;
+        for (auto& f : candidates()) tried.add (f.getFullPathName() + (f.existsAsFile() ? " (vorhanden, laesst sich nicht laden)" : " (fehlt)"));
+        initError = "KI-Laufzeit (kmonnxruntime) nicht geladen. Gesucht: " + tried.joinIntoString (" | ");
+    }
     error = initError;
     return false;
 }

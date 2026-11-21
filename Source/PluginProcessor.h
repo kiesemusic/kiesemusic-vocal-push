@@ -125,7 +125,8 @@ public:
     static bool isFemaleVoiceName (const juce::String& n);
     static juce::String cleanVoiceName (const juce::String& raw);
     static juce::Array<juce::File> harmonyFolderCandidates();
-    void rescanHarmony();                                    // Ordner neu einlesen (sucht auch selbst in Dokumente/Desktop/Downloads)
+    void rescanHarmony();
+    void harmonyLog (const juce::String& line);                                    // Ordner neu einlesen (sucht auch selbst in Dokumente/Desktop/Downloads)
     km::HarmonyEngine harmony;
     void setHarmonyFolder (const juce::File& dir);          // Ordner mit contentvec.onnx + Stimmen
     juce::File getHarmonyFolder() const;

@@ -161,10 +161,11 @@ public:
     struct Status
     {
         std::atomic<int> mode { 0 }, keyTonic { 0 }, chordRoot { -1 }, loadedVoices { 0 };
-        std::atomic<bool> keyMinor { false }, chordMinor { false }, contentReady { false }, overload { false };
+        std::atomic<bool> keyMinor { false }, chordMinor { false }, contentReady { false }, overload { false }, loading { false };
         std::atomic<float> chunkMs { 0 }, cpu { 0 };
         std::array<std::atomic<float>, harmony::kSlots> level {};
         std::array<std::atomic<int>, harmony::kSlots> note {};
+        Status() { for (auto& n : note) n = -1; }
     };
 
     std::function<std::shared_ptr<ContentModel>()> loadContent;
@@ -268,7 +269,7 @@ public:
                 const long long pos = rp + (long long) std::lround (rt.offset + drift);
                 float v = 0.0f;
                 if (pos >= 0 && pos < ready) v = outRing[(size_t) s][(size_t) (pos % (long long) ringN)];
-                else if (pos >= ready && sp.on) under = true;
+                else if (pos >= ready && sp.on && status.contentReady.load() && status.loadedVoices.load() > 0 && ! status.loading.load()) under = true;
                 const double ang = (rt.pan * 0.5 + 0.5) * kPi * 0.5;
                 const double g = rt.lvl * p.master;
                 sl += v * g * std::cos (ang) * 1.4142; sr += v * g * std::sin (ang) * 1.4142;
@@ -329,13 +330,13 @@ private:
             if (! active) { continue; }
             Params p; { std::lock_guard<std::mutex> lk (paramMx); p = prm; }
             // Modelle laden / freigeben
-            if (! content && loadContent && std::chrono::steady_clock::now() > retryAt) { content = loadContent(); status.contentReady = content != nullptr; if (! content) retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3); }
+            if (! content && loadContent && std::chrono::steady_clock::now() > retryAt) { status.loading = true; content = loadContent(); status.contentReady = content != nullptr; if (! content) retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3); status.loading = false; }
             if (! content) continue;
             int loaded = 0;
             for (int s = 0; s < harmony::kSlots; ++s)
             {
                 auto& w = wk[(size_t) s];
-                if (p.slot[(size_t) s].on && ! w.model && loadVoice && std::chrono::steady_clock::now() > w.retryAt) { w.model = loadVoice (s); if (! w.model) w.retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3); }
+                if (p.slot[(size_t) s].on && ! w.model && loadVoice && std::chrono::steady_clock::now() > w.retryAt) { status.loading = true; w.model = loadVoice (s); status.loading = false; if (! w.model) w.retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3); }
                 if (! p.slot[(size_t) s].on && w.model) { w.model.reset(); w.tail.clear(); w.gain = -1; }
                 if (w.model) ++loaded;
             }
