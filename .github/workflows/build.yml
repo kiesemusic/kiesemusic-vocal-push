@@ -21,6 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: ONNX Runtime laden (Harmony Engine)
+        shell: bash
+        run: |
+          V=1.20.1
+          if [ "$RUNNER_OS" = "Windows" ]; then P=onnxruntime-win-x64-$V; A=$P.zip; else P=onnxruntime-osx-universal2-$V; A=$P.tgz; fi
+          mkdir -p build/ort
+          curl -fL --retry 3 -o "build/$A" "https://github.com/microsoft/onnxruntime/releases/download/v$V/$A"
+          cd build/ort && cmake -E tar xf "../$A"
+          ls -R . | head -40
+
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF
 
