@@ -9,6 +9,7 @@ namespace kmort
     // Lädt die Runtime einmal pro Prozess. Gibt false + Fehlermeldung zurück, wenn es nicht geht.
     bool ensureRuntime (juce::String& error);
     bool runtimeAvailable();
+    juce::String backendInfo();     // "GRAFIKKARTE" oder "CPU n Kerne"
 
     std::shared_ptr<km::ContentModel> loadContent (const juce::File& onnx, juce::String& error);
     std::shared_ptr<km::VoiceModel> loadVoice (const juce::File& onnx, juce::String& error);

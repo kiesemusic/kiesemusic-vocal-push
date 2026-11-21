@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v10.2 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v10.3 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1625,9 +1625,12 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         else line ("SIDECHAIN", mode == km::harmony::modeMidi ? "MIDI" : "-");
         line ("AKKORD", chordRoot >= 0 && mode != km::harmony::modeLead ? String (kNoteNames[chordRoot]) + (chordMinor ? "m" : "") : String ("-"));
         line ("STIMMEN", loading ? String::fromUTF8 ("lädt …") : String (loaded) + " geladen", loading ? col::gold : col::sText);
+        line ("RECHNET MIT", backend);
         auto bar = r.removeFromTop (17);
-        screenText (g, bar, "CPU", Justification::centredLeft, 9.5f);
-        drawBar (g, bar.withTrimmedLeft (40).withSizeKeepingCentre (bar.getWidth() - 40, 6), jlimit (0.0f, 1.0f, cpu));
+        screenText (g, bar, "AUSLASTUNG", Justification::centredLeft, 9.5f);
+        g.setColour (cpu > 0.95f ? Colour (0xffff6a50) : col::sText); g.setFont (font (10.0f));
+        g.drawText (loaded > 0 ? String (roundToInt (cpu * 100.0f)) + " %" : String ("-"), bar, Justification::centredRight);
+        drawBar (g, bar.withTrimmedLeft (78).withTrimmedRight (44).withSizeKeepingCentre (bar.getWidth() - 122, 6), jlimit (0.0f, 1.0f, cpu));
         r.removeFromTop (4);
         if (loading)
         {
@@ -1677,7 +1680,7 @@ void HarmonyPage::renderStatic (Graphics& g)
     const auto& t = th();
     drawBackground (g, getLocalBounds().toFloat());
     drawHeader (g, kmLogo(), getWidth(), getHeight());
-    drawSectionLabel (g, Rectangle<float> (0, 70, (float) getWidth(), 16), "HARMONY ENGINE  ·  KI-STIMMEN");
+    drawSectionLabel (g, Rectangle<float> (0, 70, (float) getWidth(), 16), String::fromUTF8 ("HARMONY ENGINE  ·  KI-STIMMEN"));
     drawGlassCard (g, leftCard.toFloat(), "01", "", 18.0f);
     drawGlassCard (g, stageCard.toFloat(), "02", "", 18.0f);
     drawGlassCard (g, tilesCard.toFloat(), "03", "", 18.0f);
@@ -1733,6 +1736,10 @@ void HarmonyPage::tick (float phase)
         const String ft = dir.isDirectory() ? dir.getFullPathName() : String::fromUTF8 ("Noch kein Ordner – bitte wählen");
         if (ft != folderText) { folderText = ft; cache.invalidate(); repaint(); }
         errText = proc.harmonyError();
+        backend = kmort::backendInfo();
+        if (loaded > 0 && ++logCount % 20 == 0)
+            proc.harmonyLog ("Auslastung " + String (roundToInt (cpu * 100.0f)) + " % mit " + String (loaded) + " Stimme(n), " + backend
+                             + ", Stueck " + String (roundToInt (proc.harmony.status.chunkMs.load())) + " ms");
     }
     if (! isVisible()) return;
     mode = st.mode.load(); keyTonic = st.keyTonic.load(); keyMinor = st.keyMinor.load();

@@ -18,8 +18,44 @@ namespace
 {
     const OrtApi* api = nullptr;
     OrtEnv* env = nullptr;
-    juce::DynamicLibrary* lib = nullptr;
+    void* libHandle = nullptr;
     std::mutex initMx;
+    // Grafikkarte (Windows: DirectML) – Funktion wird aus der Runtime geholt, wenn vorhanden
+    using AppendDml = OrtStatus* (ORT_API_CALL*) (OrtSessionOptions*, int);
+    AppendDml appendDml = nullptr;
+    std::atomic<bool> gpuInUse { false };
+    std::atomic<int> cpuThreads { 1 };
+    juce::String loadedFrom;
+
+    void* openLib (const juce::File& f, juce::String& err)
+    {
+       #if JUCE_WINDOWS
+        // abhängige DLLs (DirectML.dll) im selben Ordner suchen
+        HMODULE h = LoadLibraryExW (f.getFullPathName().toWideCharPointer(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (h == nullptr) err = f.getFileName() + " laesst sich nicht laden (Fehler " + juce::String ((int) GetLastError()) + ")";
+        return (void*) h;
+       #else
+        auto* l = new juce::DynamicLibrary();
+        if (! l->open (f.getFullPathName())) { delete l; err = f.getFileName() + " laesst sich nicht laden"; return nullptr; }
+        return (void*) l;
+       #endif
+    }
+    void* libFunction (void* h, const char* name)
+    {
+       #if JUCE_WINDOWS
+        return (void*) GetProcAddress ((HMODULE) h, name);
+       #else
+        return ((juce::DynamicLibrary*) h)->getFunction (name);
+       #endif
+    }
+    void closeLib (void* h)
+    {
+       #if JUCE_WINDOWS
+        FreeLibrary ((HMODULE) h);
+       #else
+        delete (juce::DynamicLibrary*) h;
+       #endif
+    }
     juce::String initError;
     bool tried = false;
 
@@ -37,7 +73,8 @@ namespace
         const auto bin = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
         auto dir = bin.isDirectory() ? bin : bin.getParentDirectory();
        #if JUCE_WINDOWS
-        c.add (dir.getChildFile ("kmonnxruntime.dll"));
+        c.add (dir.getChildFile ("kmonnxruntime.dll"));       // mit Grafikkarten-Unterstützung (DirectML)
+        c.add (dir.getChildFile ("kmonnxruntime_cpu.dll"));   // Rückfall: nur Prozessor
         c.add (dir.getChildFile ("onnxruntime.dll"));
        #elif JUCE_MAC
         // VST3/AU: …/Contents/MacOS/<binary>  -> Runtime liegt daneben oder unter Frameworks/Resources
@@ -59,25 +96,49 @@ namespace
             if (s) api->ReleaseSession (s);
             if (mem) api->ReleaseMemoryInfo (mem);
         }
-        bool open (const juce::File& f, juce::String& err)
+        OrtSessionOptions* makeOptions (bool gpu)
         {
             OrtSessionOptions* so = nullptr;
-            if (auto e = takeError (api->CreateSessionOptions (&so)); e.isNotEmpty()) { err = e; return false; }
-            const int threads = juce::jlimit (1, 4, juce::SystemStats::getNumCpus() / 2);
+            if (takeError (api->CreateSessionOptions (&so)).isNotEmpty()) return nullptr;
+            const int phys = juce::SystemStats::getNumPhysicalCpus() > 0 ? juce::SystemStats::getNumPhysicalCpus() : juce::SystemStats::getNumCpus() / 2;
+            const int threads = juce::jlimit (1, 8, phys);
+            cpuThreads = threads;
             api->SetIntraOpNumThreads (so, threads);
             api->SetInterOpNumThreads (so, 1);
+            api->AddSessionConfigEntry (so, "session.intra_op.allow_spinning", "0");   // DAW nicht ausbremsen
             api->SetSessionGraphOptimizationLevel (so, ORT_ENABLE_ALL);
-           #if JUCE_WINDOWS
-            const juce::String path = f.getFullPathName();
-            auto st = api->CreateSession (env, path.toWideCharPointer(), so, &s);
-           #else
-            auto st = api->CreateSession (env, f.getFullPathName().toRawUTF8(), so, &s);
-           #endif
-            api->ReleaseSessionOptions (so);
-            if (auto e = takeError (st); e.isNotEmpty()) { err = e; s = nullptr; return false; }
+            if (gpu)
+            {
+                api->DisableMemPattern (so);
+                api->SetSessionExecutionMode (so, ORT_SEQUENTIAL);
+                if (takeError (appendDml (so, 0)).isNotEmpty()) { api->ReleaseSessionOptions (so); return nullptr; }
+            }
+            return so;
+        }
+        bool open (const juce::File& f, juce::String& err)
+        {
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                const bool gpu = pass == 0;
+                if (gpu && appendDml == nullptr) continue;
+                OrtSessionOptions* so = makeOptions (gpu);
+                if (so == nullptr) continue;
+               #if JUCE_WINDOWS
+                const juce::String path = f.getFullPathName();
+                auto st = api->CreateSession (env, path.toWideCharPointer(), so, &s);
+               #else
+                auto st = api->CreateSession (env, f.getFullPathName().toRawUTF8(), so, &s);
+               #endif
+                api->ReleaseSessionOptions (so);
+                if (auto e = takeError (st); e.isNotEmpty()) { err = e; s = nullptr; continue; }
+                usesGpu = gpu; if (gpu) gpuInUse = true;
+                break;
+            }
+            if (s == nullptr) return false;
             if (auto e = takeError (api->CreateCpuMemoryInfo (OrtArenaAllocator, OrtMemTypeDefault, &mem)); e.isNotEmpty()) { err = e; return false; }
             return true;
         }
+        bool usesGpu = false;
         OrtValue* tensor (void* data, size_t bytes, const int64_t* shape, size_t dims, ONNXTensorElementDataType t)
         {
             OrtValue* v = nullptr;
@@ -162,37 +223,35 @@ bool ensureRuntime (juce::String& error)
     if (api != nullptr && env != nullptr) return true;
     if (tried) { error = initError; return false; }
     tried = true;
+    juce::StringArray problems;
     for (auto& f : candidates())
     {
         if (! f.existsAsFile()) continue;
-        auto* l = new juce::DynamicLibrary();
-        if (! l->open (f.getFullPathName()))
-        {
-           #if JUCE_WINDOWS
-            initError = "kmonnxruntime.dll laesst sich nicht laden (Fehler " + juce::String ((int) GetLastError()) + ") - evtl. fehlt das Microsoft Visual C++ Redistributable";
-           #else
-            initError = "libkmonnxruntime laesst sich nicht laden";
-           #endif
-            delete l; continue;
-        }
+        juce::String e;
+        void* h = openLib (f, e);
+        if (h == nullptr) { problems.add (e); continue; }
         using GetBase = const OrtApiBase* (ORT_API_CALL*) (void);
-        auto fn = (GetBase) l->getFunction ("OrtGetApiBase");
-        if (fn == nullptr) { delete l; continue; }
-        const OrtApiBase* base = fn();
+        auto fn = (GetBase) libFunction (h, "OrtGetApiBase");
+        const OrtApiBase* base = fn != nullptr ? fn() : nullptr;
         api = base != nullptr ? base->GetApi (ORT_API_VERSION) : nullptr;
-        if (api == nullptr) { initError = "ONNX Runtime zu alt"; delete l; continue; }
-        if (auto e = takeError (api->CreateEnv (ORT_LOGGING_LEVEL_ERROR, "kmvocalpush", &env)); e.isNotEmpty()) { initError = e; api = nullptr; delete l; continue; }
-        lib = l;
+        if (api == nullptr) { problems.add (f.getFileName() + ": zu alt"); closeLib (h); continue; }
+        if (auto er = takeError (api->CreateEnv (ORT_LOGGING_LEVEL_ERROR, "kmvocalpush", &env)); er.isNotEmpty()) { problems.add (er); api = nullptr; closeLib (h); continue; }
+        libHandle = h;
+        appendDml = (AppendDml) libFunction (h, "OrtSessionOptionsAppendExecutionProvider_DML");
+        loadedFrom = f.getFileName();
         return true;
     }
-    if (initError.isEmpty())
-    {
-        juce::StringArray tried;
-        for (auto& f : candidates()) tried.add (f.getFullPathName() + (f.existsAsFile() ? " (vorhanden, laesst sich nicht laden)" : " (fehlt)"));
-        initError = "KI-Laufzeit (kmonnxruntime) nicht geladen. Gesucht: " + tried.joinIntoString (" | ");
-    }
+    juce::StringArray tried2;
+    for (auto& f : candidates()) tried2.add (f.getFullPathName() + (f.existsAsFile() ? "" : " (fehlt)"));
+    initError = "KI-Laufzeit nicht geladen. " + problems.joinIntoString ("; ") + " Gesucht: " + tried2.joinIntoString (" | ");
     error = initError;
     return false;
+}
+
+juce::String backendInfo()
+{
+    if (api == nullptr) return "-";
+    return gpuInUse ? juce::String ("GRAFIKKARTE") : "CPU " + juce::String (cpuThreads.load()) + " Kerne";
 }
 
 bool runtimeAvailable() { return api != nullptr && env != nullptr; }
@@ -217,6 +276,7 @@ std::shared_ptr<km::VoiceModel> loadVoice (const juce::File& onnx, juce::String&
 #else
 namespace kmort
 {
+juce::String backendInfo() { return "-"; }
 bool ensureRuntime (juce::String& error) { error = "Dieses Plugin wurde ohne ONNX Runtime gebaut"; return false; }
 bool runtimeAvailable() { return false; }
 std::shared_ptr<km::ContentModel> loadContent (const juce::File&, juce::String& e) { ensureRuntime (e); return nullptr; }

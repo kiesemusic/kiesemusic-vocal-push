@@ -36,7 +36,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
         if (name.isEmpty() || ! vf.existsAsFile()) return nullptr;
         String err; auto m = kmort::loadVoice (vf, err);
         if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = name + ": " + err; }
-        harmonyLog (m ? "Stimme geladen: " + vf.getFullPathName() : "FEHLER " + name + ": " + err);
+        harmonyLog (m ? "Stimme geladen: " + vf.getFullPathName() + " (rechnet mit: " + kmort::backendInfo() + ")" : "FEHLER " + name + ": " + err);
         return m;
     };
     rescanHarmony();
