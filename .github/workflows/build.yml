@@ -23,13 +23,23 @@ jobs:
 
       - name: ONNX Runtime laden (Harmony Engine)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          V=1.20.1
-          if [ "$RUNNER_OS" = "Windows" ]; then P=onnxruntime-win-x64-$V; A=$P.zip; else P=onnxruntime-osx-universal2-$V; A=$P.tgz; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then PAT='onnxruntime-win-x64-[0-9.]+\.zip$'; else PAT='onnxruntime-osx-universal2-[0-9.]+\.tgz$'; fi
+          URL=""
+          for V in v1.20.1 v1.20.0 v1.21.0 v1.19.2; do
+            URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/microsoft/onnxruntime/releases/tags/$V" \
+                  | jq -r '.assets[].browser_download_url' | grep -E "$PAT" | head -1 || true)
+            echo "$V -> $URL"
+            [ -n "$URL" ] && break
+          done
+          [ -n "$URL" ] || { echo "Keine ONNX Runtime gefunden"; exit 1; }
           mkdir -p build/ort
-          curl -fL --retry 3 -o "build/$A" "https://github.com/microsoft/onnxruntime/releases/download/v$V/$A"
-          cd build/ort && cmake -E tar xf "../$A"
-          ls -R . | head -40
+          A="build/$(basename "$URL")"
+          curl -fL --retry 3 -o "$A" "$URL"
+          cd build/ort && cmake -E tar xf "../$(basename "$URL")"
+          find . -maxdepth 3 | head -40
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF
