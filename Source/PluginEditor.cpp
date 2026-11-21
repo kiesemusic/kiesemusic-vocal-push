@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v10 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v10.1 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1357,7 +1357,7 @@ static String displayName (const String& n)
 //------------------------------------------------------------------------------
 void HarmonyStage::update (const StringArray& n, float phase)
 {
-    names = n; ph = phase;
+    names = n; ph = phase; hint = proc.harmonyError();
     for (int i = 0; i < km::harmony::kSlots; ++i)
     {
         const float v = proc.harmony.status.level[(size_t) i].load();
@@ -1482,8 +1482,11 @@ void HarmonyStage::paint (Graphics& g)
     if (! any)
     {
         g.setColour (col::sDim); g.setFont (font (12.0f, false));
-        g.drawFittedText (String::fromUTF8 ("Die Bühne ist leer – unten Stimmen anklicken.\nAuf der Bühne nach links/rechts ziehen = Position im Stereobild."),
-                          getLocalBounds().reduced (60, 40), Justification::centred, 3);
+        bool anyVoice = false; for (auto& n : names) anyVoice = anyVoice || n.isNotEmpty();
+        const String msg = anyVoice ? String::fromUTF8 ("Die Bühne ist leer – unten auf den Namen einer Stimme klicken.\nAuf der Bühne nach links/rechts ziehen = Position im Stereobild.")
+                                    : String::fromUTF8 ("Noch keine Stimmen gefunden.\n") + (hint.isNotEmpty() ? hint : String())
+                                      + String::fromUTF8 ("\n\nLege contentvec.onnx, female1.onnx, male1.onnx in den Ordner  Dokumente\\KieseMusic Stimmen\noder klicke links auf  STIMMEN-ORDNER WÄHLEN.");
+        g.drawFittedText (msg, getLocalBounds().reduced (60, 30), Justification::centred, 7);
     }
 }
 
@@ -1582,7 +1585,8 @@ void VoiceTile::resized()
 
 void VoiceTile::mouseUp (const MouseEvent& e)
 {
-    if (name.isEmpty() || e.y > 24) { if (onSelect && name.isNotEmpty()) onSelect (slot); return; }
+    if (name.isEmpty()) { if (onEmptyClick) onEmptyClick(); return; }
+    if (e.y > 24) { if (onSelect) onSelect (slot); return; }
     setParamGesture (proc, pid::hOn (slot), param (proc, pid::hOn (slot)) > 0.5f ? 0.0f : 1.0f);
     if (onSelect) onSelect (slot);
 }
@@ -1602,6 +1606,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     {
         auto* t = tiles.add (new VoiceTile (p, i));
         t->onSelect = [this] (int s) { select (s); };
+        t->onEmptyClick = [this] { chooseFolder(); };
         addAndMakeVisible (t);
     }
     stage.onSelect = [this] (int s) { select (s); };
@@ -1652,7 +1657,13 @@ void HarmonyPage::chooseFolder()
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const FileChooser& fc)
     {
         const auto dir = fc.getResult();
-        if (dir.isDirectory()) { proc.setHarmonyFolder (dir); slowTick = 0; cache.invalidate(); repaint(); }
+        if (dir.isDirectory())
+        {
+            proc.setHarmonyFolder (dir); slowTick = 0; cache.invalidate(); repaint();
+            if (proc.harmonySlotNames().joinIntoString ("").isEmpty())
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "HARMONY",
+                    String::fromUTF8 ("In diesem Ordner wurden keine Stimmen gefunden.\n\nDer Ordner muss die Dateien  contentvec.onnx  und z. B.  female1.onnx / male1.onnx  enthalten (die Endung .onnx ist wichtig)."));
+        }
     });
 }
 
@@ -1711,6 +1722,7 @@ void HarmonyPage::tick (float phase)
     if (slowTick-- <= 0)
     {
         slowTick = 15;
+        if (isVisible() && ++rescanCount % 4 == 0) proc.rescanHarmony();    // neue Dateien/Ordner werden ohne Neustart erkannt
         names = proc.harmonySlotNames();
         const auto dir = proc.getHarmonyFolder();
         const String ft = dir.isDirectory() ? dir.getFullPathName() : String::fromUTF8 ("Noch kein Ordner – bitte wählen");

@@ -200,6 +200,7 @@ private:
     int hit (juce::Point<float>) const;
     KMVocalPushProcessor& proc;
     juce::StringArray names;
+    juce::String hint;
     std::array<float, km::harmony::kSlots> lvl {};
     int dragging = -1; float ph = 0;
 };
@@ -214,6 +215,7 @@ public:
     void setVoice (const juce::String& name, int mode, float level, int note, bool sel);
     const int slot;
     std::function<void (int)> onSelect;
+    std::function<void()> onEmptyClick;
 private:
     KMVocalPushProcessor& proc;
     juce::String name;
@@ -247,7 +249,7 @@ private:
     juce::String folderText, errText;
     int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0; bool keyMinor = false, chordMinor = false, overload = false, active = false;
     float cpu = 0;
-    int slowTick = 0;
+    int slowTick = 0, rescanCount = 0;
 };
 
 //==============================================================================

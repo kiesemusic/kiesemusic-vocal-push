@@ -122,7 +122,10 @@ public:
 
     // HARMONY ENGINE
     static constexpr int kFemaleSlots = 9;
-    static bool isFemaleVoiceName (const juce::String& n) { const auto lo = n.toLowerCase(); return lo.startsWith ("female") || lo.startsWith ("frau") || lo.startsWith ("w"); }
+    static bool isFemaleVoiceName (const juce::String& n);
+    static juce::String cleanVoiceName (const juce::String& raw);
+    static juce::Array<juce::File> harmonyFolderCandidates();
+    void rescanHarmony();                                    // Ordner neu einlesen (sucht auch selbst in Dokumente/Desktop/Downloads)
     km::HarmonyEngine harmony;
     void setHarmonyFolder (const juce::File& dir);          // Ordner mit contentvec.onnx + Stimmen
     juce::File getHarmonyFolder() const;
@@ -140,6 +143,8 @@ private:
     mutable juce::CriticalSection harmonyLock;
     juce::File harmonyDir;
     juce::StringArray slotNames;
+    std::vector<juce::File> slotFiles;
+    juce::File contentFile;
     std::atomic<uint32_t> slotMask { 0 };
     juce::String harmonyErr;
     juce::AudioBuffer<float> harmonyBuf;

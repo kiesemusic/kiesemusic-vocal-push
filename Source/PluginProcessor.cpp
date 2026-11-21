@@ -1,3 +1,4 @@
+#include <map>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #if KM_HAS_BURPS
@@ -20,26 +21,23 @@ KMVocalPushProcessor::KMVocalPushProcessor()
    #endif
     harmony.loadContent = [this]() -> std::shared_ptr<km::ContentModel>
     {
-        File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
-        if (! dir.isDirectory()) return nullptr;
-        String err; auto m = kmort::loadContent (dir.getChildFile ("contentvec.onnx"), err);
+        File cf; { const ScopedLock sl (harmonyLock); cf = contentFile; }
+        if (! cf.existsAsFile()) { const ScopedLock sl (harmonyLock); harmonyErr = "contentvec.onnx nicht gefunden"; return nullptr; }
+        String err; auto m = kmort::loadContent (cf, err);
         if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = err.isNotEmpty() ? err : String ("contentvec.onnx fehlt"); }
         else { const ScopedLock sl (harmonyLock); harmonyErr.clear(); }
         return m;
     };
     harmony.loadVoice = [this] (int slot) -> std::shared_ptr<km::VoiceModel>
     {
-        File dir; String name;
-        { const ScopedLock sl (harmonyLock); dir = harmonyDir; name = slot < slotNames.size() ? slotNames[slot] : String(); }
-        if (name.isEmpty()) return nullptr;
-        String err; auto m = kmort::loadVoice (dir.getChildFile (name + ".onnx"), err);
+        File vf; String name;
+        { const ScopedLock sl (harmonyLock); name = slot < slotNames.size() ? slotNames[slot] : String(); vf = slot < (int) slotFiles.size() ? slotFiles[(size_t) slot] : File(); }
+        if (name.isEmpty() || ! vf.existsAsFile()) return nullptr;
+        String err; auto m = kmort::loadVoice (vf, err);
         if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = name + ": " + err; }
         return m;
     };
-    {   // Standard-Ordner: Dokumente/KieseMusic Stimmen
-        const auto def = defaultHarmonyFolder();
-        if (def.isDirectory()) setHarmonyFolder (def); else scanHarmonyFolder();
-    }
+    rescanHarmony();
 }
 
 AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout()
@@ -460,29 +458,94 @@ bool KMVocalPushProcessor::loadUserPreset (const File& file)
     return false;
 }
 
+// "85dfc4fc-female1" / "female1 (1)" / "Female_1" -> "female1"
+String KMVocalPushProcessor::cleanVoiceName (const String& raw)
+{
+    String n = raw.trim();
+    const int dash = n.indexOfChar ('-');
+    if (dash >= 6 && n.substring (0, dash).containsOnly ("0123456789abcdefABCDEF")) n = n.substring (dash + 1);
+    if (n.endsWithChar (')') && n.lastIndexOf (" (") > 0) n = n.substring (0, n.lastIndexOf (" ("));
+    return n.trim();
+}
+
+bool KMVocalPushProcessor::isFemaleVoiceName (const String& n)
+{
+    const auto lo = n.toLowerCase();
+    return lo.contains ("female") || lo.startsWith ("frau") || lo.startsWith ("w") || lo.contains ("saengerin") || lo.contains (String::fromUTF8 ("sängerin"));
+}
+
+// alle .onnx bis 2 Ebenen tief (z. B. Stimmen/female1/female1.onnx aus dem Colab-Ordner)
+static void collectOnnx (const File& dir, int depth, Array<File>& out)
+{
+    if (! dir.isDirectory() || out.size() > 200) return;
+    for (const auto& e : RangedDirectoryIterator (dir, false, "*", File::findFilesAndDirectories | File::ignoreHiddenFiles))
+    {
+        const auto f = e.getFile();
+        if (e.isDirectory()) { if (depth > 0) collectOnnx (f, depth - 1, out); }
+        else if (f.hasFileExtension ("onnx")) out.add (f);
+    }
+}
+
+static bool folderHasContent (const File& dir)
+{
+    Array<File> fs; collectOnnx (dir, 2, fs);
+    for (auto& f : fs) if (f.getFileNameWithoutExtension().containsIgnoreCase ("contentvec")) return true;
+    return false;
+}
+
+Array<File> KMVocalPushProcessor::harmonyFolderCandidates()
+{
+    const auto home = File::getSpecialLocation (File::userHomeDirectory);
+    Array<File> c;
+    for (auto base : { File::getSpecialLocation (File::userDocumentsDirectory), home.getChildFile ("Documents"), home.getChildFile ("Dokumente"),
+                       home.getChildFile ("OneDrive/Dokumente"), home.getChildFile ("OneDrive/Documents"),
+                       File::getSpecialLocation (File::userDesktopDirectory), home.getChildFile ("OneDrive/Desktop"), home.getChildFile ("Downloads") })
+    {
+        c.addIfNotAlreadyThere (base.getChildFile ("KieseMusic Stimmen"));
+        c.addIfNotAlreadyThere (base.getChildFile ("KieseMusic_Stimmen"));
+    }
+    c.addIfNotAlreadyThere (home.getChildFile ("Downloads"));   // falls die Dateien einfach im Download-Ordner liegen
+    return c;
+}
+
+void KMVocalPushProcessor::rescanHarmony()
+{
+    File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
+    if (! dir.isDirectory() || ! folderHasContent (dir))
+        for (auto& c : harmonyFolderCandidates())
+            if (folderHasContent (c)) { setHarmonyFolder (c); return; }
+    scanHarmonyFolder();
+}
+
 void KMVocalPushProcessor::scanHarmonyFolder()
 {
     // feste Plätze: Frauenstimmen 0..8, Männerstimmen 9..19 (so bleiben Einstellungen gültig, wenn Stimmen dazukommen)
-    StringArray fem, mal;
     File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
-    if (dir.isDirectory())
-        for (auto f : dir.findChildFiles (File::findFiles, false, "*.onnx"))
-        {
-            const auto n = f.getFileNameWithoutExtension();
-            if (n.equalsIgnoreCase ("contentvec")) continue;
-            (isFemaleVoiceName (n) ? fem : mal).add (n);
-        }
+    Array<File> files; collectOnnx (dir, 2, files);
+    File cv;
+    StringArray fem, mal; std::map<String, File> byName;
+    for (auto& f : files)
+    {
+        const auto n = cleanVoiceName (f.getFileNameWithoutExtension());
+        if (n.containsIgnoreCase ("contentvec")) { if (! cv.existsAsFile()) cv = f; continue; }
+        if (n.isEmpty() || byName.count (n.toLowerCase())) continue;
+        byName[n.toLowerCase()] = f;
+        (isFemaleVoiceName (n) ? fem : mal).add (n);
+    }
     fem.sortNatural(); mal.sortNatural();
-    StringArray all;
+    StringArray all; std::vector<File> filesBySlot ((size_t) km::harmony::kSlots);
     for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
-    for (int i = 0; i < jmin (fem.size(), kFemaleSlots); ++i) all.set (i, fem[i]);
-    for (int i = 0; i < jmin (mal.size(), km::harmony::kSlots - kFemaleSlots); ++i) all.set (kFemaleSlots + i, mal[i]);
+    for (int i = 0; i < jmin (fem.size(), kFemaleSlots); ++i) { all.set (i, fem[i]); filesBySlot[(size_t) i] = byName[fem[i].toLowerCase()]; }
+    for (int i = 0; i < jmin (mal.size(), km::harmony::kSlots - kFemaleSlots); ++i)
+    { all.set (kFemaleSlots + i, mal[i]); filesBySlot[(size_t) (kFemaleSlots + i)] = byName[mal[i].toLowerCase()]; }
     uint32_t m = 0; for (int i = 0; i < all.size(); ++i) if (all[i].isNotEmpty()) m |= 1u << i;
-    slotMask = m;
     const ScopedLock sl (harmonyLock);
-    slotNames = all;
-    harmonyErr = ! dir.isDirectory() ? String ("Kein Stimmen-Ordner gewählt")
-               : (! dir.getChildFile ("contentvec.onnx").existsAsFile() ? String ("contentvec.onnx fehlt im Ordner") : String());
+    slotNames = all; slotFiles = filesBySlot; contentFile = cv;
+    slotMask = m;
+    if (! dir.isDirectory()) harmonyErr = String::fromUTF8 ("Kein Stimmen-Ordner gefunden – bitte \"STIMMEN-ORDNER WÄHLEN\" klicken");
+    else if (fem.isEmpty() && mal.isEmpty()) harmonyErr = String::fromUTF8 ("Im Ordner liegen keine Stimmen (.onnx-Dateien wie female1.onnx)");
+    else if (! cv.existsAsFile()) harmonyErr = "contentvec.onnx fehlt im Ordner";
+    else if (harmonyErr.startsWith ("Kein") || harmonyErr.startsWith ("Im Ordner") || harmonyErr.startsWith ("contentvec")) harmonyErr.clear();
 }
 
 void KMVocalPushProcessor::setHarmonyFolder (const File& dir)
