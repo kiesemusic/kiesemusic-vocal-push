@@ -5,6 +5,7 @@
 // Stimmen nur noch gemischt – Lautstärke und Stereoposition wirken sofort, ohne Neuberechnung.
 #include <JuceHeader.h>
 #include "dsp/KMHarmony.h"
+#include "KMChordLink.h"
 
 namespace kmara
 {
@@ -25,6 +26,8 @@ namespace kmara
         float feeling = 0.5f;
         std::array<SlotJob, km::harmony::kSlots> slot {};
         std::array<uint64_t, km::harmony::kSlots> keep {};   // ältere Berechnung, die weiterspielt, bis die neue fertig ist
+        std::shared_ptr<const kmchord::Timeline> chords;     // BEAT über ARA: Akkord-Folge vom Chord Detector
+        uint64_t chordHash = 0;
         void computeHashes();
         bool anyOn() const { for (auto& s : slot) if (s.on) return true; return false; }
     };
@@ -82,6 +85,7 @@ namespace kmara
         std::atomic<int> state { 0 };           // 0 wartet auf Zugriff, 1 liest, 2 bereit, 3 Fehler
         std::atomic<float> loadProgress { 0 };
         std::atomic<bool> dead { false };
+        std::atomic<double> songOffset { 0.0 };   // Projektzeit = Quellzeit + songOffset (erste Region dieser Aufnahme)
         juce::SpinLock lock;
         std::vector<std::shared_ptr<VoiceCache>> caches;
 

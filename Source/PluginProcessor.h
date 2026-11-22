@@ -208,6 +208,10 @@ private:
 
     void scanHarmonyFolder();
     void updateAra();                                           // Message-Thread, 5x pro Sekunde
+    std::shared_ptr<const kmchord::Timeline> chordTl;           // Akkorde vom Chord Detector (BEAT über ARA)
+    juce::int64 chordFileTime = -1; juce::uint32 chordPollMs = 0;
+    std::atomic<bool> araBeatReady { false };
+    bool araHarmEverOn = false;                                 // ARA rechnet erst, wenn HARMONY einmal eingeschaltet wurde
     struct AraTimer : juce::Timer { KMVocalPushProcessor& p; explicit AraTimer (KMVocalPushProcessor& x) : p (x) {} void timerCallback() override { p.updateAra(); } };
     std::unique_ptr<AraTimer> araTimer;
     mutable juce::CriticalSection araLock;

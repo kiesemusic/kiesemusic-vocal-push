@@ -31,6 +31,7 @@ void Request::computeHashes()
           << "|" << contentFile.getFullPathName() << "|" << juce::String ((juce::int64) contentFile.getSize())
           << "|m" << mode;
         if (mode == modeKey) k << "|k" << keyTonic << (keyMinor ? "m" : "M") << "|i" << j.interval << "|nm" << (j.noteMask & 0xFFF);
+        else if (mode == modeBeat) k << "|i" << j.interval << "|ch" << juce::String::toHexString ((juce::int64) chordHash);
         else k << "|o" << j.octave;
         k << "|fe" << juce::roundToInt (feeling * 100.0f) << "|s" << s;
         j.hash = (uint64_t) k.hashCode64();
@@ -498,6 +499,14 @@ bool Document::doOneJob()
             {
                 auto& ps = job.params.slot[(size_t) s];
                 ps.on = true; ps.octave = req.slot[(size_t) s].octave; ps.interval = req.slot[(size_t) s].interval; ps.noteMask = req.slot[(size_t) s].noteMask;
+            }
+            if (req.mode == km::harmony::modeBeat && req.chords != nullptr)
+            {   // Akkord pro 10-ms-Bild dieser Aufnahme (Projektzeit = Quellzeit + Versatz der Region)
+                const int hopS = juce::jmax (1, (int) std::lround (sd.sr / 100.0));
+                const long long frames = sd.n / hopS + 2;
+                const double off = sd.songOffset.load();
+                job.chords.assign ((size_t) frames, (int16_t) -1);
+                for (long long f = 0; f < frames; ++f) job.chords[(size_t) f] = (int16_t) req.chords->at (off + (double) (f * hopS) / sd.sr);
             }
             std::atomic<bool> cancel { false };
             int gen = generation.load();

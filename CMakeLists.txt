@@ -32,7 +32,7 @@ option(KM_COPY_AFTER_BUILD "Copy plugin to system folder after build" ON)
 if(APPLE)
     set(KM_FORMATS VST3 AU Standalone)
 else()
-    set(KM_FORMATS VST3 Standalone)
+    set(KM_FORMATS VST3)            # Windows: nur VST3 (keine Standalone-.exe)
 endif()
 
 juce_add_plugin(KMVocalPush
@@ -127,6 +127,43 @@ target_link_libraries(KMVocalPush
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+
+# ---------------------------------------------------------------------------
+# Vocal Push Chord Detector: kleines ARA-Begleit-Plugin für die Akkord-Spur (BEAT-Modus über ARA)
+juce_add_plugin(KMChordDetector
+    COMPANY_NAME                "KieseMusic"
+    COMPANY_WEBSITE             "https://www.kiesemusic.de"
+    BUNDLE_ID                   "de.kiesemusic.vocalpush.chorddetector"
+    PRODUCT_NAME                "Vocal Push Chord Detector"
+    PLUGIN_MANUFACTURER_CODE    Kmus
+    PLUGIN_CODE                 Kvcd
+    FORMATS                     VST3
+    IS_SYNTH                    FALSE
+    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_OUTPUT           FALSE
+    VST3_CATEGORIES             Fx Analyzer
+    IS_ARA_EFFECT               TRUE
+    COPY_PLUGIN_AFTER_BUILD     ${KM_COPY_AFTER_BUILD})
+juce_generate_juce_header(KMChordDetector)
+target_sources(KMChordDetector PRIVATE
+    Source/ChordDetector/CDPlugin.cpp
+    Source/ChordDetector/CDAra.cpp)
+target_compile_definitions(KMChordDetector PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+if(MSVC)
+    target_compile_options(KMChordDetector PRIVATE /utf-8)
+endif()
+target_link_libraries(KMChordDetector
+    PRIVATE
+        juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

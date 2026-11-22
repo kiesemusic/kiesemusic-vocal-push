@@ -8,6 +8,7 @@
 //    je nach Humanize abgeschwächt übernommen.
 // Die eigentliche KI-Berechnung steckt hinter ContentModel/VoiceModel (ONNX-Anbindung in KMOrt.*).
 #include "KMCreative.h"
+#include "KMChords.h"
 #include <thread>
 #include <chrono>
 #include <mutex>
@@ -271,7 +272,7 @@ public:
         for (auto& s : slotRt) s = SlotRt();
         for (int i = 0; i < harmony::kSlots; ++i) slotRt[(size_t) i].hum.reset (7001u + (uint32_t) i);
         noteRing.assign (frameN, -1000); changeRing.assign (frameN, 0); chordRing.assign (frameN, -1);
-        chCur = -1; chCand = -1; chCandCnt = 0; chCandStart = 0; chHold = 0;
+        chDecider.reset();
         envDelayed = 0; heldN = 0;
         startWorker();
     }
@@ -281,6 +282,7 @@ public:
     void setParams (const Params& p) { std::lock_guard<std::mutex> lk (paramMx); prm = p; paramsDirty = true; }
     void setNonRealtime (bool b) { offline = b; }
     void setFrameBase (long long fb) { frameBase = fb; }
+    void setExternalChords (const std::vector<int16_t>* c) { extChords = c; }   // nur offline (ARA)
     std::function<void (int slot, long long frame, int midiNote)> onTarget;   // gesungener Ton pro Bild (100/s)
 
     // Ton auf einen erlaubten Ton schieben (abgeschaltete Töne werden nicht gesungen)
@@ -650,7 +652,7 @@ private:
         const int mode = std::clamp (p.mode, (int) modeLead, (int) modeKey);
         manualKey.tonic = ((p.keyTonic % 12) + 12) % 12; manualKey.minor = p.keyMinor;
         status.mode = mode;
-        if (mode == modeBeat) updateKey (s);
+        if (mode == modeBeat) { if (extChords != nullptr) useExternalChords (s); else updateKey (s); }
         // Akkordtöne verteilen (MIDI): feste Zuordnung (n-te Note von unten) oder automatisch auf die übrigen Stimmen
         std::vector<int> autoOrder;
         for (int sl = 0; sl < kSlots; ++sl) if (p.slot[(size_t) sl].on && p.slot[(size_t) sl].midiNote == 0) autoOrder.push_back (sl);
@@ -880,86 +882,41 @@ private:
 
     int chordAt (long long f) const { return f < 0 || chordRing.empty() ? -1 : chordRing[(size_t) (f % (long long) frameN)]; }
 
-    // Akkord-Erkennung aus dem Sidechain: alle 100 ms ein Fenster von 250 ms (mit Vorausschau),
-    // Obertöne werden herausgerechnet, Wechsel nach 2 bestätigten Fenstern – und rückwirkend ab dem Wechselzeitpunkt
+    // Akkord-Erkennung aus dem Sidechain (Algorithmus in KMChords.h, gemeinsam mit dem Chord Detector)
     void analyzeChords (long long s, std::array<double, 12>& keyChroma, bool& any)
     {
         using namespace harmony;
-        constexpr int blk = 10, wHalf = 12;
-        const int step = std::max (1, (int) (fs / 8000.0));
         any = false;
-        for (long long b0 = s; b0 < s + C; b0 += blk)
+        auto get = [this] (long long k) -> double { return ringAt (scRing, k); };
+        for (long long b0 = s; b0 < s + C; b0 += chords::kBlockFrames)
         {
-            const long long a = (b0 + blk / 2 - wHalf) * hop, e = (b0 + blk / 2 + wHalf) * hop;
-            double en = 0; for (long long k = a; k < e; k += step) { const double v = ringAt (scRing, k); en += v * v; }
-            en /= std::max (1.0, (double) (e - a) / step);
-            int det = -1; double conf = 0;
-            if (en > 1e-7)
-            {
-                std::array<double, 60> amp {};
-                const long long nWin = (e - a) / step;
-                for (int m = 36; m < 96; ++m)
-                {
-                    const double w = 2.0 * std::cos (2.0 * kPi * midiToHz (m) * step / fs);
-                    double s1 = 0, s2 = 0; long long j = 0;
-                    for (long long k = a; k < e; k += step, ++j)
-                    {
-                        const double win = 0.5 - 0.5 * std::cos (2.0 * kPi * (double) j / (double) nWin);
-                        const double s0 = ringAt (scRing, k) * win + w * s1 - s2; s2 = s1; s1 = s0;
-                    }
-                    amp[(size_t) (m - 36)] = std::sqrt (std::max (0.0, s1 * s1 + s2 * s2 - w * s1 * s2));
-                }
-                // Obertöne abziehen (Oktave und Quinte darüber stammen oft vom Grundton)
-                std::array<double, 12> ch {}, bass {};
-                double mx = 0; for (double v : amp) mx = std::max (mx, v);
-                for (int m = 36; m < 96; ++m)
-                {
-                    double v = amp[(size_t) (m - 36)];
-                    if (m - 12 >= 36) v -= 0.45 * amp[(size_t) (m - 48)];
-                    if (m - 19 >= 36) v -= 0.30 * amp[(size_t) (m - 55)];
-                    v = std::max (0.0, v);
-                    if (v < 0.05 * mx) continue;                       // Rauschen / Schlagzeug-Teppich ignorieren
-                    ch[(size_t) (m % 12)] += v;
-                    if (m < 55) bass[(size_t) (m % 12)] += v;
-                }
-                double cm = 0; for (double v : ch) cm = std::max (cm, v);
-                double bm = 0; for (double v : bass) bm = std::max (bm, v);
-                if (cm > 0)
-                {
-                    for (int i = 0; i < 12; ++i) { ch[(size_t) i] /= cm; keyChroma[(size_t) i] += ch[(size_t) i]; }
-                    any = true;
-                    double best = -9, second = -9;
-                    for (int r = 0; r < 12; ++r)
-                        for (int mi = 0; mi < 2; ++mi)
-                        {
-                            const int t3 = (r + (mi ? 3 : 4)) % 12, t5 = (r + 7) % 12, o3 = (r + (mi ? 4 : 3)) % 12;
-                            double other = 0; for (int i = 0; i < 12; ++i) if (i != r && i != t3 && i != t5) other += ch[(size_t) i];
-                            double v = 1.0 * ch[(size_t) r] + 0.9 * ch[(size_t) t3] + 0.7 * ch[(size_t) t5] - 0.25 * other - 0.5 * ch[(size_t) o3];
-                            if (bm > 0) v += 0.35 * bass[(size_t) r] / bm;    // Basston = Grundton bevorzugt
-                            if (v > best) { second = best; best = v; det = r * 2 + mi; } else if (v > second) second = v;
-                        }
-                    conf = best - second;
-                    if (ch[(size_t) (det / 2)] < 0.25) det = -1;          // Grundton muss wirklich klingen
-                }
-            }
-            // Entscheidung mit kurzer Bestätigung (200 ms), sehr klare Wechsel sofort
-            if (det < 0) { if (++chHold > 20) chCur = -1; }              // nach 2 s ohne Akkord: keiner
-            else
-            {
-                chHold = 0;
-                if (det == chCur) chCandCnt = 0;
-                else
-                {
-                    if (det != chCand) { chCand = det; chCandCnt = 0; chCandStart = b0; }
-                    if (++chCandCnt >= 2 || (chCur < 0) || conf > 0.6)
-                    {
-                        chCur = det; chCandCnt = 0;
-                        for (long long f = std::max (chCandStart, s); f < b0; ++f) chordRing[(size_t) (f % (long long) frameN)] = (int16_t) chCur;
-                    }
-                }
-            }
-            for (long long f = b0; f < b0 + blk; ++f) chordRing[(size_t) (f % (long long) frameN)] = (int16_t) chCur;
+            const long long a = (b0 + chords::kBlockFrames / 2 - chords::kWinHalf) * hop, e = (b0 + chords::kBlockFrames / 2 + chords::kWinHalf) * hop;
+            const auto d = chords::analyzeWindow (get, a, e, fs);
+            if (d.valid) { any = true; for (int i = 0; i < 12; ++i) keyChroma[(size_t) i] += d.chroma[(size_t) i]; }
+            chDecider.step (d, b0, s, [this] (long long f, int c) { chordRing[(size_t) (f % (long long) frameN)] = (int16_t) c; });
         }
+    }
+
+    // Akkorde von außen (ARA + Chord Detector): pro Bild vorgegeben, Tonart aus den Akkordtönen
+    void useExternalChords (long long s)
+    {
+        using namespace harmony;
+        std::array<double, 12> ch {}; bool anyC = false;
+        for (long long f = s; f < s + C; ++f)
+        {
+            const long long af = f + frameBase;
+            const int c = af >= 0 && af < (long long) extChords->size() ? (*extChords)[(size_t) af] : -1;
+            chordRing[(size_t) (f % (long long) frameN)] = (int16_t) c;
+            if (c >= 0)
+            {
+                const int r = c / 2; const bool mi = (c & 1) != 0;
+                ch[(size_t) r] += 1.0; ch[(size_t) ((r + (mi ? 3 : 4)) % 12)] += 0.8; ch[(size_t) ((r + 7) % 12)] += 0.8;
+                anyC = true;
+            }
+        }
+        if (! anyC) return;
+        key.decay (0.93); key.add (ch); key.estimate();
+        status.keyTonic = key.tonic; status.keyMinor = key.minor; status.keyKnown = true;
     }
 
     void updateKey (long long s)
@@ -1008,7 +965,8 @@ private:
     std::shared_ptr<ContentModel> content;   // bleibt über prepare() hinweg geladen
     harmony::KeyDetector key;
     std::vector<int16_t> chordRing;                       // erkannter Akkord pro Bild (root*2+moll, -1 = keiner)
-    int chCur = -1, chCand = -1, chCandCnt = 0, chHold = 0; long long chCandStart = 0;
+    chords::Decider chDecider;
+    const std::vector<int16_t>* extChords = nullptr;      // Akkorde von außen (Bild-Index absolut), nur offline
     double envDelayed = 0, envPeak = 0;
     std::chrono::steady_clock::time_point retryAt {};
     int underruns = 0; unsigned blockCount = 0;
@@ -1031,6 +989,7 @@ struct OfflineHarmonyJob
     std::array<std::vector<int8_t>*, harmony::kSlots> notesOut {};   // gesungener Ton pro Bild (MIDI, -1 = keiner)
     std::function<void (long long validSamples)> progress; // wie weit die Ausgabe schon gültig ist
     std::atomic<bool>* cancel = nullptr;
+    std::vector<int16_t> chords;                           // BEAT über ARA: Akkord pro Bild (10 ms), leer = Sidechain
 
     bool run (const float* const* in, int numCh, long long n, double sr)
     {
@@ -1053,6 +1012,7 @@ struct OfflineHarmonyJob
         const long long hopN = std::max (1LL, (long long) std::lround (sr / 100.0));
         const long long st = startAt > 0 ? std::max (0LL, startAt - (long long) (3.0 * sr)) / hopN * hopN : 0;
         e.setFrameBase (st / hopN);
+        if (! chords.empty()) e.setExternalChords (&chords);
         e.onTarget = [this, hopN] (int sl, long long frame, int nt)
         {
             auto* v = notesOut[(size_t) sl];

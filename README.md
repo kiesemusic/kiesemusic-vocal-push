@@ -115,3 +115,8 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
   herausgerechnet, Wechsel rückwirkend exakt) – Harmonien bleiben im gespielten Akkord und gleiten bei Wechseln mit;
   Creative-Karten komplett ausgegraut wenn aus, größere De-Esser/Breath-Anzeigen, Grundwerte: Reverb HALL, FEELING 100 %,
   Tastatur ohne gewählte Stimme neutral.
+- v14.0: Neues Begleit-Plugin **Vocal Push Chord Detector** (VST3, ARA): kommt auf die Akkord-Spur, erkennt die Akkorde im
+  Hintergrund und gibt die Akkord-Folge (Projektzeit) über `%APPDATA%/KieseMusic/VocalPush_Akkorde.bin` an Vocal Push weiter.
+  Vocal Push berechnet BEAT damit jetzt auch über ARA im Hintergrund (kein Echtzeit-Druck). HARMONY startet ausgeschaltet
+  (schnelleres Laden); im ARA-Modus wird erst gerechnet, wenn HARMONY einmal eingeschaltet wurde. Windows-Build nur noch VST3.
+  Test: `tests/chord_offline_test.cpp` (Akkord-Erkennung offline + Harmonien folgen den Akkorden).

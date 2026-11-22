@@ -94,7 +94,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     auto ch = [&] (const String& id, const String& name, const StringArray& c, int def) { L.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, c, def)); };
 
     // HARMONY ENGINE
-    bl (pid::harmonyOn, "Harmony On", true);
+    bl (pid::harmonyOn, "Harmony On", false);   // startet aus: Plugin lädt schneller, KI-Stimmen erst bei Bedarf
     bl (pid::hLeadMute, "Lead Mute", false);
     ch (pid::hMode, "Harmony Mode", choices::hModes, 0);
     ch (pid::hKeyNote, "Harmony Key Note", choices::hKeyNotes, 2);
@@ -312,7 +312,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     if (isBoundToARA())
     {
         const int em = engineMode ((int) get (pid::hMode));
-        const bool wantHarm = get (pid::harmonyOn) > 0.5f && (em == km::harmony::modeKey || em == km::harmony::modeLead);
+        const bool wantHarm = get (pid::harmonyOn) > 0.5f && (em == km::harmony::modeKey || em == km::harmony::modeLead || (em == km::harmony::modeBeat && araBeatReady.load()));
         kmara::Mix mix;
         mix.harmonies = wantHarm;
         mix.humanize = get (pid::hHumanize) / 100.0f;
@@ -764,8 +764,29 @@ void KMVocalPushProcessor::updateAra()
     kmara::Request req;
     const int em = engineMode ((int) get (pid::hMode));
     const bool harmOn = get (pid::harmonyOn) > 0.5f;
-    const bool modeOk = em == km::harmony::modeKey || em == km::harmony::modeLead;
+    // Akkord-Folge vom Chord Detector (Datei) – höchstens 2x pro Sekunde nachsehen
+    {
+        const auto now = Time::getMillisecondCounter();
+        if (now - chordPollMs > 500)
+        {
+            chordPollMs = now;
+            const auto lf = kmchord::linkFile();
+            const auto mt = lf.existsAsFile() ? lf.getLastModificationTime().toMilliseconds() : 0;
+            if (mt != chordFileTime)
+            {
+                chordFileTime = mt;
+                kmchord::Timeline t;
+                if (mt != 0 && kmchord::read (t)) chordTl = std::make_shared<const kmchord::Timeline> (std::move (t));
+                else chordTl.reset();
+            }
+        }
+    }
+    const bool beatViaAra = em == km::harmony::modeBeat && chordTl != nullptr && ! chordTl->empty();
+    araBeatReady = beatViaAra;
+    if (harmOn) araHarmEverOn = true;
+    const bool modeOk = em == km::harmony::modeKey || em == km::harmony::modeLead || beatViaAra;
     req.mode = em;
+    if (beatViaAra) { req.chords = chordTl; req.chordHash = chordTl->contentHash(); }
     req.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); req.keyMinor = get (pid::hKeyMinor) > 0.5f;
     req.feeling = get (pid::hFeeling) / 100.0f;
     {
@@ -776,7 +797,7 @@ void KMVocalPushProcessor::updateAra()
             auto& j = req.slot[(size_t) i];
             const String nm = i < slotNames.size() ? slotNames[i] : String();
             // berechnet wird jede eingeschaltete Stimme – auch wenn HARMONY gerade aus ist (dann geht es beim Einschalten sofort weiter)
-            j.on = modeOk && nm.isNotEmpty() && get (pid::hOn (i)) > 0.5f && i < (int) slotFiles.size();
+            j.on = modeOk && araHarmEverOn && nm.isNotEmpty() && get (pid::hOn (i)) > 0.5f && i < (int) slotFiles.size();
             j.name = nm;
             if (i < (int) slotFiles.size()) j.voiceFile = slotFiles[(size_t) i];
             j.octave = (int) get (pid::hOct (i)) - 1; j.interval = (int) get (pid::hInt (i)); j.noteMask = (int) get (pid::hMask (i));
@@ -809,7 +830,11 @@ void KMVocalPushProcessor::updateAra()
     std::vector<std::shared_ptr<kmara::SourceData>> sources;
     for (auto* reg : regions)
         if (auto* src = reg->getAudioModification()->getAudioSource<kmara::AudioSource>())
-            if (std::find (sources.begin(), sources.end(), src->data) == sources.end()) sources.push_back (src->data);
+            if (std::find (sources.begin(), sources.end(), src->data) == sources.end())
+            {
+                sources.push_back (src->data);
+                src->data->songOffset = reg->getStartInPlaybackTime() - reg->getStartInAudioModificationTime();
+            }
     doc->setRequest (this, req, sources);
     const double phs = r != nullptr ? r->playheadSeconds.load() : araPlayhead.load();
     auto st = doc->makeStatus (req, regions, phs, r != nullptr ? r->playing.load() : phs >= 0.0);
@@ -826,11 +851,24 @@ void KMVocalPushProcessor::updateAra()
         st.activity = String::fromUTF8 ("HARMONY ist ausgeschaltet");
         st.detail = String::fromUTF8 ("Oben rechts den HARMONY-Schalter einschalten.");
     }
+    else if (! modeOk && em == km::harmony::modeBeat)
+    {
+        st.phase = kmara::Status::notAvailable;
+        st.activity = String::fromUTF8 ("BEAT: \"Vocal Push Chord Detector\" fehlt");
+        st.detail = String::fromUTF8 ("Den Chord Detector als ARA-Effekt auf die Akkord-Spur legen – dann wird BEAT hier im Hintergrund berechnet.");
+    }
     else if (! modeOk)
     {
         st.phase = kmara::Status::notAvailable;
-        st.activity = String::fromUTF8 ("BEAT und MIDI laufen live (nicht im Hintergrund)");
-        st.detail = String::fromUTF8 ("Im Hintergrund berechnet wird TONART. BEAT/MIDI brauchen das Live-Signal – hier mit ca. 1,4 s Verzögerung.");
+        st.activity = String::fromUTF8 ("MIDI läuft live (nicht im Hintergrund)");
+        st.detail = String::fromUTF8 ("Im Hintergrund berechnet werden TONART und BEAT (mit Chord Detector). MIDI braucht das Live-Signal.");
+    }
+    if (beatViaAra)
+    {   // AKKORD-Anzeige: Akkord an der Abspielposition
+        const int c = phs >= 0.0 ? chordTl->at (phs) : -1;
+        harmony.status.chordRoot = c >= 0 ? c / 2 : -1; harmony.status.chordMinor = c >= 0 && (c & 1) != 0;
+        harmony.status.mode = km::harmony::modeBeat;
+        if (chordTl->state == 1 && st.detail.isEmpty()) st.detail = String::fromUTF8 ("Chord Detector analysiert noch …");
     }
     const ScopedLock sl (araLock);
     araStatus = st;

@@ -1,0 +1,85 @@
+#pragma once
+// Vocal Push Chord Detector – ARA-Teil: liest die Akkord-Spur aus dem Projekt, erkennt die Akkorde
+// im Hintergrund und legt die Akkord-Folge (Projektzeit) für das große Plugin ab.
+#include <JuceHeader.h>
+#include "../KMChordLink.h"
+#include "../dsp/KMChords.h"
+
+#if JucePlugin_Enable_ARA
+namespace kmcd
+{
+    struct SourceData
+    {
+        juce::String name;
+        double sr = 0; long long n = 0; int numCh = 0;
+        std::vector<std::vector<float>> audio;
+        std::vector<int16_t> chords;                    // pro 10 ms (Quellzeit)
+        std::atomic<int> state { 0 };                   // 0 wartet, 1 liest, 2 analysiert, 3 fertig, 4 Fehler
+        std::atomic<float> progress { 0 };
+        std::atomic<bool> dead { false };
+    };
+
+    class AudioSource : public juce::ARAAudioSource
+    {
+    public:
+        AudioSource (juce::ARADocument* d, ARA::ARAAudioSourceHostRef h) : juce::ARAAudioSource (d, h) {}
+        ~AudioSource() override { data->dead = true; }
+        std::shared_ptr<SourceData> data { std::make_shared<SourceData>() };
+    };
+
+    class Document;
+
+    class Renderer : public juce::ARAPlaybackRenderer
+    {
+    public:
+        Renderer (ARA::PlugIn::DocumentController* dc, Document& d) : juce::ARAPlaybackRenderer (dc), doc (d) {}
+        void prepareToPlay (double sampleRate, int maximumSamplesPerBlock, int numChannels,
+                            juce::AudioProcessor::ProcessingPrecision precision, AlwaysNonRealtime alwaysNonRealtime) override
+        {
+            juce::ARAPlaybackRenderer::prepareToPlay (sampleRate, maximumSamplesPerBlock, numChannels, precision, alwaysNonRealtime);
+            sr = sampleRate;
+        }
+        bool processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProcessor::Realtime realtime,
+                           const juce::AudioPlayHead::PositionInfo& positionInfo) noexcept override;
+        Document& doc;
+    private:
+        double sr = 48000;
+    };
+
+    class Document : public juce::ARADocumentControllerSpecialisation, private juce::Thread
+    {
+    public:
+        Document (const ARA::PlugIn::PlugInEntry* entry, const ARA::ARADocumentControllerHostInstance* instance);
+        ~Document() override;
+
+        juce::ReadWriteLock modelLock;
+        kmchord::Timeline timeline() { const juce::ScopedLock sl (tlLock); return current; }
+
+    protected:
+        void willBeginEditing (juce::ARADocument*) override { modelLock.enterWrite(); }
+        void didEndEditing (juce::ARADocument*) override    { modelLock.exitWrite(); dirty = true; notify(); }
+        juce::ARAAudioSource* doCreateAudioSource (juce::ARADocument* d, ARA::ARAAudioSourceHostRef h) noexcept override { return new AudioSource (d, h); }
+        void didEnableAudioSourceSamplesAccess (juce::ARAAudioSource* src, bool enable) override;
+        void doUpdateAudioSourceContent (juce::ARAAudioSource* src, juce::ARAContentUpdateScopes scope) override;
+        juce::ARAPlaybackRenderer* doCreatePlaybackRenderer() noexcept override { return new Renderer (getDocumentController(), *this); }
+        bool doRestoreObjectsFromStream (juce::ARAInputStream&, const juce::ARARestoreObjectsFilter*) noexcept override { return true; }
+        bool doStoreObjectsToStream (juce::ARAOutputStream&, const juce::ARAStoreObjectsFilter*) noexcept override { return true; }
+
+    private:
+        void run() override;
+        void startLoading (AudioSource* src);
+        bool doOneLoad();
+        void rebuildTimeline();
+
+        struct Load { std::shared_ptr<SourceData> sd; juce::ARAAudioSourceReader* reader = nullptr; };
+        juce::CriticalSection loadLock;
+        std::vector<Load> loads;
+        std::atomic<bool> dirty { true };
+        juce::CriticalSection tlLock;
+        kmchord::Timeline current;
+        uint64_t lastWritten = 0;
+        int lastState = -1;
+        juce::int64 stampCounter = 0;
+    };
+}
+#endif
