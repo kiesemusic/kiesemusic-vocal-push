@@ -16,6 +16,16 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW    ON)
 FetchContent_MakeAvailable(JUCE)
 
+# ARA (Celemony): Plugin liest die Aufnahme direkt aus dem Projekt (Reaper, Cubase, Studio One, Logic …)
+FetchContent_Declare(ara_sdk
+    GIT_REPOSITORY https://github.com/Celemony/ARA_SDK.git
+    GIT_TAG        releases/2.2.0
+    GIT_SHALLOW    ON
+    GIT_SUBMODULES "ARA_API" "ARA_Library"
+    SOURCE_SUBDIR  kein-cmake-projekt)
+FetchContent_MakeAvailable(ara_sdk)
+juce_set_ara_sdk_path(${ara_sdk_SOURCE_DIR})
+
 # Plugin nach dem Build in den System-Plugin-Ordner kopieren (im Cloud-Build aus)
 option(KM_COPY_AFTER_BUILD "Copy plugin to system folder after build" ON)
 
@@ -38,6 +48,7 @@ juce_add_plugin(KMVocalPush
     NEEDS_MIDI_OUTPUT           FALSE
     VST3_CATEGORIES             Fx Dynamics
     AU_MAIN_TYPE                kAudioUnitType_MusicEffect
+    IS_ARA_EFFECT               TRUE
     COPY_PLUGIN_AFTER_BUILD     ${KM_COPY_AFTER_BUILD})
 
 juce_generate_juce_header(KMVocalPush)
@@ -45,7 +56,8 @@ juce_generate_juce_header(KMVocalPush)
 target_sources(KMVocalPush PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/KMOrt.cpp)
+    Source/KMOrt.cpp
+    Source/KMAra.cpp)
 
 # HARMONY ENGINE: ONNX Runtime (nur die Header werden zum Bauen gebraucht; die Bibliothek wird
 # vom Build-Skript neben das Plugin kopiert und zur Laufzeit geladen)

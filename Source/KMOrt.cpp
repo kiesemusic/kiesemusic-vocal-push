@@ -8,6 +8,7 @@
  #include <windows.h>
 #endif
 #include "KMOrt.h"
+#include <map>
 
 #if KM_HAS_ORT
  #include <onnxruntime_c_api.h>
@@ -290,3 +291,35 @@ std::shared_ptr<km::ContentModel> loadContent (const juce::File&, juce::String& 
 std::shared_ptr<km::VoiceModel> loadVoice (const juce::File&, juce::String& e) { ensureRuntime (e); return nullptr; }
 }
 #endif
+
+//==============================================================================
+namespace kmort
+{
+namespace
+{
+    std::mutex cacheMx;
+    std::map<juce::String, std::weak_ptr<km::ContentModel>> contentCache;
+    std::map<juce::String, std::weak_ptr<km::VoiceModel>> voiceCache;
+    juce::String cacheKey (const juce::File& f) { return f.getFullPathName() + (preferGpu() ? "|G" : "|C"); }
+}
+
+std::shared_ptr<km::ContentModel> cachedContent (const juce::File& onnx, juce::String& error)
+{
+    std::lock_guard<std::mutex> lk (cacheMx);
+    auto& w = contentCache[cacheKey (onnx)];
+    if (auto m = w.lock()) return m;
+    auto m = loadContent (onnx, error);
+    w = m;
+    return m;
+}
+
+std::shared_ptr<km::VoiceModel> cachedVoice (const juce::File& onnx, juce::String& error)
+{
+    std::lock_guard<std::mutex> lk (cacheMx);
+    auto& w = voiceCache[cacheKey (onnx)];
+    if (auto m = w.lock()) return m;
+    auto m = loadVoice (onnx, error);
+    w = m;
+    return m;
+}
+}

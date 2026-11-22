@@ -218,7 +218,8 @@ public:
     void allNotesOff() { heldN = 0; }
 
     // l/r: Leadstimme (wird um die Latenz verzögert zurückgeschrieben), hl/hr: Harmonien (gleiche Zeitachse)
-    void process (float* l, float* r, int numCh, int n, const float* scL, const float* scR, float* hl, float* hr)
+    // slotOut (optional): pro Stimme das rohe Signal (mit Timing-Humanize, ohne Pegel/Panorama) – für die ARA-Hintergrundberechnung
+    void process (float* l, float* r, int numCh, int n, const float* scL, const float* scR, float* hl, float* hr, float* const* slotOut = nullptr)
     {
         Params p; { std::lock_guard<std::mutex> lk (paramMx); p = prm; }
         {   // Anzeige: kommt etwas im Sidechain / per MIDI an?
@@ -238,6 +239,7 @@ public:
         if (! active)
         {
             for (int i = 0; i < n; ++i) { hl[i] = hr[i] = 0.0f; }
+            if (slotOut != nullptr) for (int s = 0; s < harmony::kSlots; ++s) if (slotOut[s] != nullptr) std::fill (slotOut[s], slotOut[s] + n, 0.0f);
             // Ringe trotzdem füttern, damit beim Einschalten Vorlauf da ist
             for (int i = 0; i < n; ++i) pushInput (l[i], numCh > 1 ? r[i] : l[i], scL ? (scR ? 0.5f * (scL[i] + scR[i]) : scL[i]) : 0.0f);
             return;
@@ -270,7 +272,7 @@ public:
                 auto& rt = slotRt[(size_t) s]; const auto& sp = p.slot[(size_t) s];
                 rt.lvl += 0.0008 * ((sp.on ? (double) sp.level * sp.level * 1.6 : 0.0) - rt.lvl);
                 rt.pan += 0.0008 * ((double) sp.pan - rt.pan);
-                if (rt.lvl < 1e-5) continue;
+                if (rt.lvl < 1e-5 && slotOut == nullptr) continue;
                 if (gap && ++rt.gapCount == (int) (0.03 * fs))
                 {
                     // neuer, zufälliger Einsatzversatz für die nächste Phrase
@@ -284,6 +286,7 @@ public:
                 float v = 0.0f;
                 if (pos >= 0 && pos < ready) v = outRing[(size_t) s][(size_t) (pos % (long long) ringN)];
                 else if (pos >= ready && sp.on && status.contentReady.load() && status.loadedVoices.load() > 0 && ! status.loading.load()) under = true;
+                if (slotOut != nullptr) { slotOut[s][i] = sp.on ? v : 0.0f; continue; }
                 const double ang = (rt.pan * 0.5 + 0.5) * kPi * 0.5;
                 const double g = rt.lvl * p.master;
                 sl += v * g * std::cos (ang) * 1.4142; sr += v * g * std::sin (ang) * 1.4142;
@@ -712,6 +715,66 @@ private:
     int underruns = 0; unsigned blockCount = 0;
     std::vector<float> seg, wav16, feats, phone, f0Buf, rnd, audio48, body;
     std::vector<int64_t> pitchBuf;
+};
+
+
+//==============================================================================
+// Komplette Aufnahme offline durchrechnen (für ARA / "im Hintergrund berechnen").
+// Ergebnis: pro eingeschalteter Stimme ein Monosignal gleicher Länge und Rate (Timing-Humanize schon drin,
+// Pegel und Panorama NICHT – die werden beim Abspielen live gemischt).
+struct OfflineHarmonyJob
+{
+    std::shared_ptr<ContentModel> content;
+    std::array<std::shared_ptr<VoiceModel>, harmony::kSlots> voices {};
+    HarmonyEngine::Params params;                          // slot[i].on = soll berechnet werden
+    std::array<float*, harmony::kSlots> out {};            // Ziel pro Stimme (Länge n), nullptr = nicht gebraucht
+    std::function<void (long long validSamples)> progress; // wie weit die Ausgabe schon gültig ist
+    std::atomic<bool>* cancel = nullptr;
+
+    bool run (const float* const* in, int numCh, long long n, double sr)
+    {
+        if (! content) return false;
+        HarmonyEngine e;
+        e.loadContent = [c = content] { return c; };
+        e.loadVoice = [this] (int s) { return voices[(size_t) s]; };
+        constexpr int B = 4096;
+        e.prepare (sr, B);
+        auto p = params; p.enabled = true; p.master = 1.0f;
+        for (int s = 0; s < harmony::kSlots; ++s) { p.slot[(size_t) s].level = 1.0f; p.slot[(size_t) s].pan = 0.0f; if (! voices[(size_t) s]) p.slot[(size_t) s].on = false; }
+        e.setParams (p);
+        e.setNonRealtime (true);
+        std::vector<float> l (B), r (B), hl (B), hr (B), scratch ((size_t) B * harmony::kSlots);
+        std::array<float*, harmony::kSlots> so {};
+        for (int s = 0; s < harmony::kSlots; ++s) so[(size_t) s] = scratch.data() + (size_t) s * B;
+        long long fed = 0, lat = -1;
+        while (true)
+        {
+            if (cancel != nullptr && cancel->load()) return false;
+            const int m = B;
+            for (int i = 0; i < m; ++i)
+            {
+                const long long k = fed + i;
+                l[(size_t) i] = k < n ? in[0][k] : 0.0f;
+                r[(size_t) i] = k < n ? in[numCh > 1 ? 1 : 0][k] : 0.0f;
+            }
+            e.process (l.data(), r.data(), 2, m, nullptr, nullptr, hl.data(), hr.data(), so.data());
+            if (lat < 0) lat = e.latencySamples();
+            for (int s = 0; s < harmony::kSlots; ++s)
+            {
+                if (out[(size_t) s] == nullptr || ! p.slot[(size_t) s].on) continue;
+                for (int i = 0; i < m; ++i)
+                {
+                    const long long j = fed + i - lat;
+                    if (j >= 0 && j < n) out[(size_t) s][j] = so[(size_t) s][i];
+                }
+            }
+            fed += m;
+            const long long valid = std::min (n, std::max (0LL, fed - lat));
+            if (progress) progress (valid);
+            if (valid >= n) break;
+        }
+        return true;
+    }
 };
 
 } // namespace km

@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v10.7 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v11 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1560,8 +1560,9 @@ VoiceTile::VoiceTile (KMVocalPushProcessor& p, int s)
     interval.setJustificationType (Justification::centred);
 }
 
-void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel)
+void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel, float ad)
 {
+    araDone = ad;
     const bool changedName = n != name;
     name = n; mode = m; note = nt; selected = sel;
     meter = jmax (jlimit (0.0f, 1.0f, lv * 4.0f), meter * 0.88f);
@@ -1599,6 +1600,18 @@ void VoiceTile::paint (Graphics& g)
     auto mr = getLocalBounds().toFloat().reduced (9.0f, 0).removeFromBottom (8).withTrimmedBottom (4);
     g.setColour (Colours::white.withAlpha (0.06f)); g.fillRoundedRectangle (mr, 2.0f);
     if (on) { g.setColour (c); g.fillRoundedRectangle (mr.withWidth (mr.getWidth() * meter), 2.0f); }
+    if (on && araDone >= 0.0f)
+    {   // ARA: Fortschritt der Hintergrundberechnung dieser Stimme
+        const bool fin = araDone >= 0.999f;
+        g.setColour (fin ? Colour (0xff7ee08a) : col::gold); g.setFont (font (10.0f));
+        g.drawText (fin ? String::fromUTF8 ("✓ fertig") : String (roundToInt (araDone * 100.0f)) + " %",
+                    Rectangle<float> (r.getX(), mr.getY() - 13, r.getWidth() - 6, 11), Justification::centredLeft);
+        if (! fin)
+        {
+            g.setColour (col::gold.withAlpha (0.35f)); g.fillRoundedRectangle (mr, 2.0f);
+            g.setColour (col::gold); g.fillRoundedRectangle (mr.withWidth (mr.getWidth() * araDone), 2.0f);
+        }
+    }
     if (on && note >= 0)
     {
         g.setColour (t.dim); g.setFont (font (8.5f, false));
@@ -1632,7 +1645,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
       pitchHum (p.apvts, pid::hPitchHum, "PITCH HUMANIZE"), timeHum (p.apvts, pid::hTimeHum, "TIMING HUMANIZE"), stage (p)
 {
     modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nOKTAVE: jede Stimme singt die Lead in der gewählten Oktave\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
-    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &pitchHum, &timeHum, &modeScreen, &stage }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &pitchHum, &timeHum, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER"));
     gpuBtn.setTooltip (String::fromUTF8 ("Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));
     cpuBtn.setTooltip (String::fromUTF8 ("Mit dem Prozessor rechnen (besser bei schwacher eingebauter Laptop-Grafik). Wird für diesen Rechner gemerkt."));
@@ -1784,7 +1797,7 @@ void HarmonyPage::resized()
     cache.invalidate();
     const int top = 96, bottom = getHeight() - 30;
     leftCard = { 16, top, 300, bottom - top };
-    stageCard = { 326, top, getWidth() - 326 - 16, 300 };
+    stageCard = { 326, top, getWidth() - 326 - 16, 318 };
     tilesCard = { 326, stageCard.getBottom() + 10, stageCard.getWidth(), bottom - stageCard.getBottom() - 10 };
     folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28 - 112, 28);
     gpuBtn.setBounds (folderBtn.getRight() + 8, folderBtn.getY(), 50, 28);
@@ -1809,7 +1822,12 @@ void HarmonyPage::resized()
     auto fr = Rectangle<int> (leftCard.getX() + 10, modeScreen.getBottom() + 12, leftCard.getWidth() - 20, leftCard.getBottom() - modeScreen.getBottom() - 22);
     const int fw = fr.getWidth() / 3;
     master.setBounds (fr.removeFromLeft (fw)); pitchHum.setBounds (fr.removeFromLeft (fw)); timeHum.setBounds (fr);
-    stage.setBounds (stageCard.reduced (12).withTrimmedTop (26));
+    {
+        auto sa = stageCard.reduced (12).withTrimmedTop (26);
+        araStrip.setBounds (sa.removeFromBottom (54));
+        sa.removeFromBottom (6);
+        stage.setBounds (sa);
+    }
     // Kacheln: 2 Reihen à 5 Stimmen
     auto area = tilesCard.reduced (12).withTrimmedTop (34);
     const int cols = 5, rowGap = 10;
@@ -1855,7 +1873,110 @@ void HarmonyPage::tick (float phase)
     cpu = cpu * 0.8f + st.cpu.load() * 0.2f;
     modeScreen.repaint();
     stage.update (names, phase);
+    araSt = proc.getAraStatus();
+    araStrip.update (araSt, active, roundToInt (proc.harmony.latencySamples() * 1000.0 / juce::jmax (1.0, proc.getSampleRate())), phase);
     for (auto* t : tiles)
         t->setVoice (t->slot < names.size() ? names[t->slot] : String(), mode, st.level[(size_t) t->slot].load(),
-                     active && loaded > 0 ? st.note[(size_t) t->slot].load() : -1, stage.selected == t->slot);
+                     active && loaded > 0 ? st.note[(size_t) t->slot].load() : -1, stage.selected == t->slot,
+                     araSt.bound ? araSt.slotDone[(size_t) t->slot] : -1.0f);
 }
+
+//------------------------------------------------------------------------------
+void AraStrip::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (col::screen); g.fillRoundedRectangle (r, 10.0f);
+    g.setColour (Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
+    auto in = r.reduced (12.0f, 7.0f);
+    auto row1 = in.removeFromTop (18.0f);
+    const Colour green (0xff7ee08a), red (0xffff6a50);
+    // Modus-Plakette
+    const bool bound = st.bound;
+    const String badge = bound ? String::fromUTF8 ("ARA · IM HINTERGRUND") : String::fromUTF8 ("ECHTZEIT");
+    const Colour bc = bound ? green : col::orange;
+    auto b = row1.removeFromLeft (bound ? 150.0f : 90.0f);
+    g.setColour (bc.withAlpha (0.18f)); g.fillRoundedRectangle (b, 9.0f);
+    g.setColour (bc); g.drawRoundedRectangle (b.reduced (0.5f), 9.0f, 1.0f);
+    g.setFont (font (9.5f)); g.drawText (badge, b, Justification::centred);
+    row1.removeFromLeft (10.0f);
+
+    String activity, detail;
+    Colour ac = col::sText;
+    float overall = -1.0f;
+    if (bound)
+    {
+        activity = st.activity; detail = st.detail;
+        using P = kmara::Status;
+        if (st.phase == P::computing || st.phase == P::readingAudio || st.phase == P::loadingModels) ac = col::gold;
+        else if (st.phase == P::ready) ac = green;
+        else if (st.phase == P::error) ac = red;
+        if (st.phase != P::noVoices && st.phase != P::noAudio && st.phase != P::notAvailable) overall = st.overall;
+    }
+    else
+    {
+        activity = live ? String::fromUTF8 ("Rechnet live mit  ·  Verzögerung ca. ") + String (latMs) + " ms (gleicht die DAW aus)"
+                        : String::fromUTF8 ("Bereit – rechnet live, sobald eine Stimme eingeschaltet ist");
+        detail = String::fromUTF8 ("Tipp für Reaper: Plugin mit ARA laden (Rechtsklick auf das Plugin → \"Enable ARA\") – dann wird alles im Hintergrund berechnet, ohne Verzögerung und auch auf schwachen Rechnern.");
+    }
+    // Aktivität (bei laufender Arbeit mit kleinem drehenden Punkt)
+    if (bound && (st.phase == kmara::Status::computing || st.phase == kmara::Status::readingAudio || st.phase == kmara::Status::loadingModels))
+    {
+        auto d = row1.removeFromLeft (14.0f).withSizeKeepingCentre (10.0f, 10.0f);
+        const float a = ph * 0.25f;
+        g.setColour (col::gold.withAlpha (0.25f)); g.drawEllipse (d, 2.0f);
+        Path arc; arc.addCentredArc (d.getCentreX(), d.getCentreY(), 5.0f, 5.0f, a, 0.0f, 1.6f, true);
+        g.setColour (col::gold); g.strokePath (arc, PathStrokeType (2.0f));
+        row1.removeFromLeft (6.0f);
+    }
+    if (overall >= 0.0f)
+    {
+        auto pr = row1.removeFromRight (60.0f);
+        g.setColour (overall >= 0.999f ? green : col::gold); g.setFont (font (14.0f));
+        g.drawText (String (roundToInt (overall * 100.0f)) + " %", pr, Justification::centredRight);
+    }
+    g.setColour (ac); g.setFont (font (12.0f));
+    g.drawFittedText (activity, row1.toNearestInt(), Justification::centredLeft, 1, 0.8f);
+
+    in.removeFromTop (2.0f);
+    auto row2 = in.removeFromTop (13.0f);
+    g.setColour (col::sDim); g.setFont (font (9.5f, false));
+    g.drawFittedText (detail, row2.toNearestInt(), Justification::centredLeft, 1, 0.75f);
+
+    // Zeitleiste: jede Aufnahme auf der Spur; gold = fertig berechnet, gestreift = wird gerade berechnet
+    in.removeFromTop (3.0f);
+    auto bar = in.removeFromTop (8.0f);
+    if (bound && ! st.regions.empty() && st.songEnd > st.songStart)
+    {
+        const double span = st.songEnd - st.songStart;
+        auto xOf = [&] (double t) { return bar.getX() + (float) ((t - st.songStart) / span) * bar.getWidth(); };
+        g.setColour (Colours::white.withAlpha (0.04f)); g.fillRoundedRectangle (bar, 3.0f);
+        for (auto& rg : st.regions)
+        {
+            Rectangle<float> rr (xOf (rg.start), bar.getY(), jmax (2.0f, xOf (rg.end) - xOf (rg.start)), bar.getHeight());
+            g.setColour (Colours::white.withAlpha (0.13f)); g.fillRoundedRectangle (rr, 2.0f);
+            if (rg.audioState == 2)
+            {
+                g.setColour (rg.done >= 0.999f ? green.withAlpha (0.85f) : col::gold);
+                g.fillRoundedRectangle (rr.withWidth (rr.getWidth() * rg.done), 2.0f);
+            }
+            if (rg.working || rg.audioState == 1)
+            {
+                Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (rr.toNearestInt());
+                g.setColour (Colours::white.withAlpha (0.18f));
+                const float off = std::fmod (ph * 1.5f, 12.0f);
+                for (float x = rr.getX() - 12.0f + off; x < rr.getRight(); x += 12.0f)
+                {
+                    Path p; p.startNewSubPath (x, rr.getBottom()); p.lineTo (x + 6.0f, rr.getY()); p.lineTo (x + 10.0f, rr.getY()); p.lineTo (x + 4.0f, rr.getBottom()); p.closeSubPath();
+                    g.fillPath (p);
+                }
+            }
+        }
+        if (st.playhead >= st.songStart && st.playhead <= st.songEnd)
+        {
+            g.setColour (Colours::white);
+            g.fillRect (Rectangle<float> (xOf (st.playhead) - 1.0f, bar.getY() - 2.0f, 2.0f, bar.getHeight() + 4.0f));
+        }
+    }
+}
+

@@ -16,4 +16,8 @@ namespace kmort
 
     std::shared_ptr<km::ContentModel> loadContent (const juce::File& onnx, juce::String& error);
     std::shared_ptr<km::VoiceModel> loadVoice (const juce::File& onnx, juce::String& error);
+
+    // wie oben, aber ein schon geladenes Modell wird wiederverwendet (Echtzeit-Engine und ARA teilen sich die Modelle)
+    std::shared_ptr<km::ContentModel> cachedContent (const juce::File& onnx, juce::String& error);
+    std::shared_ptr<km::VoiceModel> cachedVoice (const juce::File& onnx, juce::String& error);
 }

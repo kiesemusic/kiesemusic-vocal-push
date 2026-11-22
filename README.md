@@ -87,3 +87,11 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
 - v10.5: Modus TONART (erste Option): Grundton A–G als Knöpfe, #/b, MAJOR/MINOR → Terz/Quinte/Oktave leitereigen.
   Info-Box oben, Fader unten. Pitch-Humanize deutlich stärker (bis ~±50 Cent, Einschleifen am Tonanfang), Timing-Humanize bis ±70 ms.
   10 Stimmen-Plätze (2 Reihen à 5), Plätze bleiben pro Projekt fest zugeordnet.
+
+## v11 – ARA (Reaper, Cubase, Studio One, Logic)
+- Plugin als ARA-Effekt laden (Reaper: Rechtsklick auf das Plugin → "Enable ARA"): Das Plugin liest die Gesangs-Items direkt
+  aus dem Projekt und berechnet die Harmonien (Modus TONART/OKTAVE) im Hintergrund – ohne Verzögerung, auch auf schwachen Rechnern.
+- Lautstärke/Stereoposition wirken sofort; Tonart, Intervall, Oktave, Humanize oder neue Aufnahme = automatische Neuberechnung.
+- Fertige Berechnungen werden zwischengespeichert (`%APPDATA%/KieseMusic/HarmonyCache`, max. 6 GB).
+- Statuszeile unter der Bühne: Modus (ARA/ECHTZEIT), was gerade passiert, Prozent, Restzeit, Zeitleiste der Aufnahmen.
+- BEAT/MIDI laufen auch im ARA-Modus live (brauchen das Live-Signal).

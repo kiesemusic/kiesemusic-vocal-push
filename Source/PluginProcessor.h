@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "KMOrt.h"
+#include "KMAra.h"
 #include "dsp/KMVocalChain.h"
 
 // Parameter-IDs
@@ -78,14 +79,17 @@ struct MeterBus
 };
 
 class KMVocalPushProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
+                           #if JucePlugin_Enable_ARA
+                            , public juce::AudioProcessorARAExtension
+                           #endif
 {
     std::atomic<bool> pitchOffPending { false };
 public:
     KMVocalPushProcessor();
-    ~KMVocalPushProcessor() override { cancelPendingUpdate(); }
+    ~KMVocalPushProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -146,6 +150,17 @@ public:
     bool slotIsFemale (int i) const { return ((femaleMask.load() >> i) & 1u) != 0; }              // Name pro Slot ("" = frei)
     juce::String harmonyError() const { const juce::ScopedLock sl (harmonyLock); return harmonyErr; }
 
+    // ARA (Reaper u. a.): Harmonien werden im Hintergrund berechnet
+    kmara::Status getAraStatus() const { const juce::ScopedLock sl (araLock); return araStatus; }
+    bool isAraBound() const
+    {
+       #if JucePlugin_Enable_ARA
+        return isPlaybackRenderer();
+       #else
+        return false;
+       #endif
+    }
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     float get (const juce::String& id) const { return apvts.getRawParameterValue (id)->load(); }
@@ -153,6 +168,14 @@ private:
     int totalLatency() const;
 
     void scanHarmonyFolder();
+    void updateAra();                                           // Message-Thread, 5x pro Sekunde
+    struct AraTimer : juce::Timer { KMVocalPushProcessor& p; explicit AraTimer (KMVocalPushProcessor& x) : p (x) {} void timerCallback() override { p.updateAra(); } };
+    std::unique_ptr<AraTimer> araTimer;
+    mutable juce::CriticalSection araLock;
+    kmara::Status araStatus;
+    std::array<std::atomic<uint64_t>, km::harmony::kSlots> araHash {};
+    juce::AudioBuffer<float> araRing, araAligned;
+    int araRingPos = 0;
     mutable juce::CriticalSection harmonyLock;
     juce::File harmonyDir;
     juce::StringArray slotNames;

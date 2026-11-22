@@ -215,17 +215,28 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseUp (const juce::MouseEvent&) override;
-    void setVoice (const juce::String& name, int mode, float level, int note, bool sel);
+    void setVoice (const juce::String& name, int mode, float level, int note, bool sel, float araDone = -1.0f);
     const int slot;
     std::function<void (int)> onSelect;
     std::function<void()> onEmptyClick;
 private:
     KMVocalPushProcessor& proc;
     juce::String name;
-    int mode = 0, note = -1; float meter = 0; bool selected = false;
+    int mode = 0, note = -1; float meter = 0, araDone = -1.0f; bool selected = false;
     kmui::MiniSlider level;
     kmui::Segments octave;
     kmui::Choice interval, midiNote;
+};
+
+// Statuszeile: was die Harmony Engine gerade macht (ARA-Hintergrundberechnung oder Echtzeit)
+class AraStrip : public juce::Component
+{
+public:
+    void paint (juce::Graphics&) override;
+    void update (const kmara::Status& s, bool realtimeActive, int latencyMs, float phase) { st = s; live = realtimeActive; latMs = latencyMs; ph = phase; repaint(); }
+private:
+    kmara::Status st;
+    bool live = false; int latMs = 0; float ph = 0;
 };
 
 class HarmonyPage : public juce::Component
@@ -250,6 +261,8 @@ private:
     kmui::Fader master, pitchHum, timeHum;
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
+    AraStrip araStrip;
+    kmara::Status araSt;
     juce::OwnedArray<VoiceTile> tiles;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::StringArray names;
