@@ -110,7 +110,7 @@ void Renderer::prepareToPlay (double sampleRate, int maximumSamplesPerBlock, int
 bool Renderer::processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProcessor::Realtime,
                              const juce::AudioPlayHead::PositionInfo& positionInfo) noexcept
 {
-    const int n = buffer.getNumSamples(), numCh = buffer.getNumChannels();
+    const int n = buffer.getNumSamples();
     buffer.clear();
     const int hn = juce::jmin (n, harm.getNumSamples());
     harm.clear();
@@ -119,58 +119,79 @@ bool Renderer::processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProces
     playing = isPlaying;
     playheadSeconds = (double) timeInSamples / sr;
     if (! isPlaying) return true;
-
     const juce::ScopedTryReadLock lk (doc.modelLock);
     if (! lk.isLocked()) return true;
-
     const double t0 = (double) timeInSamples / sr;
-    float* hl = harm.getWritePointer (0);
-    float* hr = harm.getWritePointer (1);
     for (auto* region : getPlaybackRegions())
+        Document::mixRegion (region, t0, sr, n, &buffer, harm.getWritePointer (0), harm.getWritePointer (1), hn, mix);
+    return true;
+}
+
+void Document::mixRegion (juce::ARAPlaybackRegion* region, double t0, double sr, int n,
+                          juce::AudioBuffer<float>* lead, float* hl, float* hr, int hn, const Mix& mix) noexcept
+{
+    auto* src = region->getAudioModification()->getAudioSource<AudioSource>();
+    if (src == nullptr) return;
+    auto& sd = *src->data;
+    if (sd.state.load() != 2 || sd.n < 2) return;
+    const double ps = region->getStartInPlaybackTime(), pe = ps + region->getDurationInPlaybackTime();
+    const double ms = region->getStartInAudioModificationTime();
+    const int k0 = juce::jlimit (0, n, (int) std::ceil ((ps - t0) * sr));
+    const int k1 = juce::jlimit (0, n, (int) std::ceil ((pe - t0) * sr));
+    if (k0 >= k1) return;
+    std::array<VoiceCache*, km::harmony::kSlots> vc {};
+    bool anyVoice = false;
+    if (mix.harmonies && hl != nullptr)
+        for (int s = 0; s < km::harmony::kSlots; ++s)
+            if (mix.hash[(size_t) s] != 0 && (mix.gl[(size_t) s] != 0.0f || mix.gr[(size_t) s] != 0.0f))
+                { vc[(size_t) s] = sd.findRealtime (mix.hash[(size_t) s]); anyVoice = anyVoice || vc[(size_t) s] != nullptr; }
+    if (! anyVoice && lead == nullptr) return;
+    const int numCh = lead != nullptr ? lead->getNumChannels() : 0;
+    for (int k = k0; k < k1; ++k)
     {
-        auto* src = region->getAudioModification()->getAudioSource<AudioSource>();
-        if (src == nullptr) continue;
-        auto& sd = *src->data;
-        if (sd.state.load() != 2 || sd.n < 2) continue;
-        const double ps = region->getStartInPlaybackTime(), pe = ps + region->getDurationInPlaybackTime();
-        const double ms = region->getStartInAudioModificationTime();
-        const int k0 = juce::jlimit (0, n, (int) std::ceil ((ps - t0) * sr));
-        const int k1 = juce::jlimit (0, n, (int) std::ceil ((pe - t0) * sr));
-        if (k0 >= k1) continue;
-        // berechnete Stimmen für diese Aufnahme suchen
-        std::array<VoiceCache*, km::harmony::kSlots> vc {};
-        bool anyVoice = false;
-        if (mix.harmonies)
-            for (int s = 0; s < km::harmony::kSlots; ++s)
-                if (mix.hash[(size_t) s] != 0 && (mix.gl[(size_t) s] != 0.0f || mix.gr[(size_t) s] != 0.0f))
-                    { vc[(size_t) s] = sd.findRealtime (mix.hash[(size_t) s]); anyVoice = anyVoice || vc[(size_t) s] != nullptr; }
-        const double srcPerSong = sd.sr;
-        for (int k = k0; k < k1; ++k)
+        const double pos = ((t0 + k / sr) - ps + ms) * sd.sr;
+        const long long i = (long long) std::floor (pos);
+        if (i < 0 || i + 1 >= sd.n) continue;
+        const float fr = (float) (pos - (double) i);
+        for (int c = 0; c < numCh; ++c)
         {
-            const double pos = ((t0 + k / sr) - ps + ms) * srcPerSong;
-            const long long i = (long long) std::floor (pos);
-            if (i < 0 || i + 1 >= sd.n) continue;
-            const float fr = (float) (pos - (double) i);
-            for (int c = 0; c < numCh; ++c)
+            const auto& a = sd.audio[(size_t) juce::jmin (c, sd.numCh - 1)];
+            lead->getWritePointer (c)[k] += a[(size_t) i] + fr * (a[(size_t) i + 1] - a[(size_t) i]);
+        }
+        if (anyVoice && k < hn)
+        {
+            float l = 0, r = 0;
+            for (int s = 0; s < km::harmony::kSlots; ++s)
             {
-                const auto& a = sd.audio[(size_t) juce::jmin (c, sd.numCh - 1)];
-                buffer.getWritePointer (c)[k] += a[(size_t) i] + fr * (a[(size_t) i + 1] - a[(size_t) i]);
+                auto* v = vc[(size_t) s];
+                if (v == nullptr || i + 1 >= v->valid.load (std::memory_order_relaxed)) continue;
+                const float x = v->data[(size_t) i] + fr * (v->data[(size_t) i + 1] - v->data[(size_t) i]);
+                l += x * mix.gl[(size_t) s]; r += x * mix.gr[(size_t) s];
             }
-            if (anyVoice && k < hn)
-            {
-                float l = 0, r = 0;
-                for (int s = 0; s < km::harmony::kSlots; ++s)
-                {
-                    auto* v = vc[(size_t) s];
-                    if (v == nullptr || i + 1 >= v->valid.load (std::memory_order_relaxed)) continue;
-                    const float x = v->data[(size_t) i] + fr * (v->data[(size_t) i + 1] - v->data[(size_t) i]);
-                    l += x * mix.gl[(size_t) s]; r += x * mix.gr[(size_t) s];
-                }
-                hl[k] += l; hr[k] += r;
-            }
+            hl[k] += l; hr[k] += r;
         }
     }
+}
+
+bool Document::renderTimeline (double t0, double sr, int n, float* hl, float* hr, const Mix& mix) noexcept
+{
+    const juce::ScopedTryReadLock lk (modelLock);
+    if (! lk.isLocked()) return false;
+    auto* d = getDocument();
+    if (d == nullptr) return false;
+    for (auto* seq : d->getRegionSequences())
+        for (auto* region : seq->getPlaybackRegions())
+            mixRegion (region, t0, sr, n, nullptr, hl, hr, n, mix);
     return true;
+}
+
+std::vector<juce::ARAPlaybackRegion*> Document::allRegions()
+{
+    std::vector<juce::ARAPlaybackRegion*> v;
+    if (auto* d = getDocument())
+        for (auto* seq : d->getRegionSequences())
+            for (auto* region : seq->getPlaybackRegions()) v.push_back (region);
+    return v;
 }
 
 //==============================================================================

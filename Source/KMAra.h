@@ -106,6 +106,14 @@ namespace kmara
 
     class Document;
 
+    // Mischung der fertigen Stimmen (Pegel/Panorama pro Stimme + welche Berechnung)
+    struct Mix
+    {
+        bool harmonies = false;
+        std::array<float, km::harmony::kSlots> gl {}, gr {};
+        std::array<uint64_t, km::harmony::kSlots> hash {};
+    };
+
     class Renderer : public juce::ARAPlaybackRenderer
     {
     public:
@@ -115,13 +123,7 @@ namespace kmara
         bool processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProcessor::Realtime realtime,
                            const juce::AudioPlayHead::PositionInfo& positionInfo) noexcept override;
 
-        // vom Prozessor vor jedem Block gesetzt
-        struct Mix
-        {
-            bool harmonies = false;
-            std::array<float, km::harmony::kSlots> gl {}, gr {};
-            std::array<uint64_t, km::harmony::kSlots> hash {};
-        } mix;
+        Mix mix;                                // vom Prozessor vor jedem Block gesetzt
         juce::AudioBuffer<float> harm;          // berechnete Harmonien für diesen Block (Stereo)
         std::atomic<double> playheadSeconds { -1.0 };
         std::atomic<bool> playing { false };
@@ -142,6 +144,14 @@ namespace kmara
         void setRequest (const void* instance, const Request& req, const std::vector<std::shared_ptr<SourceData>>& sources);
         void removeRequest (const void* instance);
         Status makeStatus (const Request& req, const std::vector<juce::ARAPlaybackRegion*>& regions, double playhead, bool playing);
+
+        // eine Region in einen Block mischen (Lead optional, Harmonien optional) – Echtzeit-tauglich
+        static void mixRegion (juce::ARAPlaybackRegion* region, double t0, double sr, int n,
+                               juce::AudioBuffer<float>* lead, float* hl, float* hr, int hn, const Mix& mix) noexcept;
+        // Harmonien für alle Aufnahmen des Dokuments (für die sichtbare Instanz, wenn Reaper die Wiedergabe
+        // einer zweiten, unsichtbaren Instanz gibt – Track-FX)
+        bool renderTimeline (double t0, double sr, int n, float* hl, float* hr, const Mix& mix) noexcept;
+        std::vector<juce::ARAPlaybackRegion*> allRegions();
 
     protected:
         void willBeginEditing (juce::ARADocument*) override { modelLock.enterWrite(); }

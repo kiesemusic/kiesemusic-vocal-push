@@ -199,6 +199,9 @@ bool KMVocalPushProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
 
 int KMVocalPushProcessor::totalLatency() const
 {
+   #if JucePlugin_Enable_ARA
+    if (isPlaybackRenderer() && ! isEditorView()) return 0;   // reine Wiedergabe-Instanz (Reaper Track-FX)
+   #endif
     const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
     return roundToInt (os + core.latencySamples() / 2.0) + postLatency.load() + preLatency.load() + harmonyLatency.load();
 }
@@ -208,7 +211,7 @@ KMVocalPushProcessor::~KMVocalPushProcessor()
     cancelPendingUpdate();
     araTimer.reset();
    #if JucePlugin_Enable_ARA
-    if (auto* r = getPlaybackRenderer<kmara::Renderer>()) r->doc.removeRequest (this);
+    if (auto* d = araDocument()) d->removeRequest (this);
    #endif
 }
 
@@ -217,6 +220,7 @@ void KMVocalPushProcessor::didBindToARA() noexcept
 {
     AudioProcessorARAExtension::didBindToARA();
     ++kmara::diag().binds;
+    triggerAsyncUpdate();   // Latenz neu melden
     kmara::log (String ("Instanz ") + String::toHexString ((pointer_sized_int) this) + String (" an ARA gebunden (Wiedergabe: ") + (isPlaybackRenderer() ? "ja" : "nein")
                 + ", Editor-Renderer: " + (isEditorRenderer() ? "ja" : "nein") + ", Ansicht: " + (isEditorView() ? "ja" : "nein") + ")");
 }
@@ -236,6 +240,7 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
    #endif
     araRing.setSize (2, (int) (sampleRate * 2.0) + samplesPerBlock); araRing.clear(); araRingPos = 0;
     araAligned.setSize (2, jmax (1, samplesPerBlock) * 2);
+    araLocal.setSize (2, jmax (1, samplesPerBlock) * 2);
     baseRate = sampleRate;
     const auto numCh = (size_t) jmax (1, getTotalNumOutputChannels());
     oversampler = std::make_unique<dsp::Oversampling<float>> (numCh, 1, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
@@ -275,11 +280,12 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     bool araHarm = false;
     const float* araHL = nullptr; const float* araHR = nullptr;
    #if JucePlugin_Enable_ARA
-    if (auto* r = getPlaybackRenderer<kmara::Renderer>())
+    if (isBoundToARA())
     {
         const int em = engineMode ((int) get (pid::hMode));
-        araHarm = get (pid::harmonyOn) > 0.5f && (em == km::harmony::modeKey || em == km::harmony::modeLead);
-        r->mix.harmonies = araHarm;
+        const bool wantHarm = get (pid::harmonyOn) > 0.5f && (em == km::harmony::modeKey || em == km::harmony::modeLead);
+        kmara::Mix mix;
+        mix.harmonies = wantHarm;
         const float master = get (pid::hMaster) / 100.0f;
         for (int i = 0; i < km::harmony::kSlots; ++i)
         {
@@ -287,17 +293,47 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             const float lv = get (pid::hLvl (i)) / 100.0f;
             const float g = (h != 0 && get (pid::hOn (i)) > 0.5f) ? lv * lv * 1.6f * master : 0.0f;
             const double ang = (get (pid::hPan (i)) / 100.0 * 0.5 + 0.5) * MathConstants<double>::halfPi;
-            r->mix.hash[(size_t) i] = h;
-            r->mix.gl[(size_t) i] = (float) (g * std::cos (ang) * 1.4142);
-            r->mix.gr[(size_t) i] = (float) (g * std::sin (ang) * 1.4142);
+            mix.hash[(size_t) i] = h;
+            mix.gl[(size_t) i] = (float) (g * std::cos (ang) * 1.4142);
+            mix.gr[(size_t) i] = (float) (g * std::sin (ang) * 1.4142);
         }
-        processBlockForARA (buffer, isRealtime(), getPlayHead());
-        ++araBlocks;
-        if (araHarm && r->harm.getNumSamples() >= buffer.getNumSamples())
+        if (auto* r = getPlaybackRenderer<kmara::Renderer>())
         {
-            araHL = r->harm.getReadPointer (0); araHR = r->harm.getReadPointer (1);
+            if (! isEditorView())
+            {
+                // Reaper Track-FX: diese (unsichtbare) Instanz spielt nur die Aufnahme ab – bearbeitet wird in der sichtbaren Instanz
+                r->mix.harmonies = false;
+                processBlockForARA (buffer, isRealtime(), getPlayHead());
+                ++araBlocks;
+                return;
+            }
+            r->mix = mix;
+            processBlockForARA (buffer, isRealtime(), getPlayHead());
+            ++araBlocks;
+            if (wantHarm && r->harm.getNumSamples() >= buffer.getNumSamples())
+            {
+                araHarm = true;
+                araHL = r->harm.getReadPointer (0); araHR = r->harm.getReadPointer (1);
+            }
         }
-        else araHarm = false;
+        else if (wantHarm)
+        {
+            // Sichtbare Instanz ohne Wiedergabe-Rolle (Reaper Track-FX): Aufnahme kommt als normales Audio herein,
+            // die fertigen Harmonien holen wir passend zur Song-Position aus dem ARA-Dokument
+            if (auto* doc = araDocument())
+            {
+                const int nn = buffer.getNumSamples();
+                if (araLocal.getNumSamples() < nn) araLocal.setSize (2, nn, false, false, true);
+                araLocal.clear();
+                bool isPlaying = false; long long tis = 0;
+                if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) { isPlaying = pos->getIsPlaying(); tis = pos->getTimeInSamples().orFallback (0); }
+                if (isPlaying) doc->renderTimeline ((double) tis / getSampleRate(), getSampleRate(), nn, araLocal.getWritePointer (0), araLocal.getWritePointer (1), mix);
+                araPlayhead = isPlaying ? (double) tis / getSampleRate() : -1.0;
+                araHarm = true;
+                araHL = araLocal.getReadPointer (0); araHR = araLocal.getReadPointer (1);
+                ++araBlocks;
+            }
+        }
     }
    #endif
 
@@ -606,6 +642,17 @@ Array<File> KMVocalPushProcessor::harmonyFolderCandidates()
     return c;
 }
 
+#if JucePlugin_Enable_ARA
+kmara::Document* KMVocalPushProcessor::araDocument() const
+{
+    ARA::PlugIn::DocumentController* dc = nullptr;
+    if (auto* pr = getPlaybackRenderer()) dc = pr->getDocumentController();
+    else if (auto* er = getEditorRenderer()) dc = er->getDocumentController();
+    else if (auto* ev = getEditorView()) dc = ev->getDocumentController();
+    return dc != nullptr ? juce::ARADocumentControllerSpecialisation::getSpecialisedDocumentController<kmara::Document> (dc) : nullptr;
+}
+#endif
+
 void KMVocalPushProcessor::updateAra()
 {
    #if JucePlugin_Enable_ARA
@@ -618,10 +665,13 @@ void KMVocalPushProcessor::updateAra()
                     + " · Regionen Wiedergabe " + String (nr) + " / Vorhör " + String (ne)
                     + " · ARA-Blöcke " + String (araBlocks.load()) + " · Editor offen: " + (getActiveEditor() != nullptr ? "ja" : "nein"));
     }
+    auto* doc = araDocument();
     auto* r = getPlaybackRenderer<kmara::Renderer>();
-    if (r == nullptr)
+    if (doc == nullptr || (r != nullptr && ! isEditorView()))
     {
-        for (auto& h : araHash) h = 0;
+        // nicht gebunden – oder reine Wiedergabe-Instanz (die Einstellungen kommen von der sichtbaren Instanz)
+        if (doc != nullptr) doc->removeRequest (this);
+        if (doc == nullptr) for (auto& h : araHash) h = 0;
         const ScopedLock sl (araLock);
         araStatus = kmara::Status();
         return;
@@ -649,14 +699,16 @@ void KMVocalPushProcessor::updateAra()
     req.computeHashes();
     for (int i = 0; i < km::harmony::kSlots; ++i) araHash[(size_t) i] = req.slot[(size_t) i].hash;
 
-    const auto& regs = r->getPlaybackRegions();
-    std::vector<juce::ARAPlaybackRegion*> regions (regs.begin(), regs.end());
+    std::vector<juce::ARAPlaybackRegion*> regions;
+    if (r != nullptr) regions.assign (r->getPlaybackRegions().begin(), r->getPlaybackRegions().end());
+    else regions = doc->allRegions();
     std::vector<std::shared_ptr<kmara::SourceData>> sources;
     for (auto* reg : regions)
         if (auto* src = reg->getAudioModification()->getAudioSource<kmara::AudioSource>())
             if (std::find (sources.begin(), sources.end(), src->data) == sources.end()) sources.push_back (src->data);
-    r->doc.setRequest (this, req, sources);
-    auto st = r->doc.makeStatus (req, regions, r->playheadSeconds.load(), r->playing.load());
+    doc->setRequest (this, req, sources);
+    const double phs = r != nullptr ? r->playheadSeconds.load() : araPlayhead.load();
+    auto st = doc->makeStatus (req, regions, phs, r != nullptr ? r->playing.load() : phs >= 0.0);
     if (! harmOn)
     {
         st.phase = kmara::Status::noVoices;

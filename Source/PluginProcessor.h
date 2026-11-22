@@ -169,10 +169,13 @@ public:
        #endif
     }
     std::atomic<int> araBlocks { 0 };
+   #if JucePlugin_Enable_ARA
+    kmara::Document* araDocument() const;
+   #endif
     bool isAraBound() const
     {
        #if JucePlugin_Enable_ARA
-        return isPlaybackRenderer();
+        return isBoundToARA() && ! (isPlaybackRenderer() && ! isEditorView());
        #else
         return false;
        #endif
@@ -191,7 +194,8 @@ private:
     mutable juce::CriticalSection araLock;
     kmara::Status araStatus;
     std::array<std::atomic<uint64_t>, km::harmony::kSlots> araHash {};
-    juce::AudioBuffer<float> araRing, araAligned;
+    juce::AudioBuffer<float> araRing, araAligned, araLocal;
+    std::atomic<double> araPlayhead { -1.0 };
     int araRingPos = 0, araLogTick = 0;
     mutable juce::CriticalSection harmonyLock;
     juce::File harmonyDir;
