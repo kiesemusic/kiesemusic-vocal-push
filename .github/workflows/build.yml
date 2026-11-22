@@ -70,15 +70,12 @@ jobs:
         run: |
           mkdir -p out
           cp -r "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
-          cp "build/KMVocalPush_artefacts/Release/Standalone/KieseMusic Vocal Push.exe" out/ || true
+          # keine Standalone-.exe im Download (Chrome stuft unsignierte .exe-Dateien als "schädlich" ein)
           # ONNX Runtime für die Harmony Engine neben das Plugin legen (eigener Name, damit keine fremde Version greift)
           D="out/KieseMusic Vocal Push.vst3/Contents/x86_64-win"
           cp build/ort/onnxruntime-pkg/lib/onnxruntime.dll "$D/kmonnxruntime_cpu.dll"
           cp build/ort/dml/onnxruntime.dll "$D/kmonnxruntime.dll"
           cp build/ort/dml/DirectML.dll "$D/DirectML.dll"
-          cp build/ort/onnxruntime-pkg/lib/onnxruntime.dll out/kmonnxruntime_cpu.dll
-          cp build/ort/dml/onnxruntime.dll out/kmonnxruntime.dll
-          cp build/ort/dml/DirectML.dll out/DirectML.dll
           ls -la "$D"
           echo "--- ARA-Check ---"
           grep -a -c "arafactory" "$D/KieseMusic Vocal Push.vst3" || echo "KEIN ARA im Binary!"
