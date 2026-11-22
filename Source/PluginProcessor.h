@@ -22,7 +22,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hMode = "hMode", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
+        harmonyOn = "harmonyOn", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
@@ -46,7 +46,9 @@ namespace choices
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
-    inline const juce::StringArray hModes { "OKTAVE", "BEAT (AUDIO)", "MIDI" };
+    inline const juce::StringArray hModes { "TONART", "OKTAVE", "BEAT", "MIDI" };
+    inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
+    inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };
     inline const juce::StringArray hInterval { "UNISONO", "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -" };
     inline const juce::StringArray pitchMode { "MAIN", "DUB" };
@@ -124,7 +126,10 @@ public:
     MeterBus meters;
 
     // HARMONY ENGINE
-    static constexpr int kFemaleSlots = 9;
+    // Modus-Schalter (Reihenfolge im GUI) -> Engine-Modus
+    static int engineMode (int choice) { static const int m[4] = { km::harmony::modeKey, km::harmony::modeLead, km::harmony::modeBeat, km::harmony::modeMidi }; return m[juce::jlimit (0, 3, choice)]; }
+    // gewählte Tonart als Halbton 0..11 (C = 0)
+    static int keyTonic (int note, int acc) { static const int st[7] = { 9, 11, 0, 2, 4, 5, 7 }; return ((st[juce::jlimit (0, 6, note)] + (acc == 1 ? 1 : acc == 2 ? -1 : 0)) % 12 + 12) % 12; }
     static bool isFemaleVoiceName (const juce::String& n);
     static juce::String cleanVoiceName (const juce::String& raw);
     static juce::Array<juce::File> harmonyFolderCandidates();
@@ -135,7 +140,8 @@ public:
     static juce::File rememberedHarmonyFolder();
     juce::File getHarmonyFolder() const;
     static juce::File defaultHarmonyFolder() { return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KieseMusic Stimmen"); }
-    juce::StringArray harmonySlotNames() const;              // Name pro Slot ("" = frei)
+    juce::StringArray harmonySlotNames() const;
+    bool slotIsFemale (int i) const { return ((femaleMask.load() >> i) & 1u) != 0; }              // Name pro Slot ("" = frei)
     juce::String harmonyError() const { const juce::ScopedLock sl (harmonyLock); return harmonyErr; }
 
 private:
@@ -150,7 +156,7 @@ private:
     juce::StringArray slotNames;
     std::vector<juce::File> slotFiles;
     juce::File contentFile;
-    std::atomic<uint32_t> slotMask { 0 };
+    std::atomic<uint32_t> slotMask { 0 }, femaleMask { 0 };
     juce::String harmonyErr;
     juce::AudioBuffer<float> harmonyBuf;
     std::atomic<int> harmonyLatency { 0 };

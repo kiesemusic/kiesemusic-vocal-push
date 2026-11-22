@@ -244,6 +244,9 @@ private:
     juce::Rectangle<int> leftCard, stageCard, tilesCard;
     juce::TextButton folderBtn;
     kmui::Segments modeSel;
+    juce::OwnedArray<juce::TextButton> keyBtns;
+    juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };
+    int keyNote = 2, keyAcc = 0; bool keyMinorSel = false;
     kmui::Fader master, pitchHum, timeHum;
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;

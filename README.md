@@ -84,3 +84,6 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
 - v10.4: Harmonie-Modus wird selbst gewählt (OKTAVE / BEAT (AUDIO) / MIDI), pro Stimme feste MIDI-Note (NOTE 1 = tiefste) oder AUTO,
   Bühne: vorne = lauter, hinten = leiser; Anzeige für Sidechain-Signal und MIDI-Noten; Stimmen-Ordner wird dauerhaft gemerkt
   (`%APPDATA%/KieseMusic/VocalPush_Einstellungen.xml`). Test: `tests/harmony_modes_test.cpp`.
+- v10.5: Modus TONART (erste Option): Grundton A–G als Knöpfe, #/b, MAJOR/MINOR → Terz/Quinte/Oktave leitereigen.
+  Info-Box oben, Fader unten. Pitch-Humanize deutlich stärker (bis ~±50 Cent, Einschleifen am Tonanfang), Timing-Humanize bis ±70 ms.
+  10 Stimmen-Plätze (2 Reihen à 5), Plätze bleiben pro Projekt fest zugeordnet.

@@ -73,6 +73,29 @@ int main(){
     const int N=(int)(6*fs);
     run(r,p,N,[&](int i)->float{ return (float)(0.3*std::sin(2*kPi*harmony::midiToHz(67)*i/fs)); },nullptr,nullptr);
     double lat=r.e.latencySamples()/fs; int h=domNote(r.HL,3+lat); bool ok=h==55; if(!ok) fails++; printf("OKTAVE -1: Lead G4 -> %s (soll G3) %s\n", nn(h), ok?"OK":"FEHLER"); }
+  // ---------- TONART selbst gewählt: D-Dur, Lead F#4 -> Terz+ A4, Lead B4 -> D5; h-Moll identische Leiter, Lead D5 -> Quinte- G4
+  { Run r; HarmonyEngine::Params p; p.enabled=true; p.mode=harmony::modeKey; p.keyTonic=2; p.keyMinor=false; p.pitchHum=0; p.timeHum=0;
+    p.slot[0].on=true; p.slot[0].interval=harmony::ivThirdUp; p.slot[0].pan=-1;
+    p.slot[1].on=true; p.slot[1].interval=harmony::ivFifthDown; p.slot[1].pan=1;
+    const int N=(int)(8*fs);
+    run(r,p,N,[&](int i)->float{ double t=i/fs; int m= ((int)t)%2==0?66:71; return (float)(0.3*(std::fmod(t,1.0)<0.85)*std::sin(2*kPi*harmony::midiToHz(m)*t)); },nullptr,nullptr);
+    double lat=r.e.latencySamples()/fs;
+    for(double t: {4.3,5.3}){ int ln=domNote(r.L,t+lat), h0=domNote(r.HL,t+lat), h1=domNote(r.HR,t+lat); int e0= ln==66?69:74, e1= ln==66?59:64; bool ok=h0==e0&&h1==e1; if(!ok) fails++;
+      printf("TONART D-Dur: Lead %s -> Terz+ %s (soll %s), Quinte- %s (soll %s) %s\n", nn(ln), nn(h0), nn(e0), nn(h1), nn(e1), ok?"OK":"FEHLER"); }
+  }
+  // ---------- Pitch-Humanize: Abweichung in Cent bei 0 / 50 / 100 %
+  for (float ph : {0.0f, 0.5f, 1.0f})
+  { struct Rec : VoiceModel { std::vector<float>* log; bool run(const float*, int T, const int64_t*, const float* f0, const float*, std::vector<float>& a) override { for(int i=16;i<16+60;++i) if(f0[i]>0) log->push_back(f0[i]); a.assign((size_t)T*480,0.f); return true; } };
+    auto log = std::make_shared<std::vector<float>>();
+    HarmonyEngine e; e.loadContent=[]{return std::make_shared<StubCV>();}; e.loadVoice=[log](int){ auto v=std::make_shared<Rec>(); v->log=log.get(); return v; };
+    e.prepare(fs,512); HarmonyEngine::Params p; p.enabled=true; p.pitchHum=ph; p.timeHum=0; p.slot[0].on=true; e.setParams(p); e.setNonRealtime(true);
+    const int N=(int)(12*fs); std::vector<float> L(N),R(N),HL(N),HR(N);
+    for(int i=0;i<N;++i){ double t=i/fs; L[i]=R[i]=(float)(0.3*std::sin(2*kPi*220*t)); }
+    for(int i=0;i<N;i+=512){ int n=std::min(512,N-i); e.process(&L[i],&R[i],2,n,nullptr,nullptr,&HL[i],&HR[i]); }
+    double s2=0, mx=0; for(float f: *log){ double c=1200*std::log2(f/220.0); s2+=c*c; mx=std::max(mx,std::abs(c)); }
+    printf("PITCH HUMANIZE %3.0f %%: Abweichung im Mittel %.1f Cent, max %.1f Cent\n", ph*100, std::sqrt(s2/std::max<size_t>(1,log->size())), mx);
+    if (ph==0 && mx>8) fails++; if (ph==1 && std::sqrt(s2/log->size())<15) fails++;
+  }
   printf(fails? "%d FEHLER\n":"Alle Modus-Tests bestanden\n", fails);
   return fails;
 }

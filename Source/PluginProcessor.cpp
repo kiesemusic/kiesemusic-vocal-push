@@ -71,6 +71,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     // HARMONY ENGINE
     bl (pid::harmonyOn, "Harmony On", true);
     ch (pid::hMode, "Harmony Mode", choices::hModes, 0);
+    ch (pid::hKeyNote, "Harmony Key Note", choices::hKeyNotes, 2);
+    ch (pid::hKeyAcc, "Harmony Key Accidental", choices::hKeyAccs, 0);
+    bl (pid::hKeyMinor, "Harmony Key Minor", false);
     fl (pid::hMaster, "Harmony Level", 0, 100, 80, pct);
     fl (pid::hPitchHum, "Harmony Pitch Humanize", 0, 100, 35, pct);
     fl (pid::hTimeHum, "Harmony Timing Humanize", 0, 100, 35, pct);
@@ -294,7 +297,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     {
         km::HarmonyEngine::Params hp;
         hp.enabled = get (pid::harmonyOn) > 0.5f;
-        hp.mode = (int) get (pid::hMode);
+        hp.mode = engineMode ((int) get (pid::hMode));
+        hp.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hp.keyMinor = get (pid::hKeyMinor) > 0.5f;
         hp.master = get (pid::hMaster) / 100.0f; hp.pitchHum = get (pid::hPitchHum) / 100.0f; hp.timeHum = get (pid::hTimeHum) / 100.0f;
         const uint32_t mask = slotMask.load();
         for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -303,7 +307,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             sl.on = ((mask >> i) & 1u) != 0 && get (pid::hOn (i)) > 0.5f;
             sl.level = get (pid::hLvl (i)) / 100.0f; sl.pan = get (pid::hPan (i)) / 100.0f;
             sl.octave = (int) get (pid::hOct (i)) - 1; sl.interval = (int) get (pid::hInt (i)); sl.midiNote = (int) get (pid::hMidi (i));
-            hp.female[(size_t) i] = i < kFemaleSlots;
+            hp.female[(size_t) i] = (femaleMask.load() >> i) & 1u;
         }
         harmony.setParams (hp);
         harmony.setNonRealtime (isNonRealtime());
@@ -457,6 +461,7 @@ bool KMVocalPushProcessor::loadUserPreset (const File& file)
         {
             const bool dark = isDarkMode();
             apvts.replaceState (ValueTree::fromXml (*xml));
+            scanHarmonyFolder();   // gespeicherte Stimmen-Plätze übernehmen
             setDarkMode (dark);                      // Darstellung bleibt wie gewählt
             return true;
         }
@@ -553,11 +558,19 @@ void KMVocalPushProcessor::scanHarmonyFolder()
         (isFemaleVoiceName (n) ? fem : mal).add (n);
     }
     fem.sortNatural(); mal.sortNatural();
+    // Plätze bleiben fest: bisherige Zuordnung (im Projekt gespeichert) behalten, neue Stimmen auf freie Plätze (erst Frauen, dann Männer)
     StringArray all; std::vector<File> filesBySlot ((size_t) km::harmony::kSlots);
     for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
-    for (int i = 0; i < jmin (fem.size(), kFemaleSlots); ++i) { all.set (i, fem[i]); filesBySlot[(size_t) i] = byName[fem[i].toLowerCase()]; }
-    for (int i = 0; i < jmin (mal.size(), km::harmony::kSlots - kFemaleSlots); ++i)
-    { all.set (kFemaleSlots + i, mal[i]); filesBySlot[(size_t) (kFemaleSlots + i)] = byName[mal[i].toLowerCase()]; }
+    StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
+    for (int i = 0; i < jmin (prev.size(), km::harmony::kSlots); ++i)
+        if (prev[i].isNotEmpty() && byName.count (prev[i].toLowerCase())) all.set (i, prev[i]);
+    for (auto& n : fem) if (! all.contains (n)) { const int fr = all.indexOf (String()); if (fr >= 0) all.set (fr, n); }
+    for (auto& n : mal) if (! all.contains (n)) { const int fr = all.indexOf (String()); if (fr >= 0) all.set (fr, n); }
+    uint32_t fm = 0;
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+        if (all[i].isNotEmpty()) { filesBySlot[(size_t) i] = byName[all[i].toLowerCase()]; if (isFemaleVoiceName (all[i])) fm |= 1u << i; }
+    femaleMask = fm;
+    if (dir.isDirectory() && (fem.size() + mal.size()) > 0) apvts.state.setProperty ("harmonySlots", all.joinIntoString ("|"), nullptr);
     uint32_t m = 0; for (int i = 0; i < all.size(); ++i) if (all[i].isNotEmpty()) m |= 1u << i;
     const ScopedLock sl (harmonyLock);
     slotNames = all; slotFiles = filesBySlot; contentFile = cv;
@@ -611,6 +624,7 @@ void KMVocalPushProcessor::setStateInformation (const void* data, int sizeInByte
         if (xml->hasTagName (apvts.state.getType()))
         {
             apvts.replaceState (ValueTree::fromXml (*xml));
+            scanHarmonyFolder();   // gespeicherte Stimmen-Plätze übernehmen
             const String hf = apvts.state.getProperty ("harmonyFolder", String()).toString();
             // Ordner aus dem Projekt nur übernehmen, wenn es ihn auf diesem Rechner gibt – sonst bleibt der gemerkte
             if (hf.isNotEmpty() && File (hf) != getHarmonyFolder() && folderHasContent (File (hf))) setHarmonyFolder (File (hf), false);

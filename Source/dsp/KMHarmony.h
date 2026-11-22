@@ -35,10 +35,10 @@ struct VoiceModel
 
 namespace harmony
 {
-    constexpr int kSlots = 20;
+    constexpr int kSlots = 10;
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
     constexpr int C = 60, K = 16, R = 8, X = 4, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
-    enum Mode { modeLead = 0, modeBeat, modeMidi };
+    enum Mode { modeLead = 0, modeBeat, modeMidi, modeKey };   // modeKey: Tonart selbst gewählt
     enum Interval { ivUnison = 0, ivThirdUp, ivThirdDown, ivFifthUp, ivFifthDown, ivOctUp, ivOctDown, ivCount };
 
     // deterministisches Rauschen (gleicher Wert für gleiches Bild in überlappenden Fenstern)
@@ -154,7 +154,8 @@ public:
     struct Params
     {
         bool enabled = false;
-        int mode = harmony::modeLead;                      // vom Nutzer gewählt: OKTAVE / BEAT / MIDI
+        int mode = harmony::modeLead;                      // vom Nutzer gewählt: OKTAVE / BEAT / MIDI / TONART
+        int keyTonic = 0; bool keyMinor = false;           // für TONART (0 = C … 11 = H)
         float master = 0.8f, pitchHum = 0.3f, timeHum = 0.3f;
         std::array<Slot, harmony::kSlots> slot {};
         std::array<bool, harmony::kSlots> female {};      // für die Verteilung der Akkordtöne (Frauen höher)
@@ -189,9 +190,11 @@ public:
         frameN = (size_t) (ringN / (size_t) hop) + 4;
         midiRing.assign (frameN, {}); f0Raw.assign (frameN, 0.0f); f0Clean.assign (frameN, 0.0f); eDb.assign (frameN, -120.0f);
         for (auto& a : assigned) a.assign (frameN, -1);
+        for (auto& a : noteBase) a.assign (frameN, -1000);
+        for (auto& a : noteStart) a.assign (frameN, 0);
         tracker.prepare (fs);
         la = tracker.lookaheadSamples();
-        margin = (int) (0.05 * fs);
+        margin = (int) (0.09 * fs);   // Platz für Timing-Humanize (±70 ms + Drift)
         latency = (2 * harmony::C + harmony::R) * hop + la + margin;   // ein ganzes Stück Rechenzeit als Puffer
         writePos = 0; chunkDone = 0; nextChunk = -1; trackPos = 0; active = false;
         for (auto& s : slotRt) s = SlotRt();
@@ -258,7 +261,8 @@ public:
             // Lücken in der Lead erkennen (Timing-Humanize springt nur in Pausen -> keine Artefakte)
             const double a = std::abs (0.5 * (dl + dr));
             envDelayed += (a > envDelayed ? 0.01 : 0.0015) * (a - envDelayed);
-            const bool gap = envDelayed < 0.003;
+            envPeak = std::max (envDelayed, envPeak * 0.999995);
+            const bool gap = envDelayed < std::max (0.002, 0.10 * envPeak);
             double sl = 0, sr = 0;
             for (int s = 0; s < harmony::kSlots; ++s)
             {
@@ -269,12 +273,12 @@ public:
                 if (gap && ++rt.gapCount == (int) (0.03 * fs))
                 {
                     // neuer, zufälliger Einsatzversatz für die nächste Phrase
-                    rt.offTarget = p.timeHum * 0.035 * fs * harmony::hashSigned (1000u + (uint32_t) s, rt.phrase++);
+                    rt.offTarget = p.timeHum * 0.070 * fs * harmony::hashSigned (1000u + (uint32_t) s, rt.phrase++);   // bis ±70 ms pro Phrase
                     rt.offset = rt.offTarget;
                 }
                 if (! gap) rt.gapCount = 0;
                 // langsames Mitschwimmen innerhalb der Phrase (nur wenige ms, unhörbar in der Tonhöhe)
-                const double drift = p.timeHum * 0.004 * fs * harmony::smoothNoise (2000u + (uint32_t) s, writePos / hop, 300.0);
+                const double drift = p.timeHum * 0.010 * fs * harmony::smoothNoise (2000u + (uint32_t) s, writePos / hop, 300.0);
                 const long long pos = rp + (long long) std::lround (rt.offset + drift);
                 float v = 0.0f;
                 if (pos >= 0 && pos < ready) v = outRing[(size_t) s][(size_t) (pos % (long long) ringN)];
@@ -466,7 +470,8 @@ private:
         }
 
         // Modus: vom Nutzer gewählt
-        const int mode = std::clamp (p.mode, (int) modeLead, (int) modeMidi);
+        const int mode = std::clamp (p.mode, (int) modeLead, (int) modeKey);
+        manualKey.tonic = ((p.keyTonic % 12) + 12) % 12; manualKey.minor = p.keyMinor;
         status.mode = mode;
         if (mode == modeBeat) updateKey (s);
         // Lead-Grundton pro Bild (mit Hysterese) für Schleifer-Abschwächung und Beat-Harmonien
@@ -542,18 +547,30 @@ private:
                         if (an < 0) { target = -1; goto done; }
                         base = an + 12 * sp.octave;
                     }
-                    else if (mode == modeBeat)
+                    else if (mode == modeBeat || mode == modeKey)
                     {
                         static const int steps[ivCount] = { 0, 2, -2, 4, -4, 7, -7 };
-                        base = key.diatonic (center, steps[std::clamp (sp.interval, 0, ivCount - 1)]);
+                        base = (mode == modeKey ? manualKey : key).diatonic (center, steps[std::clamp (sp.interval, 0, ivCount - 1)]);
                     }
                     else base = center + 12 * sp.octave;
-                    // dynamische Menschlichkeit: Schleifer abgeschwächt, wanderndes Verstimmen, pro Ton eigener Ansatz
-                    if (base != (int) (w.lastNote)) { w.lastNote = base; w.noteOff = ph * 0.09 * hashSigned (3000u + (uint32_t) sl, w.noteCounter++); }
-                    const double hum = ph * (0.18 * smoothNoise (4000u + (uint32_t) sl, af, 70.0) + 0.07 * smoothNoise (5000u + (uint32_t) sl, af, 23.0));
-                    target = base + dev * (1.0 - 0.75 * ph) + hum + w.noteOff;
+                    // dynamische Menschlichkeit (alles pro Stimme verschieden und ständig in Bewegung):
+                    //  * Schleifer/Vibrato der Lead werden abgeschwächt übernommen
+                    //  * langsames + schnelleres Wandern der Intonation (bis ca. ±45 Cent)
+                    //  * pro Ton ein eigener Grund-Versatz und ein Einschleifen von unten am Tonanfang
+                    const size_t fi = (size_t) (af % (long long) frameN);
+                    const size_t fp = (size_t) ((af - 1 + (long long) frameN) % (long long) frameN);
+                    const long long start = (noteBase[(size_t) sl][fp] == base) ? noteStart[(size_t) sl][fp] : af;
+                    noteBase[(size_t) sl][fi] = base; noteStart[(size_t) sl][fi] = start;
+                    const uint32_t ns = (uint32_t) (start & 0xFFFFFFFF);
+                    const double noteOff = ph * 0.20 * hashSigned (3000u + (uint32_t) sl, ns);
+                    const double scoopDepth = ph * (0.15 + 0.45 * hashUni (3100u + (uint32_t) sl, ns));
+                    const double scoopLen = 4.0 + 6.0 * hashUni (3200u + (uint32_t) sl, ns);          // 40–100 ms
+                    const double scoop = -scoopDepth * std::exp (-(double) (af - start) / scoopLen);
+                    const double hum = ph * (0.33 * smoothNoise (4000u + (uint32_t) sl, af, 90.0) + 0.12 * smoothNoise (5000u + (uint32_t) sl, af, 19.0));
+                    target = base + dev * (1.0 - 0.8 * ph) + hum + noteOff + scoop;
                 }
             done:
+                if (target <= 0 && w0 + f >= 0) { const size_t fi = (size_t) ((w0 + f) % (long long) frameN); noteBase[(size_t) sl][fi] = -1000; noteStart[(size_t) sl][fi] = w0 + f; }
                 const double hz = target > 0 ? midiToHz (target) : 0.0;
                 f0Buf[(size_t) f] = (float) hz; pitchBuf[(size_t) f] = coarsePitch (hz);
                 for (int c = 0; c < 192; ++c) rnd[(size_t) c * W + f] = (float) (0.66666 * hashGauss ((uint32_t) (af & 0xFFFFFFFF) * 193u + (uint32_t) c, 77u + (uint32_t) sl));
@@ -665,7 +682,9 @@ private:
     std::array<std::vector<float>, harmony::kSlots> outRing;
     std::vector<MidiFrame> midiRing;
     std::vector<float> f0Raw, f0Clean, eDb;
-    std::array<std::vector<int>, harmony::kSlots> assigned;
+    std::array<std::vector<int>, harmony::kSlots> assigned, noteBase;
+    std::array<std::vector<long long>, harmony::kSlots> noteStart;
+    harmony::KeyDetector manualKey;
     std::array<int, 4096> centers {};
     std::atomic<long long> writePos { 0 }, chunkDone { 0 };
     long long nextChunk = -1, trackPos = 0, lastMidiChunk = -100000, lastBeatChunk = -100000;
@@ -681,7 +700,7 @@ private:
     PitchTracker tracker;
     std::shared_ptr<ContentModel> content;   // bleibt über prepare() hinweg geladen
     harmony::KeyDetector key;
-    double envDelayed = 0;
+    double envDelayed = 0, envPeak = 0;
     std::chrono::steady_clock::time_point retryAt {};
     int underruns = 0; unsigned blockCount = 0;
     std::vector<float> seg, wav16, feats, phone, f0Buf, rnd, audio48, body;
