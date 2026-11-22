@@ -226,6 +226,8 @@ private:
     kmui::MiniSlider level;
     kmui::Segments octave;
     kmui::Choice interval, midiNote;
+    juce::TextButton soloBtn { "S" };
+    juce::AudioProcessorValueTreeState::ButtonAttachment soloAtt;
 };
 
 // Statuszeile: was die Harmony Engine gerade macht (ARA-Hintergrundberechnung oder Echtzeit)
@@ -262,6 +264,8 @@ private:
     kmui::Fader master, pitchHum, timeHum;
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
+    juce::TextButton leadMuteBtn;
+    juce::AudioProcessorValueTreeState::ButtonAttachment leadMuteAtt;
     AraStrip araStrip;
     kmara::Status araSt;
     juce::OwnedArray<VoiceTile> tiles;

@@ -23,7 +23,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
+        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
@@ -31,6 +31,7 @@ namespace pid
     inline juce::String hOct (int i) { return "hOct" + juce::String (i); }
     inline juce::String hInt (int i) { return "hInt" + juce::String (i); }
     inline juce::String hMidi (int i) { return "hMidi" + juce::String (i); }
+    inline juce::String hSolo (int i) { return "hSolo" + juce::String (i); }
     inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cGlide, cRevDelay };
 }
 
@@ -208,6 +209,9 @@ private:
     std::atomic<int> harmonyLatency { 0 };
 
     km::CoreChain core;
+    km::CoreChain harmonyCore;          // gleiche Kette (Kompressor usw.) für die Harmonien
+    km::ChainMeters harmonyMeters;
+    juce::AudioBuffer<float> harmonyCoreBuf;
     km::PostChain post;
     km::BurpBank burpBank;
     km::BurpStage burpStage;            // NICHT DRÜCKEN – ganz vorne, vor allen Effekten

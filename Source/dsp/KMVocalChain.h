@@ -175,7 +175,8 @@ public:
     void setParams (const ChainParams& p) { target = p; creative.setParams (p.creative); }
 
     // hL/hR (optional): Harmonien, werden nach Creative (gleich verzögert) dazugemischt – vor Delay und Hall
-    void process (float* const* ch, int numCh, int n, ChainMeters& m, const float* hL = nullptr, const float* hR = nullptr)
+    // muteLead: Leadstimme hier stumm (nur der Chor geht in Delay/Hall weiter)
+    void process (float* const* ch, int numCh, int n, ChainMeters& m, const float* hL = nullptr, const float* hR = nullptr, bool muteLead = false)
     {
         numCh = std::min (numCh, 2);
         const auto& p = target;
@@ -187,6 +188,8 @@ public:
         {
             double l = ch[0][i], r = numCh > 1 ? ch[1][i] : l;
             creative.process (l, r, numCh);
+            leadGain += 0.0015 * ((muteLead ? 0.0 : 1.0) - leadGain);
+            l *= leadGain; r *= leadGain;
             harmDelay[0].push (hL ? hL[i] : 0.0f); harmDelay[1].push (hR ? hR[i] : 0.0f);
             if (hL != nullptr || hasHarm)
             {
@@ -226,6 +229,7 @@ private:
     TempoDelay delay; FdnReverb reverb; OutputLimiter limiter;
     std::array<DelayLine, 2> harmDelay;
     bool hasHarm = false;
+    double leadGain = 1.0;
 };
 
 } // namespace km

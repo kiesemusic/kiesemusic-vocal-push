@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v11.1 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v11.2 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1554,8 +1554,12 @@ void HarmonyStage::mouseDoubleClick (const MouseEvent& e)
 //------------------------------------------------------------------------------
 VoiceTile::VoiceTile (KMVocalPushProcessor& p, int s)
     : slot (s), proc (p), level (p.apvts, pid::hLvl (s), "LEVEL"), octave (p.apvts, pid::hOct (s), choices::hOctave),
-      interval (p.apvts, pid::hInt (s), choices::hInterval), midiNote (p.apvts, pid::hMidi (s), choices::hMidiNote)
+      interval (p.apvts, pid::hInt (s), choices::hInterval), midiNote (p.apvts, pid::hMidi (s), choices::hMidiNote),
+      soloAtt (p.apvts, pid::hSolo (s), soloBtn)
 {
+    soloBtn.setClickingTogglesState (true);
+    soloBtn.setTooltip (String::fromUTF8 ("SOLO: nur diese Stimme(n) hören – mehrere gleichzeitig möglich"));
+    addAndMakeVisible (soloBtn);
     addAndMakeVisible (level); addAndMakeVisible (octave); addAndMakeVisible (interval); addChildComponent (midiNote);
     midiNote.setTooltip (String::fromUTF8 ("Welche MIDI-Note diese Stimme singt: NOTE 1 = tiefste gehaltene Note, NOTE 2 = zweittiefste … AUTO = automatisch verteilt"));
     midiNote.setJustificationType (Justification::centred);
@@ -1573,6 +1577,7 @@ void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel, fl
     const bool on = param (proc, pid::hOn (slot)) > 0.5f;
     const bool has = name.isNotEmpty();
     const bool scale = mode == km::harmony::modeBeat || mode == km::harmony::modeKey;
+    soloBtn.setVisible (has); soloBtn.setAlpha (on ? 1.0f : 0.4f);
     level.setEnabled (has); octave.setEnabled (has && ! scale); interval.setEnabled (has); midiNote.setEnabled (has);
     const float a = ! has ? 0.25f : (on ? 1.0f : 0.5f);
     level.setAlpha (a);
@@ -1593,7 +1598,7 @@ void VoiceTile::paint (Graphics& g)
     g.setColour (on ? c.withAlpha (0.12f) : t.well); g.fillRoundedRectangle (r, 10.0f);
     g.setColour (selected ? Colours::white.withAlpha (0.8f) : (on ? c : t.wellBorder)); g.drawRoundedRectangle (r, 10.0f, selected ? 1.6f : 1.0f);
     // Kopfzeile: LED + Name (klicken = an/aus)
-    auto head = r.removeFromTop (26).reduced (10, 0);
+    auto head = r.removeFromTop (26).reduced (10, 0).withTrimmedRight (30);
     auto led = head.removeFromLeft (10).withSizeKeepingCentre (9, 9);
     g.setColour (on ? c : t.dim.withAlpha (0.4f)); g.fillEllipse (led);
     if (on) { g.setColour (c.withAlpha (0.3f)); g.drawEllipse (led.expanded (2.0f), 1.5f); }
@@ -1625,6 +1630,7 @@ void VoiceTile::paint (Graphics& g)
 
 void VoiceTile::resized()
 {
+    soloBtn.setBounds (getWidth() - 12 - 24, 4, 24, 20);
     auto r = getLocalBounds().reduced (12, 0);
     r.removeFromTop (28);
     level.setBounds (r.removeFromTop (30)); r.removeFromTop (6);
@@ -1646,7 +1652,8 @@ void VoiceTile::mouseUp (const MouseEvent& e)
 //------------------------------------------------------------------------------
 HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     : proc (p), modeSel (p.apvts, pid::hMode, choices::hModes), master (p.apvts, pid::hMaster, "HARMONY LEVEL"),
-      pitchHum (p.apvts, pid::hPitchHum, "PITCH HUMANIZE"), timeHum (p.apvts, pid::hTimeHum, "TIMING HUMANIZE"), stage (p)
+      pitchHum (p.apvts, pid::hPitchHum, "PITCH HUMANIZE"), timeHum (p.apvts, pid::hTimeHum, "TIMING HUMANIZE"), stage (p),
+      leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn)
 {
     modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nOKTAVE: jede Stimme singt die Lead in der gewählten Oktave\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
     for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &pitchHum, &timeHum, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
@@ -1668,6 +1675,10 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         addAndMakeVisible (t);
     }
     stage.onSelect = [this] (int s) { select (s); };
+    leadMuteBtn.setButtonText (String::fromUTF8 ("LEADSTIMME STUMM"));
+    leadMuteBtn.setClickingTogglesState (true);
+    leadMuteBtn.setTooltip (String::fromUTF8 ("Hauptstimme stummschalten – man hört nur noch den Chor (mit Hall/Delay)"));
+    addAndMakeVisible (leadMuteBtn);
     for (int i = 0; i < 7; ++i)
     {
         auto* b = keyBtns.add (new TextButton (choices::hKeyNotes[i]));
@@ -1784,8 +1795,8 @@ void HarmonyPage::renderStatic (Graphics& g)
     g.drawText ("STIMMEN & STEUERUNG", leftCard.getX() + 44, leftCard.getY() + 12, leftCard.getWidth() - 60, 18, Justification::centredLeft);
     g.drawText (String::fromUTF8 ("BÜHNE  ·  STEREOBILD"), stageCard.getX() + 44, stageCard.getY() + 12, 300, 18, Justification::centredLeft);
     g.setColour (t.dim); g.setFont (font (9.5f, false));
-    g.drawText (String::fromUTF8 ("Sänger ziehen:  links / rechts = Stereobild   ·   nach vorne = lauter, nach hinten = leiser"),
-                stageCard.getRight() - 560, stageCard.getY() + 12, 540, 18, Justification::centredRight);
+    g.drawText (String::fromUTF8 ("Sänger ziehen:  links / rechts = Stereobild  ·  vorne = lauter, hinten = leiser"),
+                stageCard.getRight() - 172 - 470, stageCard.getY() + 12, 460, 18, Justification::centredRight);
     g.setColour (t.text); g.setFont (font (11.0f));
     g.drawText ("STIMMEN", tilesCard.getX() + 44, tilesCard.getY() + 12, 300, 18, Justification::centredLeft);
     g.setFont (font (9.0f, false));
@@ -1829,6 +1840,7 @@ void HarmonyPage::resized()
     {
         auto sa = stageCard.reduced (12).withTrimmedTop (26);
         araStrip.setBounds (sa.removeFromBottom (54));
+        leadMuteBtn.setBounds (stageCard.getRight() - 12 - 150, stageCard.getY() + 8, 150, 22);
         sa.removeFromBottom (6);
         stage.setBounds (sa);
     }

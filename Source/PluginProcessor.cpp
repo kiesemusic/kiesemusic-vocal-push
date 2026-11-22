@@ -77,6 +77,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
 
     // HARMONY ENGINE
     bl (pid::harmonyOn, "Harmony On", true);
+    bl (pid::hLeadMute, "Lead Mute", false);
     ch (pid::hMode, "Harmony Mode", choices::hModes, 0);
     ch (pid::hKeyNote, "Harmony Key Note", choices::hKeyNotes, 2);
     ch (pid::hKeyAcc, "Harmony Key Accidental", choices::hKeyAccs, 0);
@@ -94,6 +95,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         ch (pid::hOct (i), n + "Octave", choices::hOctave, 1);
         ch (pid::hInt (i), n + "Interval", choices::hInterval, 1);
         ch (pid::hMidi (i), n + "MIDI Note", choices::hMidiNote, 0);
+        bl (pid::hSolo (i), n + "Solo", false);
     }
     // Verstecktes Gadget: NICHT DRÜCKEN
     bl (pid::burpOn, "Don't Push", false);
@@ -246,6 +248,8 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     oversampler = std::make_unique<dsp::Oversampling<float>> (numCh, 1, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
     oversampler->initProcessing ((size_t) samplesPerBlock);
     core.prepare (sampleRate * 2.0);
+    harmonyCore.prepare (sampleRate);
+    harmonyCoreBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
     post.prepare (sampleRate);
     burpBank.prepare (sampleRate);
     burpStage.setBank (&burpBank);
@@ -287,11 +291,13 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         kmara::Mix mix;
         mix.harmonies = wantHarm;
         const float master = get (pid::hMaster) / 100.0f;
+        bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
         {
             const uint64_t h = araHash[(size_t) i].load();
             const float lv = get (pid::hLvl (i)) / 100.0f;
-            const float g = (h != 0 && get (pid::hOn (i)) > 0.5f) ? lv * lv * 1.6f * master : 0.0f;
+            const bool audible = ! anySolo || get (pid::hSolo (i)) > 0.5f;
+            const float g = (h != 0 && audible && get (pid::hOn (i)) > 0.5f) ? lv * lv * 1.6f * master : 0.0f;
             const double ang = (get (pid::hPan (i)) / 100.0 * 0.5 + 0.5) * MathConstants<double>::halfPi;
             mix.hash[(size_t) i] = h;
             mix.gl[(size_t) i] = (float) (g * std::cos (ang) * 1.4142);
@@ -386,15 +392,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         if (bl != preLatency.load()) { preLatency = bl; triggerAsyncUpdate(); }
     }
 
-    // CORE mit 2x Oversampling
-    dsp::AudioBlock<float> block (buffer);
-    auto up = oversampler->processSamplesUp (block);
-    const int numCh = (int) up.getNumChannels();
-    float* chans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
-    core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
-    oversampler->processSamplesDown (block);
-
-    // HARMONY: KI-Stimmen aus der (bearbeiteten) Leadstimme, vor Creative/Space
+    // HARMONY: KI-Stimmen aus der Leadstimme (vor der Kette – die Harmonien laufen danach durch dieselbe Kette)
     float* base[2] = { buffer.getWritePointer (0), buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr };
     const int nS = buffer.getNumSamples();
     if (harmonyBuf.getNumSamples() < nS) harmonyBuf.setSize (2, nS, false, false, true);
@@ -405,11 +403,12 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hp.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hp.keyMinor = get (pid::hKeyMinor) > 0.5f;
         hp.master = get (pid::hMaster) / 100.0f; hp.pitchHum = get (pid::hPitchHum) / 100.0f; hp.timeHum = get (pid::hTimeHum) / 100.0f;
         const uint32_t mask = slotMask.load();
+        bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
         {
             auto& sl = hp.slot[(size_t) i];
             sl.on = ((mask >> i) & 1u) != 0 && get (pid::hOn (i)) > 0.5f;
-            sl.level = get (pid::hLvl (i)) / 100.0f; sl.pan = get (pid::hPan (i)) / 100.0f;
+            sl.level = (! anySolo || get (pid::hSolo (i)) > 0.5f) ? get (pid::hLvl (i)) / 100.0f : 0.0f; sl.pan = get (pid::hPan (i)) / 100.0f;
             sl.octave = (int) get (pid::hOct (i)) - 1; sl.interval = (int) get (pid::hInt (i)); sl.midiNote = (int) get (pid::hMidi (i));
             hp.female[(size_t) i] = (femaleMask.load() >> i) & 1u;
         }
@@ -430,29 +429,47 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         if (hl != harmonyLatency.load()) { harmonyLatency = hl; triggerAsyncUpdate(); }
     }
 
-    // ARA-Harmonien auf die Laufzeit der Bearbeitung (Burp + Kette) ausrichten
-    const float* hmL = harmony.isActive() ? harmonyBuf.getReadPointer (0) : nullptr;
-    const float* hmR = harmony.isActive() ? harmonyBuf.getReadPointer (1) : nullptr;
-    if (araHarm && araHL != nullptr && araRing.getNumSamples() > 0)
+    // CORE mit 2x Oversampling
+    dsp::AudioBlock<float> block (buffer);
+    auto up = oversampler->processSamplesUp (block);
+    const int numCh = (int) up.getNumChannels();
+    float* chans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
+    core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
+    oversampler->processSamplesDown (block);
+
+    // Harmonien durch dieselbe Kette (Kompressor, De-Esser, Ton …) und auf die Laufzeit der Leadstimme ausrichten
+    const float* hmL = nullptr; const float* hmR = nullptr;
     {
-        if (araAligned.getNumSamples() < nS) araAligned.setSize (2, nS, false, false, true);
-        const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
-        const int R = araRing.getNumSamples();
-        const int D = jlimit (0, R - 1, preLatency.load() + roundToInt (os + core.latencySamples() / 2.0));
-        auto* rl = araRing.getWritePointer (0); auto* rr = araRing.getWritePointer (1);
-        auto* ol = araAligned.getWritePointer (0); auto* orr = araAligned.getWritePointer (1);
-        for (int i = 0; i < nS; ++i)
+        const float* hsL = nullptr; const float* hsR = nullptr; int preD = 0;
+        if (harmony.isActive()) { hsL = harmonyBuf.getReadPointer (0); hsR = harmonyBuf.getReadPointer (1); }
+        else if (araHarm && araHL != nullptr) { hsL = araHL; hsR = araHR; preD = preLatency.load(); }
+        if (hsL != nullptr && araRing.getNumSamples() > 0)
         {
-            rl[araRingPos] = araHL[i]; rr[araRingPos] = araHR[i];
-            const int rp = (araRingPos - D + R) % R;
-            ol[i] = rl[rp]; orr[i] = rr[rp];
-            araRingPos = (araRingPos + 1) % R;
+            if (harmonyCoreBuf.getNumSamples() < nS) harmonyCoreBuf.setSize (2, nS, false, false, true);
+            if (araAligned.getNumSamples() < nS) araAligned.setSize (2, nS, false, false, true);
+            harmonyCoreBuf.copyFrom (0, 0, hsL, nS); harmonyCoreBuf.copyFrom (1, 0, hsR, nS);
+            harmonyCore.setParams (p);
+            float* hc[2] = { harmonyCoreBuf.getWritePointer (0), harmonyCoreBuf.getWritePointer (1) };
+            harmonyCore.process (hc, 2, nS, harmonyMeters);
+            const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
+            const int leadLat = roundToInt (os + core.latencySamples() / 2.0);
+            const int R = araRing.getNumSamples();
+            const int D = jlimit (0, R - 1, preD + jmax (0, leadLat - harmonyCore.latencySamples()));
+            auto* rl = araRing.getWritePointer (0); auto* rr = araRing.getWritePointer (1);
+            auto* ol = araAligned.getWritePointer (0); auto* orr = araAligned.getWritePointer (1);
+            for (int i = 0; i < nS; ++i)
+            {
+                rl[araRingPos] = hc[0][i]; rr[araRingPos] = hc[1][i];
+                const int rp = (araRingPos - D + R) % R;
+                ol[i] = rl[rp]; orr[i] = rr[rp];
+                araRingPos = (araRingPos + 1) % R;
+            }
+            hmL = ol; hmR = orr;
         }
-        hmL = ol; hmR = orr;
     }
 
     // POST (Creative, Space, Limiter) mit Basisrate; Harmonien kommen nach Creative, vor Delay/Hall dazu
-    post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters, hmL, hmR);
+    post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters, hmL, hmR, get (pid::hLeadMute) > 0.5f && get (pid::harmonyOn) > 0.5f);
 
     // Latenz geändert (Reverse Hall an/aus)? -> Host informieren (Message-Thread)
     const int pl = post.latencySamples();
