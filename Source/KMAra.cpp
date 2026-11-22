@@ -27,10 +27,10 @@ void Request::computeHashes()
         auto& j = slot[(size_t) s];
         if (! j.on) { j.hash = 0; continue; }
         juce::String k;
-        k << "KMH4|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
+        k << "KMH5|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
           << "|" << contentFile.getFullPathName() << "|" << juce::String ((juce::int64) contentFile.getSize())
           << "|m" << mode;
-        if (mode == modeKey) k << "|k" << keyTonic << (keyMinor ? "m" : "M") << "|i" << j.interval;
+        if (mode == modeKey) k << "|k" << keyTonic << (keyMinor ? "m" : "M") << "|i" << j.interval << "|nm" << (j.noteMask & 0xFFF);
         else k << "|o" << j.octave;
         k << "|fe" << juce::roundToInt (feeling * 100.0f) << "|s" << s;
         j.hash = (uint64_t) k.hashCode64();
@@ -63,9 +63,11 @@ static bool writeCache (const SourceData& sd, const VoiceCache& c)
         juce::FileOutputStream out (tmp);
         if (! out.openedOk()) return false;
         out.setPosition (0); out.truncate();
-        out.writeInt (0x434D484B);          // "KHMC"
+        out.writeInt (0x434D484C);          // Version 2: Audio + Töne
         out.writeInt64 ((juce::int64) c.data.size());
         out.write (c.data.data(), c.data.size() * sizeof (float));
+        out.writeInt64 ((juce::int64) c.notes.size());
+        out.write (c.notes.data(), c.notes.size());
         out.flush();
         if (out.getStatus().failed()) return false;
     }
@@ -76,13 +78,17 @@ static std::shared_ptr<VoiceCache> readCache (const SourceData& sd, uint64_t has
     auto f = cacheFile (sd, hash);
     if (! f.existsAsFile()) return nullptr;
     juce::FileInputStream in (f);
-    if (! in.openedOk() || in.readInt() != 0x434D484B) return nullptr;
+    if (! in.openedOk() || in.readInt() != 0x434D484C) return nullptr;
     const auto n = in.readInt64();
     if (n != sd.n) return nullptr;
     auto c = std::make_shared<VoiceCache>();
     c->hash = hash;
     c->data.resize ((size_t) n);
     if (in.read (c->data.data(), (int) (n * (juce::int64) sizeof (float))) != (int) (n * (juce::int64) sizeof (float))) return nullptr;
+    const auto nn = in.readInt64();
+    if (nn < 0 || nn > n) return nullptr;
+    c->notes.resize ((size_t) nn);
+    if (nn > 0 && in.read (c->notes.data(), (int) nn) != (int) nn) return nullptr;
     c->valid = n; c->done = true;
     f.setLastAccessTime (juce::Time::getCurrentTime());
     return c;
@@ -178,6 +184,21 @@ bool Document::renderHarmony (const std::vector<juce::ARAPlaybackRegion*>* regio
     if (regions != nullptr) { for (auto* region : *regions) addRegion (region); }
     else if (auto* d = getDocument()) { for (auto* seq : d->getRegionSequences()) for (auto* region : seq->getPlaybackRegions()) addRegion (region); }
 
+    if (mix.noteNow != nullptr)
+        for (int s = 0; s < km::harmony::kSlots; ++s)
+        {
+            int nt = -1;
+            for (int ri = 0; ri < nr && nt < 0; ++ri)
+            {
+                const auto& rg = regs[(size_t) ri];
+                if (t0 < rg.ps || t0 >= rg.pe || rg.cur[(size_t) s] == nullptr) continue;
+                const auto* c = rg.cur[(size_t) s];
+                const long long i = (long long) ((t0 - rg.ps + rg.ms) * rg.sd->sr);
+                const long long fr = i / juce::jmax (1, juce::roundToInt (rg.sd->sr / 100.0));
+                if (i < c->valid.load (std::memory_order_relaxed) && fr >= 0 && fr < (long long) c->notes.size()) nt = c->notes[(size_t) fr];
+            }
+            mix.noteNow[s] = nt;
+        }
     for (int k = 0; k < n; ++k)
     {
         const double t = t0 + k / sr;
@@ -462,19 +483,21 @@ bool Document::doOneJob()
                     c = std::make_shared<VoiceCache>();
                     c->hash = req.slot[(size_t) s].hash;
                     c->data.assign ((size_t) sd.n, 0.0f);
+                    c->notes.assign ((size_t) (sd.n / juce::jmax (1, juce::roundToInt (sd.sr / 100.0)) + 2), (int8_t) -1);
                     const juce::SpinLock::ScopedLockType sl (sd.lock);
                     sd.caches.push_back (c);
                 }
                 else job.writeFrom[(size_t) s] = std::max (0LL, c->valid.load() - (long long) (0.05 * sd.sr));
                 caches[(size_t) s] = c;
                 job.out[(size_t) s] = c->data.data();
+                job.notesOut[(size_t) s] = &c->notes;
             }
             job.params.mode = req.mode; job.params.keyTonic = req.keyTonic; job.params.keyMinor = req.keyMinor;
             job.params.feeling = req.feeling; job.params.humanize = 0.0f;
             for (int s : missing)
             {
                 auto& ps = job.params.slot[(size_t) s];
-                ps.on = true; ps.octave = req.slot[(size_t) s].octave; ps.interval = req.slot[(size_t) s].interval;
+                ps.on = true; ps.octave = req.slot[(size_t) s].octave; ps.interval = req.slot[(size_t) s].interval; ps.noteMask = req.slot[(size_t) s].noteMask;
             }
             std::atomic<bool> cancel { false };
             int gen = generation.load();

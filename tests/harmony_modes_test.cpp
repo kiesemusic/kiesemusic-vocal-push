@@ -83,6 +83,16 @@ int main(){
     for(double t: {4.3,5.3}){ int ln=domNote(r.L,t+lat), h0=domNote(r.HL,t+lat), h1=domNote(r.HR,t+lat); int e0= ln==66?69:74, e1= ln==66?59:64; bool ok=h0==e0&&h1==e1; if(!ok) fails++;
       printf("TONART D-Dur: Lead %s -> Terz+ %s (soll %s), Quinte- %s (soll %s) %s\n", nn(ln), nn(h0), nn(e0), nn(h1), nn(e1), ok?"OK":"FEHLER"); }
   }
+  // ---------- TONART e-Moll mit gesperrtem Ton: Stimme 1 darf kein G singen (Lead E -> Terz wäre G -> nächster erlaubter Ton F#),
+  //            Stimme 2 ohne Sperre singt G
+  { Run r; HarmonyEngine::Params p; p.enabled=true; p.mode=harmony::modeKey; p.keyTonic=4; p.keyMinor=true; p.feeling=0; p.humanize=0;
+    const int em = (1<<4)|(1<<6)|(1<<7)|(1<<9)|(1<<11)|(1<<0)|(1<<2);
+    p.slot[0].on=true; p.slot[0].interval=harmony::ivThirdUp; p.slot[0].pan=-1; p.slot[0].noteMask = em & ~(1<<7);
+    p.slot[1].on=true; p.slot[1].interval=harmony::ivThirdUp; p.slot[1].pan=1; p.slot[1].noteMask = em;
+    const int N=(int)(8*fs);
+    run(r,p,N,[&](int i)->float{ return (float)(0.3*std::sin(2*kPi*harmony::midiToHz(64)*i/fs)); },nullptr,nullptr);
+    double lat=r.e.latencySamples()/fs; int h0=domNote(r.HL,4+lat), h1=domNote(r.HR,4+lat); bool ok=h0==66&&h1==67; if(!ok) fails++;
+    printf("TON GESPERRT: Lead E4, Stimme1 ohne G -> %s (soll F#4), Stimme2 -> %s (soll G4) %s\n", nn(h0), nn(h1), ok?"OK":"FEHLER"); }
   // ---------- FEELING: Tonwechsel E4 -> G4 -> A4 (e-Moll, Terz +) – wie hart springt die Harmonie?
   for (float fe : {0.0f, 0.5f, 1.0f})
   { struct Rec : VoiceModel { std::vector<float>* log; bool run(const float*, int T, const int64_t*, const float* f0, const float*, std::vector<float>& a) override { for(int i=16;i<16+60;++i) log->push_back(f0[i]); a.assign((size_t)T*480,0.f); return true; } };

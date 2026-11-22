@@ -98,3 +98,5 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
 - v12: FEELING (Weichheit der Tonwechsel beim Erzeugen, Mitte = natürlich) und HUMANIZE (nachträglich, ohne Neuberechnung:
   bis ±50 Cent gleitend + Timing-Versatz in Pausen, jede Stimme eigener Turnus). ARA: Berechnung läuft auch bei HARMONY aus weiter,
   angefangene Berechnungen werden fortgesetzt, die alte Version spielt weiter bis die neue fertig ist, Neuberechnung erst nach Loslassen.
+- v12.1: Tastatur unter der Tonartwahl – pro Stimme Töne erlauben/sperren (Klick), Live-Anzeige des gesungenen Tons der ausgewählten
+  Stimme, "AUF ALLE"; Stimme an/aus nur über den runden Knopf; HARMONY LEVEL mit Fader-Kennlinie; während Neuberechnung keine alte Version.

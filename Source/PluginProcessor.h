@@ -32,6 +32,7 @@ namespace pid
     inline juce::String hInt (int i) { return "hInt" + juce::String (i); }
     inline juce::String hMidi (int i) { return "hMidi" + juce::String (i); }
     inline juce::String hSolo (int i) { return "hSolo" + juce::String (i); }
+    inline juce::String hMask (int i) { return "hMask" + juce::String (i); }   // erlaubte Töne der Stimme (Bit 0 = C … Bit 11 = H)
     inline const juce::StringArray creative { cOctave, cDouble, cChoir, cStadium, cMonster, cVinyl, cGate, cGlide, cRevDelay };
 }
 
@@ -137,6 +138,14 @@ public:
     // Modus-Schalter (Reihenfolge im GUI) -> Engine-Modus
     static int engineMode (int choice) { static const int m[4] = { km::harmony::modeKey, km::harmony::modeLead, km::harmony::modeBeat, km::harmony::modeMidi }; return m[juce::jlimit (0, 3, choice)]; }
     // gewählte Tonart als Halbton 0..11 (C = 0)
+    static int scaleMask (int tonic, bool minor)
+    {
+        static const int majS[7] = { 0, 2, 4, 5, 7, 9, 11 }, minS[7] = { 0, 2, 3, 5, 7, 8, 10 };
+        int m = 0; for (int i = 0; i < 7; ++i) m |= 1 << ((tonic + (minor ? minS[i] : majS[i])) % 12);
+        return m;
+    }
+    // HARMONY LEVEL: Fader-Kennlinie (leise Bereiche fein einstellbar)
+    static float masterGain (float x) { return x <= 0.0f ? 0.0f : 1.3f * std::pow (juce::jlimit (0.0f, 1.0f, x), 2.5f); }
     static int keyTonic (int note, int acc) { static const int st[7] = { 9, 11, 0, 2, 4, 5, 7 }; return ((st[juce::jlimit (0, 6, note)] + (acc == 1 ? 1 : acc == 2 ? -1 : 0)) % 12 + 12) % 12; }
     static bool isFemaleVoiceName (const juce::String& n);
     static juce::String cleanVoiceName (const juce::String& raw);
@@ -156,6 +165,12 @@ public:
 
     // ARA (Reaper u. a.): Harmonien werden im Hintergrund berechnet
     kmara::Status getAraStatus() const { const juce::ScopedLock sl (araLock); return araStatus; }
+    // gerade gesungener Ton einer Stimme (für die Tastatur), -1 = keiner
+    int currentNote (int slot) const
+    {
+        if (isAraBound() && araHash[(size_t) slot].load() != 0) return araNoteNow[(size_t) slot];
+        return harmony.isActive() ? harmony.status.note[(size_t) slot].load() : -1;
+    }
     juce::String araRoles() const
     {
        #if JucePlugin_Enable_ARA
@@ -197,6 +212,7 @@ private:
     std::array<std::atomic<uint64_t>, km::harmony::kSlots> araHash {}, araFallback {};
     std::array<km::HumanizeReader, km::harmony::kSlots> araHum {};     // HUMANIZE pro Stimme (nachträglich)
     std::array<float, km::harmony::kSlots> araXf {};                    // Überblendung alte -> neue Berechnung
+    std::array<int, km::harmony::kSlots> araNoteNow {};
     // Neuberechnung erst, wenn die Einstellungen kurz ruhen (Fader losgelassen)
     std::array<uint64_t, km::harmony::kSlots> araPendingHash {}, araSentHash {}, araGoodHash {};
     double araPendingSince = 0;

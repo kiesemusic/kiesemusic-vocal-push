@@ -230,6 +230,27 @@ private:
     juce::AudioProcessorValueTreeState::ButtonAttachment soloAtt;
 };
 
+// Tastatur (eine Oktave ab dem Grundton): welche Töne darf die ausgewählte Stimme singen? Klick = Ton an/aus.
+// Live: der Ton, den diese Stimme gerade singt, leuchtet.
+class NoteKeys : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit NoteKeys (KMVocalPushProcessor& p);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void update (int slot, const juce::String& voiceName, bool female, int tonic, bool minor, int singing);
+private:
+    struct Key { int midi; juce::Rectangle<float> r; bool black; };
+    std::vector<Key> keys;
+    void layoutKeys();
+    juce::Rectangle<float> keyArea() const;
+    KMVocalPushProcessor& proc;
+    juce::TextButton allBtn { "AUF ALLE" };
+    int slot = -1, tonic = 0, singing = -1, mask = 0, scale = 0; bool minor = false, female = false;
+    juce::String name;
+};
+
 // Statuszeile: was die Harmony Engine gerade macht (ARA-Hintergrundberechnung oder Echtzeit)
 class AraStrip : public juce::Component
 {
@@ -260,12 +281,14 @@ private:
     kmui::Segments modeSel;
     juce::OwnedArray<juce::TextButton> keyBtns;
     juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };
+    void resetMasksToKey();
     int keyNote = 2, keyAcc = 0; bool keyMinorSel = false;
     kmui::Fader master, feeling, humanize;
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
     juce::TextButton leadMuteBtn;
     juce::AudioProcessorValueTreeState::ButtonAttachment leadMuteAtt;
+    NoteKeys noteKeys;
     AraStrip araStrip;
     kmara::Status araSt;
     juce::OwnedArray<VoiceTile> tiles;

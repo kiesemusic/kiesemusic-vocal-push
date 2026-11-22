@@ -213,7 +213,7 @@ private:
 class HarmonyEngine
 {
 public:
-    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; int midiNote = 0; };   // midiNote: 0 = automatisch, 1..6 = n-te Note von unten
+    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; int midiNote = 0; int noteMask = 0xFFF; };   // midiNote: 0 = automatisch, 1..6 = n-te Note von unten · noteMask: erlaubte Töne (Bit 0 = C … Bit 11 = H), nur im Modus TONART
     struct Params
     {
         bool enabled = false;
@@ -255,6 +255,7 @@ public:
         frameN = (size_t) (ringN / (size_t) hop) + 4;
         midiRing.assign (frameN, {}); f0Raw.assign (frameN, 0.0f); f0Clean.assign (frameN, 0.0f); eDb.assign (frameN, -120.0f);
         for (auto& a : assigned) a.assign (frameN, -1);
+        for (auto& a : noteOut) a.assign (frameN, (int16_t) -1);
         tracker.prepare (fs);
         la = tracker.lookaheadSamples();
         margin = (int) (0.09 * fs);   // Platz für Timing-Humanize (±70 ms + Drift)
@@ -271,7 +272,25 @@ public:
     bool isActive() const { return active; }
     void setParams (const Params& p) { std::lock_guard<std::mutex> lk (paramMx); prm = p; paramsDirty = true; }
     void setNonRealtime (bool b) { offline = b; }
-    void setFrameBase (long long fb) { frameBase = fb; }    // für Fortsetzen einer Offline-Berechnung (gleiches Rauschen)
+    void setFrameBase (long long fb) { frameBase = fb; }
+    std::function<void (int slot, long long frame, int midiNote)> onTarget;   // gesungener Ton pro Bild (100/s)
+
+    // Ton auf einen erlaubten Ton schieben (abgeschaltete Töne werden nicht gesungen)
+    static int snapToMask (int t, int leadNote, int mask)
+    {
+        mask &= 0xFFF;
+        if (mask == 0xFFF || mask == 0) return t;
+        auto ok = [mask] (int n) { return ((mask >> (((n % 12) + 12) % 12)) & 1) != 0; };
+        if (ok (t)) return t;
+        for (int d = 1; d <= 6; ++d)
+        {
+            const bool up = ok (t + d), dn = ok (t - d);
+            if (up && dn) return std::abs (t + d - leadNote) >= std::abs (t - d - leadNote) ? t + d : t - d;   // Abstand zur Lead eher halten
+            if (up) return t + d;
+            if (dn) return t - d;
+        }
+        return t;
+    }    // für Fortsetzen einer Offline-Berechnung (gleiches Rauschen)
     void requestReload() { reloadRequested = true; cv.notify_all(); }   // Modelle neu laden (z. B. GPU/CPU gewechselt)
 
     // MIDI für den nächsten Block (vor process aufrufen)
@@ -355,6 +374,11 @@ public:
         }
         if (under) underruns++;
         status.overload = underruns > 3;
+        {   // Live-Anzeige: welcher Ton wird gerade (an der Abspielposition) gesungen
+            const long long rp = writePos - 1 - latency;
+            for (int s = 0; s < harmony::kSlots; ++s)
+                status.note[(size_t) s] = (rp >= 0 && rp < ready && p.slot[(size_t) s].on) ? (int) noteOut[(size_t) s][(size_t) ((rp / hop) % (long long) frameN)] : -1;
+        }
         if (blockCount++ % 64 == 0 && underruns > 0) underruns--;
         cv.notify_all();
     }
@@ -669,7 +693,9 @@ private:
                         if (mode == modeBeat || mode == modeKey)
                         {
                             static const int steps[ivCount] = { 0, 2, -2, 4, -4, 7, -7 };
-                            return (mode == modeKey ? manualKey : key).diatonic (note, steps[std::clamp (sp.interval, 0, ivCount - 1)]) - note;
+                            int t = (mode == modeKey ? manualKey : key).diatonic (note, steps[std::clamp (sp.interval, 0, ivCount - 1)]);
+                            if (mode == modeKey) t = snapToMask (t, note, sp.noteMask);
+                            return t - note;
                         }
                         return 12.0 * sp.octave;
                     };
@@ -720,6 +746,12 @@ private:
                 f0Buf[(size_t) f] = (float) hz; pitchBuf[(size_t) f] = coarsePitch (hz);
                 for (int c = 0; c < 192; ++c) rnd[(size_t) c * W + f] = (float) (0.66666 * hashGauss ((uint32_t) ((af + frameBase) & 0xFFFFFFFF) * 193u + (uint32_t) c, 77u + (uint32_t) sl));
                 if (f == K + C / 2) status.note[(size_t) sl] = target > 0 ? (int) std::lround (target) : -1;
+                if (f >= K && f < K + C)
+                {   // gesungener Ton pro Bild: für die Live-Anzeige (Tastatur) und die ARA-Berechnung
+                    const int nt = target > 0 ? (int) std::lround (target) : -1;
+                    noteOut[(size_t) sl][(size_t) (af % (long long) frameN)] = (int16_t) nt;
+                    if (onTarget) onTarget (sl, af + frameBase, nt);
+                }
             }
             if (! w.model->run (phone.data(), W, pitchBuf.data(), f0Buf.data(), rnd.data(), audio48)) continue;
             if ((int) audio48.size() < W * kModelHop) audio48.resize ((size_t) W * kModelHop, 0.0f);
@@ -826,6 +858,7 @@ private:
     std::vector<MidiFrame> midiRing;
     std::vector<float> f0Raw, f0Clean, eDb;
     std::array<std::vector<int>, harmony::kSlots> assigned;
+    std::array<std::vector<int16_t>, harmony::kSlots> noteOut;
     harmony::KeyDetector manualKey;
     std::vector<int> noteRing; std::vector<uint8_t> changeRing;
     long long plannedTo = 0, cleanedTo = 0, plStart = 0, frameBase = 0;
@@ -863,6 +896,7 @@ struct OfflineHarmonyJob
     HarmonyEngine::Params params;                          // slot[i].on = soll berechnet werden
     std::array<float*, harmony::kSlots> out {};            // Ziel pro Stimme (Länge n), nullptr = nicht gebraucht
     std::array<long long, harmony::kSlots> writeFrom {};   // ab hier schreiben (Fortsetzen einer begonnenen Berechnung)
+    std::array<std::vector<int8_t>*, harmony::kSlots> notesOut {};   // gesungener Ton pro Bild (MIDI, -1 = keiner)
     std::function<void (long long validSamples)> progress; // wie weit die Ausgabe schon gültig ist
     std::atomic<bool>* cancel = nullptr;
 
@@ -887,6 +921,13 @@ struct OfflineHarmonyJob
         const long long hopN = std::max (1LL, (long long) std::lround (sr / 100.0));
         const long long st = startAt > 0 ? std::max (0LL, startAt - (long long) (3.0 * sr)) / hopN * hopN : 0;
         e.setFrameBase (st / hopN);
+        e.onTarget = [this, hopN] (int sl, long long frame, int nt)
+        {
+            auto* v = notesOut[(size_t) sl];
+            if (v == nullptr || frame < 0 || frame >= (long long) v->size()) return;
+            if (frame * hopN < writeFrom[(size_t) sl]) return;
+            (*v)[(size_t) frame] = (int8_t) std::clamp (nt, -1, 127);
+        };
         e.setParams (p);
         e.setNonRealtime (true);
         std::vector<float> l (B), r (B), hl (B), hr (B), scratch ((size_t) B * harmony::kSlots);

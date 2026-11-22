@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v12 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v12.1 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1599,7 +1599,7 @@ void VoiceTile::paint (Graphics& g)
     g.setColour (selected ? Colours::white.withAlpha (0.8f) : (on ? c : t.wellBorder)); g.drawRoundedRectangle (r, 10.0f, selected ? 1.6f : 1.0f);
     // Kopfzeile: LED + Name (klicken = an/aus)
     auto head = r.removeFromTop (26).reduced (10, 0).withTrimmedRight (30);
-    auto led = head.removeFromLeft (10).withSizeKeepingCentre (9, 9);
+    auto led = head.removeFromLeft (14).withSizeKeepingCentre (12, 12);
     g.setColour (on ? c : t.dim.withAlpha (0.4f)); g.fillEllipse (led);
     if (on) { g.setColour (c.withAlpha (0.3f)); g.drawEllipse (led.expanded (2.0f), 1.5f); }
     head.removeFromLeft (5);
@@ -1644,8 +1644,9 @@ void VoiceTile::resized()
 void VoiceTile::mouseUp (const MouseEvent& e)
 {
     if (name.isEmpty()) { if (onEmptyClick) onEmptyClick(); return; }
-    if (e.y > 28) { if (onSelect) onSelect (slot); return; }
-    setParamGesture (proc, pid::hOn (slot), param (proc, pid::hOn (slot)) > 0.5f ? 0.0f : 1.0f);
+    // nur der kleine runde Knopf oben links schaltet die Stimme an/aus – Klick auf die Fläche wählt sie aus (Tastatur)
+    const bool onLed = e.x < 30 && e.y < 28;
+    if (onLed) setParamGesture (proc, pid::hOn (slot), param (proc, pid::hOn (slot)) > 0.5f ? 0.0f : 1.0f);
     if (onSelect) onSelect (slot);
 }
 
@@ -1653,7 +1654,7 @@ void VoiceTile::mouseUp (const MouseEvent& e)
 HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     : proc (p), modeSel (p.apvts, pid::hMode, choices::hModes), master (p.apvts, pid::hMaster, "HARMONY LEVEL"),
       feeling (p.apvts, pid::hFeeling, "FEELING"), humanize (p.apvts, pid::hHumanize, "HUMANIZE"), stage (p),
-      leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn)
+      leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn), noteKeys (p)
 {
     modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nOKTAVE: jede Stimme singt die Lead in der gewählten Oktave\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
     for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &feeling, &humanize, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
@@ -1683,14 +1684,15 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     {
         auto* b = keyBtns.add (new TextButton (choices::hKeyNotes[i]));
         b->setClickingTogglesState (false);
-        b->onClick = [this, i] { setParamGesture (proc, pid::hKeyNote, (float) i); };
+        b->onClick = [this, i] { setParamGesture (proc, pid::hKeyNote, (float) i); resetMasksToKey(); };
         b->setTooltip ("Grundton der Tonart");
         addChildComponent (b);
     }
-    sharpBtn.onClick = [this] { setParamGesture (proc, pid::hKeyAcc, param (proc, pid::hKeyAcc) == 1.0f ? 0.0f : 1.0f); };
-    flatBtn.onClick  = [this] { setParamGesture (proc, pid::hKeyAcc, param (proc, pid::hKeyAcc) == 2.0f ? 0.0f : 2.0f); };
-    majBtn.onClick   = [this] { setParamGesture (proc, pid::hKeyMinor, 0.0f); };
-    minBtn.onClick   = [this] { setParamGesture (proc, pid::hKeyMinor, 1.0f); };
+    sharpBtn.onClick = [this] { setParamGesture (proc, pid::hKeyAcc, param (proc, pid::hKeyAcc) == 1.0f ? 0.0f : 1.0f); resetMasksToKey(); };
+    flatBtn.onClick  = [this] { setParamGesture (proc, pid::hKeyAcc, param (proc, pid::hKeyAcc) == 2.0f ? 0.0f : 2.0f); resetMasksToKey(); };
+    majBtn.onClick   = [this] { setParamGesture (proc, pid::hKeyMinor, 0.0f); resetMasksToKey(); };
+    minBtn.onClick   = [this] { setParamGesture (proc, pid::hKeyMinor, 1.0f); resetMasksToKey(); };
+    addChildComponent (noteKeys);
     sharpBtn.setTooltip (String::fromUTF8 ("Kreuz (#): Grundton einen Halbton höher – nochmal klicken = aus"));
     flatBtn.setTooltip (String::fromUTF8 ("b: Grundton einen Halbton tiefer – nochmal klicken = aus"));
     for (auto* b : { &sharpBtn, &flatBtn, &majBtn, &minBtn }) addChildComponent (b);
@@ -1703,7 +1705,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
             screenText (g, row, a, Justification::centredLeft, 9.5f);
             g.setColour (cb); g.setFont (font (11.0f)); g.drawText (b, row, Justification::centredRight);
         };
-        if (mode == km::harmony::modeKey) r.removeFromTop (74);      // Platz für die Tonart-Knöpfe
+        if (mode == km::harmony::modeKey) r.removeFromTop (74 + 82);      // Platz für Tonart-Knöpfe und Tastatur
         const char* modes[4] = { "OKTAVE", "BEAT (AUDIO)", "MIDI", "TONART" };
         line ("MODUS", modes[jlimit (0, 3, mode)], col::gold);
         const Colour okC (0xff7ee08a), badC (0xffff6a50);
@@ -1761,6 +1763,14 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
 void HarmonyPage::select (int s)
 {
     stage.selected = s;
+    stage.repaint();
+}
+
+void HarmonyPage::resetMasksToKey()
+{
+    // neue Tonart: alle Stimmen dürfen genau die Töne der Tonart singen
+    const int m = KMVocalPushProcessor::scaleMask (KMVocalPushProcessor::keyTonic ((int) param (proc, pid::hKeyNote), (int) param (proc, pid::hKeyAcc)), param (proc, pid::hKeyMinor) > 0.5f);
+    for (int i = 0; i < km::harmony::kSlots; ++i) setParamGesture (proc, pid::hMask (i), (float) m);
 }
 
 void HarmonyPage::chooseFolder()
@@ -1819,7 +1829,7 @@ void HarmonyPage::resized()
     cpuBtn.setBounds (gpuBtn.getRight() + 4, folderBtn.getY(), 50, 28);
     modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
     // Info-Box (mit den Tonart-Knöpfen) oben, Fader unten
-    modeScreen.setBounds (leftCard.getX() + 12, modeSel.getBottom() + 10, leftCard.getWidth() - 24, 222);
+    modeScreen.setBounds (leftCard.getX() + 12, modeSel.getBottom() + 10, leftCard.getWidth() - 24, 290);
     {
         auto in = modeScreen.getBounds().reduced (10, 0).withTrimmedTop (10);
         auto row1 = in.removeFromTop (28);
@@ -1833,6 +1843,8 @@ void HarmonyPage::resized()
         flatBtn.setBounds (row2.removeFromLeft (qw)); row2.removeFromLeft (12);
         majBtn.setBounds (row2.removeFromLeft (qw)); row2.removeFromLeft (4);
         minBtn.setBounds (row2);
+        in.removeFromTop (6);
+        noteKeys.setBounds (in.removeFromTop (78));
     }
     auto fr = Rectangle<int> (leftCard.getX() + 10, modeScreen.getBottom() + 12, leftCard.getWidth() - 20, leftCard.getBottom() - modeScreen.getBottom() - 22);
     const int fw = fr.getWidth() / 3;
@@ -1881,6 +1893,16 @@ void HarmonyPage::tick (float phase)
         const bool km_ = mode == km::harmony::modeKey;
         for (int i = 0; i < keyBtns.size(); ++i) { keyBtns[i]->setVisible (km_); keyBtns[i]->setToggleState (i == keyNote, dontSendNotification); }
         for (auto* b : { &sharpBtn, &flatBtn, &majBtn, &minBtn }) b->setVisible (km_);
+        noteKeys.setVisible (km_);
+        if (km_)
+        {
+            int sel = stage.selected;
+            if (sel < 0 || sel >= names.size() || names[sel].isEmpty())
+                for (int i = 0; i < names.size(); ++i) if (names[i].isNotEmpty() && param (proc, pid::hOn (i)) > 0.5f) { sel = i; break; }
+            if (sel != stage.selected && sel >= 0) select (sel);
+            noteKeys.update (sel, sel >= 0 && sel < names.size() ? names[sel] : String(), sel >= 0 && proc.slotIsFemale (sel),
+                             KMVocalPushProcessor::keyTonic (keyNote, keyAcc), keyMinorSel, sel >= 0 ? proc.currentNote (sel) : -1);
+        }
         sharpBtn.setToggleState (keyAcc == 1, dontSendNotification); flatBtn.setToggleState (keyAcc == 2, dontSendNotification);
         majBtn.setToggleState (! keyMinorSel, dontSendNotification); minBtn.setToggleState (keyMinorSel, dontSendNotification);
     }
@@ -2001,5 +2023,110 @@ void AraStrip::paint (Graphics& g)
             g.fillRect (Rectangle<float> (xOf (st.playhead) - 1.0f, bar.getY() - 2.0f, 2.0f, bar.getHeight() + 4.0f));
         }
     }
+}
+
+//------------------------------------------------------------------------------
+NoteKeys::NoteKeys (KMVocalPushProcessor& p) : proc (p)
+{
+    allBtn.setTooltip (String::fromUTF8 ("Diese Tonauswahl auf alle Stimmen übertragen"));
+    allBtn.onClick = [this]
+    {
+        if (slot < 0) return;
+        for (int i = 0; i < km::harmony::kSlots; ++i) setParamGesture (proc, pid::hMask (i), (float) mask);
+    };
+    addAndMakeVisible (allBtn);
+    setTooltip (String::fromUTF8 ("Klick auf eine Taste: diesen Ton für die ausgewählte Stimme erlauben oder sperren. Rot durchgestrichen = wird nicht gesungen."));
+}
+
+void NoteKeys::resized() { allBtn.setBounds (getWidth() - 74, 0, 74, 18); layoutKeys(); }
+juce::Rectangle<float> NoteKeys::keyArea() const { return getLocalBounds().toFloat().withTrimmedTop (22.0f); }
+
+void NoteKeys::layoutKeys()
+{
+    keys.clear();
+    auto isBlack = [] (int m) { const int pc = m % 12; return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10; };
+    const int root = 60 + tonic;
+    int first = root; if (isBlack (first)) --first;
+    int last = root + 12; if (isBlack (last)) ++last;
+    int whites = 0; for (int m = first; m <= last; ++m) if (! isBlack (m)) ++whites;
+    const auto a = keyArea();
+    const float ww = a.getWidth() / (float) juce::jmax (1, whites);
+    int wi = 0;
+    for (int m = first; m <= last; ++m)
+        if (! isBlack (m)) { keys.push_back ({ m, Rectangle<float> (a.getX() + wi * ww, a.getY(), ww, a.getHeight()), false }); ++wi; }
+    wi = 0;
+    for (int m = first; m <= last; ++m)
+    {
+        if (! isBlack (m)) { ++wi; continue; }
+        const float x = a.getX() + wi * ww;
+        keys.push_back ({ m, Rectangle<float> (x - ww * 0.32f, a.getY(), ww * 0.64f, a.getHeight() * 0.6f), true });
+    }
+}
+
+void NoteKeys::update (int s, const String& nm, bool fem, int t, bool mi, int sing)
+{
+    const int m = s >= 0 ? (int) param (proc, pid::hMask (s)) : 0;
+    const bool relayout = t != tonic;
+    if (s == slot && nm == name && t == tonic && mi == minor && sing == singing && m == mask) return;
+    slot = s; name = nm; female = fem; tonic = t; minor = mi; singing = sing; mask = m;
+    scale = KMVocalPushProcessor::scaleMask (tonic, minor);
+    if (relayout || keys.empty()) layoutKeys();
+    allBtn.setEnabled (slot >= 0);
+    repaint();
+}
+
+void NoteKeys::paint (Graphics& g)
+{
+    static const char* nn[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const Colour vc = female ? col::gold : col::orange;
+    g.setFont (font (9.5f));
+    g.setColour (col::sDim);
+    g.drawText (String::fromUTF8 ("TÖNE FÜR: "), 0, 0, 70, 18, Justification::centredLeft);
+    g.setColour (slot >= 0 ? vc : col::sDim);
+    g.drawText (slot >= 0 ? (name.isNotEmpty() ? name.toUpperCase() : String ("-")) : String::fromUTF8 ("(Stimme unten anklicken)"), 62, 0, getWidth() - 140, 18, Justification::centredLeft);
+    const int singPc = singing >= 0 ? singing % 12 : -1;
+    auto drawKey = [&] (const Key& k)
+    {
+        const int pc = k.midi % 12;
+        const bool on = ((mask >> pc) & 1) != 0;
+        const bool inScale = ((scale >> pc) & 1) != 0;
+        auto r = k.r.reduced (k.black ? 0.5f : 1.0f, 0.0f);
+        Colour base = k.black ? Colour (0xff1c1e24) : Colour (0xffe9e6df);
+        if (! on) base = k.black ? Colour (0xff2a2a2e) : Colour (0xff6b6b70);
+        g.setColour (base); g.fillRoundedRectangle (r, 3.0f);
+        if (pc == singPc && on)
+        {   // gerade gesungen
+            g.setColour (vc.withAlpha (0.85f)); g.fillRoundedRectangle (r.reduced (2.0f), 3.0f);
+        }
+        g.setColour (Colours::black.withAlpha (0.6f)); g.drawRoundedRectangle (r, 3.0f, 1.0f);
+        if (on && ! inScale) { g.setColour (col::gold); g.drawRoundedRectangle (r.reduced (1.5f), 3.0f, 1.5f); }   // zusätzlich erlaubt
+        if (! on)
+        {   // gesperrt: rotes X
+            auto x = r.withSizeKeepingCentre (jmin (r.getWidth(), 14.0f), jmin (r.getWidth(), 14.0f)).withY (k.black ? r.getY() + 6.0f : r.getBottom() - 30.0f);
+            g.setColour (Colour (0xffff4d3a));
+            g.drawLine (x.getX(), x.getY(), x.getRight(), x.getBottom(), 2.2f);
+            g.drawLine (x.getRight(), x.getY(), x.getX(), x.getBottom(), 2.2f);
+        }
+        if (! k.black)
+        {
+            g.setColour (on ? Colour (0xff333333) : Colour (0xff3a3a3a)); g.setFont (font (8.5f));
+            g.drawText (nn[pc], r.withTrimmedTop (r.getHeight() - 13.0f), Justification::centred);
+        }
+    };
+    for (auto& k : keys) if (! k.black) drawKey (k);
+    for (auto& k : keys) if (k.black) drawKey (k);
+}
+
+void NoteKeys::mouseUp (const MouseEvent& e)
+{
+    if (slot < 0) return;
+    const Key* hit = nullptr;
+    for (auto& k : keys) if (k.black && k.r.contains (e.position)) hit = &k;
+    if (hit == nullptr) for (auto& k : keys) if (! k.black && k.r.contains (e.position)) hit = &k;
+    if (hit == nullptr) return;
+    const int pc = hit->midi % 12;
+    const int m = mask ^ (1 << pc);
+    if ((m & 0xFFF) == 0) return;     // mindestens ein Ton bleibt erlaubt
+    setParamGesture (proc, pid::hMask (slot), (float) m);
 }
 

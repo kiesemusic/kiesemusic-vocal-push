@@ -15,6 +15,7 @@ namespace kmara
         juce::String name;
         juce::File voiceFile;
         int octave = 0, interval = 0;
+        int noteMask = 0xFFF;              // erlaubte Töne (nur TONART)
         uint64_t hash = 0;                 // alles, was das Ergebnis verändert
     };
     struct Request
@@ -67,6 +68,7 @@ namespace kmara
     {
         uint64_t hash = 0;
         std::vector<float> data;
+        std::vector<int8_t> notes;              // gesungener Ton pro Bild (100/s), -1 = keiner
         std::atomic<long long> valid { 0 };     // bis hierhin schon berechnet
         std::atomic<bool> done { false };
         double unwantedSince = 0;               // wird erst nach einer Weile verworfen (schnelles Wieder-Einschalten)
@@ -117,6 +119,7 @@ namespace kmara
         float humanize = 0.0f;
         km::HumanizeReader* readers = nullptr;            // pro Stimme (gehört der Plugin-Instanz)
         float* xfade = nullptr;                           // pro Stimme: 0 = alte Berechnung, 1 = neue
+        int* noteNow = nullptr;                           // pro Stimme: gerade gesungener Ton (für die Tastatur), -1 = keiner
     };
 
     class Renderer : public juce::ARAPlaybackRenderer
