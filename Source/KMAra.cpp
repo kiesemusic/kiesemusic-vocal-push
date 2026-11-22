@@ -3,6 +3,16 @@
 
 namespace kmara
 {
+Diag& diag() { static Diag d; return d; }
+void log (const juce::String& line)
+{
+    static juce::CriticalSection cs;
+    const juce::ScopedLock sl (cs);
+    auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("KieseMusic").getChildFile ("VocalPush_ARA_Protokoll.txt");
+    f.getParentDirectory().createDirectory();
+    if (f.getSize() > 300000) f.deleteFile();
+    f.appendText (juce::Time::getCurrentTime().toString (true, true) + "  " + line + "\r\n");
+}
 //==============================================================================
 static uint64_t fileStamp (const juce::File& f)
 {
@@ -167,6 +177,8 @@ bool Renderer::processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProces
 Document::Document (const ARA::PlugIn::PlugInEntry* entry, const ARA::ARADocumentControllerHostInstance* instance)
     : juce::ARADocumentControllerSpecialisation (entry, instance), juce::Thread ("KM Harmony ARA")
 {
+    ++diag().documents;
+    log ("ARA-Dokument vom Host erzeugt");
     startThread (juce::Thread::Priority::low);
 }
 
@@ -598,6 +610,7 @@ Status Document::makeStatus (const Request& req, const std::vector<juce::ARAPlay
 
 const ARA::ARAFactory* JUCE_CALLTYPE createARAFactory()
 {
+    if (kmara::diag().factory++ == 0) kmara::log ("Host fragt ARA-Factory an");
     return juce::ARADocumentControllerSpecialisation::createARAFactory<kmara::Document>();
 }
 #endif

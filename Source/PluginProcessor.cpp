@@ -43,6 +43,8 @@ KMVocalPushProcessor::KMVocalPushProcessor()
     };
     if (auto xml = parseXML (settingsFile())) kmort::setPreferGpu (xml->getIntAttribute ("harmonyGpu", 1) != 0);
     rescanHarmony();
+    kmara::log (String ("Plugin gestartet in ") + PluginHostType().getHostDescription() + " · Format " + getWrapperTypeDescription (wrapperType)
+                + " · ARA eingebaut: " + (kmara::compiledWithAra() ? "ja" : "nein") + " · ARA-Anfragen bisher: " + String (kmara::diag().factory.load()));
     araTimer = std::make_unique<AraTimer> (*this);
     araTimer->startTimerHz (5);
 }
@@ -209,6 +211,16 @@ KMVocalPushProcessor::~KMVocalPushProcessor()
     if (auto* r = getPlaybackRenderer<kmara::Renderer>()) r->doc.removeRequest (this);
    #endif
 }
+
+#if JucePlugin_Enable_ARA
+void KMVocalPushProcessor::didBindToARA() noexcept
+{
+    AudioProcessorARAExtension::didBindToARA();
+    ++kmara::diag().binds;
+    kmara::log (String ("Plugin-Instanz an ARA gebunden (Wiedergabe: ") + (isPlaybackRenderer() ? "ja" : "nein")
+                + ", Editor-Renderer: " + (isEditorRenderer() ? "ja" : "nein") + ", Ansicht: " + (isEditorView() ? "ja" : "nein") + ")");
+}
+#endif
 
 void KMVocalPushProcessor::releaseResources()
 {

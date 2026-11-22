@@ -324,6 +324,9 @@ private:
 
 //==============================================================================
 class KMVocalPushEditor : public juce::AudioProcessorEditor, private juce::Timer
+                       #if JucePlugin_Enable_ARA
+                        , public juce::AudioProcessorEditorARAExtension
+                       #endif
 {
 public:
     explicit KMVocalPushEditor (KMVocalPushProcessor&);

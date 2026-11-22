@@ -43,6 +43,22 @@ namespace kmara
     };
 }
 
+namespace kmara
+{
+    // Diagnose: hat der Host ARA überhaupt angefragt? (für die Statuszeile und das Protokoll)
+    struct Diag { std::atomic<int> factory { 0 }, documents { 0 }, renderers { 0 }, binds { 0 }; };
+    Diag& diag();
+    void log (const juce::String& line);      // %APPDATA%/KieseMusic/VocalPush_ARA_Protokoll.txt
+    constexpr bool compiledWithAra()
+    {
+       #if JucePlugin_Enable_ARA
+        return true;
+       #else
+        return false;
+       #endif
+    }
+}
+
 #if JucePlugin_Enable_ARA
 namespace kmara
 {
@@ -93,7 +109,7 @@ namespace kmara
     class Renderer : public juce::ARAPlaybackRenderer
     {
     public:
-        Renderer (ARA::PlugIn::DocumentController* dc, Document& d) : juce::ARAPlaybackRenderer (dc), doc (d) {}
+        Renderer (ARA::PlugIn::DocumentController* dc, Document& d) : juce::ARAPlaybackRenderer (dc), doc (d) { ++diag().renderers; log ("Renderer erzeugt"); }
         void prepareToPlay (double sampleRate, int maximumSamplesPerBlock, int numChannels,
                             juce::AudioProcessor::ProcessingPrecision precision, AlwaysNonRealtime alwaysNonRealtime) override;
         bool processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProcessor::Realtime realtime,

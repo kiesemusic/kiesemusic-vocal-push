@@ -1308,7 +1308,11 @@ void KMVocalPushEditor::Content::savePreset()
 
 //==============================================================================
 KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
-    : AudioProcessorEditor (&p), content (p, lnf)
+    : AudioProcessorEditor (&p),
+     #if JucePlugin_Enable_ARA
+      AudioProcessorEditorARAExtension (&p),
+     #endif
+      content (p, lnf)
 {
     darkFlag() = p.isDarkMode();
     ++themeVersion();
@@ -1916,7 +1920,11 @@ void AraStrip::paint (Graphics& g)
     {
         activity = live ? String::fromUTF8 ("Rechnet live mit  ·  Verzögerung ca. ") + String (latMs) + " ms (gleicht die DAW aus)"
                         : String::fromUTF8 ("Bereit – rechnet live, sobald eine Stimme eingeschaltet ist");
-        detail = String::fromUTF8 ("Tipp für Reaper: Plugin mit ARA laden (Rechtsklick auf das Plugin → \"Enable ARA\") – dann wird alles im Hintergrund berechnet, ohne Verzögerung und auch auf schwachen Rechnern.");
+        auto& d = kmara::diag();
+        detail = String::fromUTF8 ("ARA-Diagnose:  im Plugin eingebaut ") + (kmara::compiledWithAra() ? String::fromUTF8 ("✓") : String ("NEIN"))
+               + String::fromUTF8 ("  ·  Host hat ARA angefragt: ") + (d.factory.load() > 0 ? String::fromUTF8 ("ja") : String::fromUTF8 ("nein"))
+               + String::fromUTF8 ("  ·  ARA-Dokumente: ") + String (d.documents.load()) + String::fromUTF8 ("  ·  diese Instanz gebunden: nein")
+               + String::fromUTF8 ("   →  Reaper: Preferences › Plug-ins › ARA einschalten, Plugin neu scannen und neu einfügen.");
     }
     // Aktivität (bei laufender Arbeit mit kleinem drehenden Punkt)
     if (bound && (st.phase == kmara::Status::computing || st.phase == kmara::Status::readingAudio || st.phase == kmara::Status::loadingModels))

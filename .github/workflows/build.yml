@@ -79,6 +79,9 @@ jobs:
           cp build/ort/dml/onnxruntime.dll out/kmonnxruntime.dll
           cp build/ort/dml/DirectML.dll out/DirectML.dll
           ls -la "$D"
+          echo "--- ARA-Check ---"
+          grep -a -c "arafactory" "$D/KieseMusic Vocal Push.vst3" || echo "KEIN ARA im Binary!"
+          cat "out/KieseMusic Vocal Push.vst3/Contents/Resources/moduleinfo.json" || echo "keine moduleinfo.json"
 
       - name: Collect + Ad-hoc-Signatur (macOS)
         if: runner.os == 'macOS'
