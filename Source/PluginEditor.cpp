@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v13.0 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v13.1 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -396,7 +396,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
                                                        &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &revSize, &revMix, &revDuck })
         addAndMakeVisible (c);
 
-    compSel.setTooltip (String::fromUTF8 ("Kompressor-Typ: PUSH = laut & dicht (Up + Down) · OPTO = weich & glatt (optisch) · MULTIBAND = Body, Präsenz und Luft getrennt geregelt. Der PUSH-Regler steuert bei allen die Stärke."));
+    compSel.setTooltip (String::fromUTF8 ("Kompressor-Typ: PUSH = laut & dicht (Up + Down) · OPTO = weich & glatt (optisch). Der PUSH-Regler steuert bei allen die Stärke."));
     lift.setTooltip ("Macht leise Silben lauter");               tame.setTooltip ("Macht laute Silben leiser");
     breath.setTooltip (String::fromUTF8 ("Atmer automatisch leiser (links) oder betonen (rechts)"));
     depop.setTooltip (String::fromUTF8 ("Glättet P/B-Plosive und Mundklicks automatisch"));
@@ -585,7 +585,7 @@ void ChainPage::renderStatic (Graphics& g)
 
     g.setColour (th().dim); g.setFont (font (9.0f, false));
     const int ct = (int) param (proc, pid::compType);
-    g.drawText (ct == 1 ? String::fromUTF8 ("OPTISCH  |  WEICH & PROGRAMMABHÄNGIG") : ct == 2 ? String::fromUTF8 ("3 BÄNDER  |  BODY · PRÄSENZ · LUFT") : String ("UPWARD + DOWNWARD  |  LOOKAHEAD"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
+    g.drawText (ct == 1 ? String::fromUTF8 ("OPTISCH  |  WEICH & PROGRAMMABHÄNGIG") : String ("UPWARD + DOWNWARD  |  LOOKAHEAD"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
 }
 
 void ChainPage::paint (Graphics& g)
@@ -751,7 +751,9 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.fader = std::make_unique<Fader> (p.apvts, pid::creative[i], "LEVEL");
         c.solo = std::make_unique<Toggle> (p.apvts, pid::creative[i] + "Solo", "S");
         c.solo->setTooltip ("Solo: Originalstimme stumm, nur dieser Effekt");
-        addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo);
+        c.power = std::make_unique<PowerButton> (p.apvts, pid::creative[i] + "On");
+        c.power->setTooltip (String::fromUTF8 ("Effekt ein/aus (gut zum Automatisieren in der DAW)"));
+        addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo); addAndMakeVisible (*c.power);
     }
     for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &glideLen, &glideDepth, &glideStart, &glideTempo, &glideCut, &octCut, &octMode, &choirOpen, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
         addAndMakeVisible (c);
@@ -983,6 +985,7 @@ void CreativePage::resized()
         c.screen->setBounds (b.getX() + 10, b.getY() + 36, w - 20, 80);
         c.fader->setBounds (b.getX() + 8, b.getY() + 122, 84, h - 128);
         c.solo->setBounds (b.getRight() - 36, b.getY() + 10, 26, 20);
+        c.power->setBounds (b.getRight() - 64, b.getY() + 8, 24, 24);
     }
     auto extra = [] (const Rectangle<int>& b) { return Rectangle<int> (b.getX() + 96, b.getBottom() - 46, b.getWidth() - 104, 22); };
     revDiv.setBounds (extra (cards[km::cfReverse].bounds));
@@ -1016,7 +1019,9 @@ void CreativePage::tick (float phase)
     {
         lv[(size_t) i] = proc.meters.creative[(size_t) i].load();
         auto& sc = *cards[(size_t) i].screen;
-        const float a = param (proc, pid::creative[i]) > 0.5f ? 1.0f : 0.55f;
+        const bool cOnNow = param (proc, pid::creative[i] + "On") > 0.5f;
+        const float a = cOnNow && param (proc, pid::creative[i]) > 0.5f ? 1.0f : 0.55f;
+        cards[(size_t) i].fader->setAlpha (cOnNow ? 1.0f : 0.5f);
         if (std::abs (sc.getAlpha() - a) > 0.01f) sc.setAlpha (a);
         sc.repaint();
     }
@@ -1674,11 +1679,11 @@ void VoiceTile::mouseUp (const MouseEvent& e)
 //------------------------------------------------------------------------------
 HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     : proc (p), modeSel (p.apvts, pid::hMode, choices::hModes), master (p.apvts, pid::hMaster, "HARMONY LEVEL"),
-      feeling (p.apvts, pid::hFeeling, "FEELING"), humanize (p.apvts, pid::hHumanize, "HUMANIZE"), reverbPlus (p.apvts, pid::hReverbPlus, "REVERB+"), stage (p),
+      feeling (p.apvts, pid::hFeeling, "FEELING"), humanize (p.apvts, pid::hHumanize, "HUMANIZE"), reverbPlus (p.apvts, pid::hReverbPlus, "REVERB+"), doubler (p.apvts, pid::hDoubler, "DOUBLER"), stage (p),
       leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn), noteKeys (p)
 {
     modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nTONART: du wählst die Tonart, jede Stimme singt passende Töne (Tastatur pro Stimme)\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
-    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER"));
     gpuBtn.setTooltip (String::fromUTF8 ("Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));
     cpuBtn.setTooltip (String::fromUTF8 ("Mit dem Prozessor rechnen (besser bei schwacher eingebauter Laptop-Grafik). Wird für diesen Rechner gemerkt."));
@@ -1688,6 +1693,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     folderBtn.onClick = [this] { chooseFolder(); };
     master.setTooltip (String::fromUTF8 ("Gesamtlautstärke aller Harmonie-Stimmen"));
     feeling.setTooltip (String::fromUTF8 ("FEELING: wie weich die Harmonien zwischen den Tönen gleiten – links präzise, Mitte natürlich, rechts sehr gefühlvoll. Ändern = Stimmen werden neu berechnet (die bisherige Version spielt so lange weiter)."));
+    doubler.setTooltip (String::fromUTF8 ("DOUBLER: eigener Doubler nur für den Chor (gleicher Klang wie der Doubler in der Vocal Chain, der jetzt nur noch auf der Hauptstimme liegt)."));
     reverbPlus.setTooltip (String::fromUTF8 ("REVERB+: großer Extra-Hall nur auf den Chor (nicht auf die Hauptstimme) – hier einblenden."));
     humanize.setTooltip (String::fromUTF8 ("HUMANIZE: macht den Chor menschlich unperfekt – jede Stimme mal leicht zu hoch/zu tief und mal etwas zu früh/zu spät, immer wieder wechselnd und bei jeder Stimme anders. 0 = exakt. Wirkt sofort, ohne Neuberechnung."));
     for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -1869,8 +1875,8 @@ void HarmonyPage::resized()
         noteKeys.setBounds (in.removeFromTop (78));
     }
     auto fr = Rectangle<int> (leftCard.getX() + 10, modeScreen.getBottom() + 12, leftCard.getWidth() - 20, leftCard.getBottom() - modeScreen.getBottom() - 22);
-    const int fw = fr.getWidth() / 4;
-    master.setBounds (fr.removeFromLeft (fw)); feeling.setBounds (fr.removeFromLeft (fw)); humanize.setBounds (fr.removeFromLeft (fw)); reverbPlus.setBounds (fr);
+    const int fw = fr.getWidth() / 5;
+    master.setBounds (fr.removeFromLeft (fw)); feeling.setBounds (fr.removeFromLeft (fw)); humanize.setBounds (fr.removeFromLeft (fw)); reverbPlus.setBounds (fr.removeFromLeft (fw)); doubler.setBounds (fr);
     {
         auto sa = stageCard.reduced (12).withTrimmedTop (26);
         araStrip.setBounds (sa.removeFromBottom (54));

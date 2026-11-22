@@ -460,7 +460,7 @@ public:
     void setCuts (double lowCut, double highCut)
     {
         if (std::abs (lowCut - lc) > 0.5) { lc = lowCut; outHp.highPass (fs, std::clamp (lc, 20.0, 0.45 * fs)); }
-        if (std::abs (highCut - hc) > 1.0) { hc = highCut; outLp.lowPass (fs, std::clamp (hc, 200.0, 0.45 * fs)); }
+        if (std::abs (highCut - hc) > 1.0) { hc = highCut; outLp.lowPass (fs, std::clamp (hc, 60.0, 0.45 * fs)); }
     }
     double level = 0;
 
@@ -919,7 +919,7 @@ public:
         if (on (cfOctave))
         {
             if (std::abs (prm.octLC - curOctLC) > 0.5) { curOctLC = prm.octLC; octHP.highPass (fs, std::clamp (curOctLC, 20.0, 0.45 * fs)); }
-            if (std::abs (prm.octHC - curOctHC) > 1.0) { curOctHC = prm.octHC; octLP.lowPass (fs, std::clamp (curOctHC, 200.0, 0.45 * fs)); }
+            if (std::abs (prm.octHC - curOctHC) > 1.0) { curOctHC = prm.octHC; octLP.lowPass (fs, std::clamp (curOctHC, 60.0, 0.45 * fs)); }
             wideX = std::clamp (wideX + (prm.octaveWide ? modeXStep : -modeXStep), 0.0, 1.0);
             double ml = 0, mr = 0, wl = 0, wr = 0;
             if (wideX < 1.0) octMono.process (hist, tracker, base, ml, mr);

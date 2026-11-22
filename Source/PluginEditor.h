@@ -157,6 +157,7 @@ private:
         std::unique_ptr<kmui::VisualScreen> screen;
         std::unique_ptr<kmui::Fader> fader;
         std::unique_ptr<kmui::Toggle> solo;
+        std::unique_ptr<kmui::PowerButton> power;
         juce::Rectangle<int> bounds;
     };
     std::array<Card, km::cfCount> cards;
@@ -285,7 +286,7 @@ private:
     juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };
     void resetMasksToKey();
     int keyNote = 2, keyAcc = 0; bool keyMinorSel = false;
-    kmui::Fader master, feeling, humanize, reverbPlus;
+    kmui::Fader master, feeling, humanize, reverbPlus, doubler;
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
     juce::TextButton leadMuteBtn;

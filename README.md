@@ -108,3 +108,5 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
   Harmonie-Modus OKTAVE entfernt (TONART / BEAT / MIDI), HUMANIZE doppelt so stark (bis ±100 Cent, ±70 ms),
   Reverb-Grundwerte Size 68 % / Mix 53 % / Ducking 50 % (Reverb startet aus), feste Reihen: oben alle Frauen-,
   unten alle Männerstimmen, jede Stimme mit eigener Farbe (Kachel, Name, Figur auf der Bühne).
+- v13.1: ON/OFF-Schalter für jeden Creative-Effekt (Standard aus, automatisierbar), High Cut bei Warm Octave / Glide Reverb
+  bis 100 Hz, Ketten-Doubler nur noch auf der Hauptstimme + eigener DOUBLER-Fader für die Harmonien, MULTIBAND entfernt.

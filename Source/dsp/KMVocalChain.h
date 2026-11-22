@@ -22,7 +22,7 @@ struct ChainParams
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
     float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, depop = 0.0f, breath = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
     bool chainOn = true;
-    int   compType = 0;   // 0 = PUSH, 1 = OPTO, 2 = MULTIBAND
+    int   compType = 0;   // 0 = PUSH, 1 = OPTO
     int   satType = 0;  float satAmt = 0.0f;
     int   lofiType = 0; float lofiAmt = 0.7f;   // lofiType: 0 = PHONE ... 4 = COMMS
     float width = 0.0f;
@@ -48,7 +48,7 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        rider.prepare (fs); dePop.prepare (fs); breath.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs); opto.prepare (fs); multi.prepare (fs);
+        rider.prepare (fs); dePop.prepare (fs); breath.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs); opto.prepare (fs);
         for (auto& d : altDelay) d.prepare (comp.latencySamples() + 8);
         tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs);
         for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
@@ -60,7 +60,7 @@ public:
     }
     void reset()
     {
-        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); multi.prepare (fs); for (auto& d : altDelay) d.reset(); tone.reset();
+        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); for (auto& d : altDelay) d.reset(); tone.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
@@ -73,7 +73,7 @@ public:
     {
         numCh = std::min (numCh, 2);
         const auto& p = target;
-        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; for (int t = 0; t < 3; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
+        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; for (int t = 0; t < 2; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
         tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
 
         double inPk = 0;
@@ -109,14 +109,13 @@ public:
 
             // --- MAIN
             // Kompressor-Typ: alle laufen mit (warm), Umschalten blendet weich über; gleiche Latenz wie PUSH
-            for (int t = 0; t < 3; ++t) typeW[t] = std::clamp (typeW[t] + (p.compType == t ? fadeStep : -fadeStep), 0.0, 1.0);
+            for (int t = 0; t < 2; ++t) typeW[t] = std::clamp (typeW[t] + (p.compType == t ? fadeStep : -fadeStep), 0.0, 1.0);
             {
-                double pl = l, pr = r, ol = l, orr = r, ml = l, mr = r;
+                double pl = l, pr = r, ol = l, orr = r;
                 comp.process (pl, pr, numCh, push);
                 opto.process (ol, orr, push);
-                multi.process (ml, mr, push);
-                altDelay[0].push (typeW[1] * ol + typeW[2] * ml);
-                altDelay[1].push (typeW[1] * orr + typeW[2] * mr);
+                altDelay[0].push (typeW[1] * ol);
+                altDelay[1].push (typeW[1] * orr);
                 const int la = comp.latencySamples();
                 l = typeW[0] * pl + altDelay[0].readInt (la);
                 r = typeW[0] * pr + altDelay[1].readInt (la);
@@ -152,7 +151,6 @@ public:
         }
 
         if (p.compType == 1)      { m.grDownDb = (float) opto.reductionDb();  m.upDb = 0.0f; m.netDb = (float) opto.gainDb(); }
-        else if (p.compType == 2) { m.grDownDb = (float) multi.reductionDb(); m.upDb = 0.0f; m.netDb = (float) multi.gainDb(); }
         else { m.grDownDb = (float) comp.downDb(); m.upDb = (float) comp.upDb(); m.netDb = (float) comp.netDb(); }
         m.riderDb = (float) rider.currentDb(); m.deessDb = (float) deEss.reductionDb(); m.popDb = (float) dePop.plosiveDb(); m.clickAct = (float) dePop.clickActivity();
         m.breathDb = (float) breath.gainDb(); m.breathK = (float) breath.breathiness(); m.dereverbDb = (float) deReverb.reductionDb();
@@ -166,8 +164,8 @@ private:
     double fs = 48000, smoothC = 0.001, fadeStep = 0.001, push = 0.5, gainDb = 0, mix = 1, cleanK = 1, colorK = 1, chainK = 1;
     bool snap = true;
     ChainParams target;
-    InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp; comp::Opto opto; comp::MultiBand multi;
-    std::array<DelayLine, 2> altDelay; double typeW[3] = { 1.0, 0.0, 0.0 };
+    InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp; comp::Opto opto;
+    std::array<DelayLine, 2> altDelay; double typeW[2] = { 1.0, 0.0 };
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;
 };

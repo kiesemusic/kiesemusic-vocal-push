@@ -171,11 +171,13 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::revSize, "Reverb Size", 0, 100, 68, pct);
     fl (pid::revMix,  "Reverb Mix", 0, 100, 53, pct);
     fl (pid::revDuck, "Reverb Ducking", 0, 100, 50, pct);
+    fl (pid::hDoubler, "Harmony Doubler", 0, 100, 0, pct);
     // CREATIVE
     const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Stadium Chant", "Monster Gang",
                              "Vinyl Ghost", "Rhythmic Gate", "Glide Reverb", "Reverse Hall" };
     for (int i = 0; i < km::cfCount; ++i) fl (pid::creative[i], cNames[i], 0, 100, 0, pct);
     for (int i = 0; i < km::cfCount; ++i) bl (pid::creative[i] + "Solo", String (cNames[i]) + " Solo", false);
+    for (int i = 0; i < km::cfCount; ++i) bl (pid::creative[i] + "On", String (cNames[i]) + " On", false);
     ch (pid::cRevDiv,  "Reverse Hall Length", choices::revDiv, 1);
     ch (pid::cGateDiv, "Rhythmic Gate Rate", choices::gateDiv, 2);
     {   // GLIDE REVERB
@@ -190,9 +192,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         auto freq = [&] (const String& id, const char* name, float lo, float hi, float def)
         { L.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (lo, hi, 1.0f, 0.25f), def, AudioParameterFloatAttributes().withStringFromValueFunction (hzS))); };
         freq (pid::cGlideLC, "Glide Reverb Low Cut", 20.0f, 2000.0f, 180.0f);
-        freq (pid::cGlideHC, "Glide Reverb High Cut", 1000.0f, 20000.0f, 12000.0f);
+        freq (pid::cGlideHC, "Glide Reverb High Cut", 100.0f, 20000.0f, 12000.0f);
         freq (pid::cOctLC, "Warm Octave Low Cut", 20.0f, 1000.0f, 50.0f);
-        freq (pid::cOctHC, "Warm Octave High Cut", 1000.0f, 20000.0f, 6000.0f);
+        freq (pid::cOctHC, "Warm Octave High Cut", 100.0f, 20000.0f, 6000.0f);
     }
     ch (pid::cOctMode, "Warm Octave Mode", choices::octMode, 1);
     ch (pid::cChoirNote, "Kinderchor Octave Limit", choices::choirNotes(), 69 - choices::choirFirstMidi);
@@ -269,7 +271,7 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     oversampler = std::make_unique<dsp::Oversampling<float>> (numCh, 1, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
     oversampler->initProcessing ((size_t) samplesPerBlock);
     core.prepare (sampleRate * 2.0);
-    harmonyCore.prepare (sampleRate);
+    harmonyCore.prepare (sampleRate); harmonyDbl.prepare (sampleRate);
     harmonyVerb.prepare (sampleRate);
     harmonyVerb.configureCustom (1.45, 3.4, 6200, 30, 0.72, 1.2, 0.4);
     harmonyCoreBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
@@ -383,7 +385,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.dlyWidth = get (pid::dlyWidth) / 50.0f;
     p.revOn = get (pid::revOn) > 0.5f; p.revType = (int) get (pid::revType); p.revSize = get (pid::revSize) / 100.0f;
     p.revMix = get (pid::revMix) / 100.0f; p.revDuck = get (pid::revDuck) / 100.0f;
-    for (int i = 0; i < km::cfCount; ++i) { p.creative.level[(size_t) i] = get (pid::creative[i]) / 100.0f; p.creative.solo[(size_t) i] = get (pid::creative[i] + "Solo") > 0.5f; }
+    for (int i = 0; i < km::cfCount; ++i) { p.creative.level[(size_t) i] = get (pid::creative[i] + "On") > 0.5f ? get (pid::creative[i]) / 100.0f : 0.0f; p.creative.solo[(size_t) i] = get (pid::creative[i] + "Solo") > 0.5f; }
     p.creative.reverseDiv = (int) get (pid::cRevDiv);
     p.creative.gateDiv = (int) get (pid::cGateDiv);
     p.creative.glideLen = get (pid::cGlideLen); p.creative.glideDepth = get (pid::cGlideDepth);
@@ -462,7 +464,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             if (harmonyCoreBuf.getNumSamples() < nS) harmonyCoreBuf.setSize (2, nS, false, false, true);
             if (araAligned.getNumSamples() < nS) araAligned.setSize (2, nS, false, false, true);
             harmonyCoreBuf.copyFrom (0, 0, hsL, nS); harmonyCoreBuf.copyFrom (1, 0, hsR, nS);
-            harmonyCore.setParams (p);
+            auto hpar = p; hpar.dblOn = false; hpar.width = 0.0f;   // Ketten-Doubler nur auf die Hauptstimme
+            harmonyCore.setParams (hpar);
             float* hc[2] = { harmonyCoreBuf.getWritePointer (0), harmonyCoreBuf.getWritePointer (1) };
             harmonyCore.process (hc, 2, nS, harmonyMeters);
             const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
@@ -478,6 +481,9 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
                 ol[i] = rl[rp]; orr[i] = rr[rp];
                 araRingPos = (araRingPos + 1) % R;
             }
+            // eigener Harmony-Doubler (gleicher Algorithmus wie der Doubler in der Kette)
+            const double hd = get (pid::hDoubler) / 100.0;
+            for (int i = 0; i < nS; ++i) { double l = ol[i], r = orr[i]; harmonyDbl.process (l, r, 2, hd); ol[i] = (float) l; orr[i] = (float) r; }
             hmL = ol; hmR = orr;
         }
         // REVERB+: großer Extra-Hall nur auf den Chor (geht danach mit in Delay/Hall der Kette)
@@ -658,7 +664,12 @@ bool KMVocalPushProcessor::loadUserPreset (const File& file)
         if (xml->hasTagName (apvts.state.getType()))
         {
             const bool dark = isDarkMode();
+            // ältere Projekte kennen die ON-Schalter der Creative-Effekte noch nicht: Effekte mit Pegel > 0 einschalten
+            const bool oldCreative = xml->getChildByAttribute ("id", pid::creative[0] + "On") == nullptr;
             apvts.replaceState (ValueTree::fromXml (*xml));
+            if (oldCreative)
+                for (int i = 0; i < km::cfCount; ++i)
+                    if (auto* pp = apvts.getParameter (pid::creative[i] + "On")) pp->setValueNotifyingHost (get (pid::creative[i]) > 0.0f ? 1.0f : 0.0f);
             scanHarmonyFolder();   // gespeicherte Stimmen-Plätze übernehmen
             setDarkMode (dark);                      // Darstellung bleibt wie gewählt
             return true;

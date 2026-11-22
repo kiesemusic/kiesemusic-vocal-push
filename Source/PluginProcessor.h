@@ -7,7 +7,7 @@
 // Parameter-IDs
 namespace pid
 {
-    inline const juce::String output = "output", push = "push", compType = "compType", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
+    inline const juce::String output = "output", push = "push", compType = "compType", hDoubler = "hDoubler", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
         lift = "lift", tame = "tame", deess = "deess", deharsh = "deharsh", dereverb = "dereverb",
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
@@ -50,7 +50,7 @@ namespace choices
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
     inline const juce::StringArray hModes { "TONART", "BEAT", "MIDI" };
-    inline const juce::StringArray compTypes { "PUSH", "OPTO", "MULTIBAND" };
+    inline const juce::StringArray compTypes { "PUSH", "OPTO" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };
@@ -238,6 +238,7 @@ private:
     std::atomic<int> harmonyLatency { 0 };
 
     km::CoreChain core;
+    km::Doubler harmonyDbl;            // eigener Doubler für die Harmonien (gleicher Klang wie in der Kette)
     km::CoreChain harmonyCore;          // gleiche Kette (Kompressor usw.) für die Harmonien
     km::ChainMeters harmonyMeters;
     juce::AudioBuffer<float> harmonyCoreBuf;
