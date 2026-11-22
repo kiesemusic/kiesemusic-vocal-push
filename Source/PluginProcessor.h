@@ -165,6 +165,8 @@ public:
 
     // ARA (Reaper u. a.): Harmonien werden im Hintergrund berechnet
     kmara::Status getAraStatus() const { const juce::ScopedLock sl (araLock); return araStatus; }
+    // Vorhör-Ton der Tastatur (neutraler Klang, solange die Taste gedrückt ist), -1 = aus
+    std::atomic<int> previewNote { -1 };
     // gerade gesungener Ton einer Stimme (für die Tastatur), -1 = keiner
     int currentNote (int slot) const
     {
@@ -219,6 +221,7 @@ private:
     juce::AudioBuffer<float> araRing, araAligned, araLocal;
     std::atomic<double> araPlayhead { -1.0 };
     int araRingPos = 0, araLogTick = 0;
+    double pvPhase = 0, pvEnv = 0, pvFreq = 440;
     mutable juce::CriticalSection harmonyLock;
     juce::File harmonyDir;
     juce::StringArray slotNames;

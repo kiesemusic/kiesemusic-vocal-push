@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v12.1 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v12.2 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2035,7 +2035,7 @@ NoteKeys::NoteKeys (KMVocalPushProcessor& p) : proc (p)
         for (int i = 0; i < km::harmony::kSlots; ++i) setParamGesture (proc, pid::hMask (i), (float) mask);
     };
     addAndMakeVisible (allBtn);
-    setTooltip (String::fromUTF8 ("Klick auf eine Taste: diesen Ton für die ausgewählte Stimme erlauben oder sperren. Rot durchgestrichen = wird nicht gesungen."));
+    setTooltip (String::fromUTF8 ("Klick auf eine Taste: Ton hören und für die ausgewählte Stimme erlauben oder sperren. Rot durchgestrichen = wird nicht gesungen."));
 }
 
 void NoteKeys::resized() { allBtn.setBounds (getWidth() - 74, 0, 74, 18); layoutKeys(); }
@@ -2117,9 +2117,20 @@ void NoteKeys::paint (Graphics& g)
     for (auto& k : keys) if (k.black) drawKey (k);
 }
 
+void NoteKeys::mouseDown (const MouseEvent& e)
+{
+    // Ton hören, solange die Taste gedrückt ist (Männerstimmen eine Oktave tiefer)
+    const Key* hit = nullptr;
+    for (auto& k : keys) if (k.black && k.r.contains (e.position)) hit = &k;
+    if (hit == nullptr) for (auto& k : keys) if (! k.black && k.r.contains (e.position)) hit = &k;
+    if (hit != nullptr) proc.previewNote = hit->midi - (slot >= 0 && ! female ? 12 : 0);
+}
+
 void NoteKeys::mouseUp (const MouseEvent& e)
 {
+    proc.previewNote = -1;
     if (slot < 0) return;
+    if (e.mouseWasDraggedSinceMouseDown() && e.getDistanceFromDragStart() > 6) return;
     const Key* hit = nullptr;
     for (auto& k : keys) if (k.black && k.r.contains (e.position)) hit = &k;
     if (hit == nullptr) for (auto& k : keys) if (! k.black && k.r.contains (e.position)) hit = &k;

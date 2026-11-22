@@ -478,6 +478,25 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     meters.pitch = m.creative.pitch; meters.choirLow = m.creative.choirLow; meters.net = m.netDb; meters.pitchProgress = m.creative.pitchProgress;
     if (m.creative.pitchFinished) { pitchOffPending = true; triggerAsyncUpdate(); }
     meters.latencyMs = roundToInt (1000.0 * totalLatency() / baseRate);
+
+    // Vorhör-Ton der Tastatur: weicher, neutraler Klang (Sinus + etwas Oberton), am Ende dazugemischt
+    {
+        const int pn = previewNote.load();
+        if (pn >= 0 || pvEnv > 1e-5)
+        {
+            if (pn >= 0) pvFreq = 440.0 * std::pow (2.0, (pn - 69) / 12.0);
+            const double target = pn >= 0 ? 1.0 : 0.0;
+            const double att = 1.0 - std::exp (-1.0 / (0.008 * baseRate)), rel = 1.0 - std::exp (-1.0 / (0.06 * baseRate));
+            const double inc = MathConstants<double>::twoPi * pvFreq / baseRate;
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                pvEnv += (target > pvEnv ? att : rel) * (target - pvEnv);
+                pvPhase += inc; if (pvPhase > MathConstants<double>::twoPi) pvPhase -= MathConstants<double>::twoPi;
+                const float v = (float) (0.16 * pvEnv * (std::sin (pvPhase) + 0.25 * std::sin (2.0 * pvPhase) + 0.08 * std::sin (3.0 * pvPhase)));
+                for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.getWritePointer (c)[i] += v;
+            }
+        }
+    }
     for (size_t b = 0; b < m.harshCuts.size(); ++b) meters.harsh[b] = m.harshCuts[b];
 }
 

@@ -238,6 +238,7 @@ public:
     explicit NoteKeys (KMVocalPushProcessor& p);
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void update (int slot, const juce::String& voiceName, bool female, int tonic, bool minor, int singing);
 private:

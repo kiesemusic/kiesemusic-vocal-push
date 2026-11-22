@@ -38,7 +38,7 @@ namespace harmony
     constexpr int kSlots = 10;
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
     constexpr int C = 60, K = 16, R = 8, X = 4, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
-    constexpr int A = 40;                                            // Vorausschau der Tonhöhen-Planung (für weiche, mittige Glides)
+    constexpr int A = 52;                                            // Vorausschau der Tonhöhen-Planung (Glides + Verzierungen erkennen)
     enum Mode { modeLead = 0, modeBeat, modeMidi, modeKey };   // modeKey: Tonart selbst gewählt
     enum Interval { ivUnison = 0, ivThirdUp, ivThirdDown, ivFifthUp, ivFifthDown, ivOctUp, ivOctDown, ivCount };
 
@@ -645,7 +645,26 @@ private:
 
         // FEELING: wie weich gleiten die Harmonien zwischen den Tönen
         const double fe = std::clamp ((double) p.feeling, 0.0, 1.0);
-        const int gh = std::max (2, (int) std::lround ((6.0 + 22.0 * fe) * 0.5));     // halbe Glide-Länge in Bildern (30–140 ms)
+        const int gh = std::max (2, (int) std::lround ((6.0 + 18.0 * fe) * 0.5));     // halbe Glide-Länge in Bildern (30–120 ms)
+        const int minDur = 4 + (int) std::lround (8.0 * fe);                            // kürzere Töne = Verzierung, wird nicht mitgesungen (40–120 ms)
+        const double leadFollow = 0.1 + 0.9 * (1.0 - fe) * (1.0 - fe);                // wie stark die Schlenker der Lead durchklingen (Mitte ca. 1/3)
+        // Haupttöne der Lead (Verzierungen/Läufe vereinfacht), für das Fenster plus Glide-Rand
+        const long long m0 = w0 - gh - 1, m1 = w1 + gh + 1;
+        mainLine.assign ((size_t) (m1 - m0), -1000);
+        for (long long f = m0; f < m1; ++f)
+        {
+            long long q = f; int n = noteAt (q);
+            for (int guard = 0; guard < 6 && n != -1000; ++guard)
+            {
+                long long a = q; while (a > q - 80 && noteAt (a - 1) == n) --a;
+                long long b = q; while (b < q + minDur && noteAt (b + 1) == n) ++b;
+                const bool shortSeg = (b - a + 1) < minDur && noteAt (b + 1) != n && noteAt (b + 1) != -1000;
+                if (! shortSeg || semisAt (a - 1) < 0 || noteAt (a - 1) == -1000) break;   // Phrasenanfang: Ton bleibt
+                q = a - 1; n = noteAt (q);                                                  // Verzierung -> vorheriger Ton
+            }
+            mainLine[(size_t) (f - m0)] = n;
+        }
+        auto mainAt = [&] (long long f) { return (f >= m0 && f < m1) ? mainLine[(size_t) (f - m0)] : noteAt (f); };
         const double sigma = std::min (4.0, 13.3 / (10.0 - 7.0 * fe));                // Glättung der Lead-Kurve (Bilder)
         const double vibKeep = 1.0 - 0.8 * fe;                                          // wie viel vom schnellen Zittern bleibt
         const double scoopMax = 0.7 * fe;                                               // Einschleifen am Toneinsatz (Halbtöne)
@@ -716,16 +735,25 @@ private:
                     }
                     else
                     {
-                        double iv = intervalFor (nl);
-                        for (long long c = af - gh + 1; c <= af + gh; ++c)          // weicher Intervall-Wechsel, mittig zum Tonwechsel der Lead
-                            if (changeAt (c) && noteAt (c - 1) != -1000)
+                        // Harmonie-Ton = Hauptton der Lead + passendes Intervall; Wechsel gleiten weich (mittig zum Tonwechsel),
+                        // dazu klingen die Schlenker der Lead je nach FEELING mehr oder weniger durch
+                        const int mn = mainAt (af) != -1000 ? mainAt (af) : nl;
+                        auto harmNote = [&] (int n) { return n + intervalFor (n); };
+                        double hn = harmNote (mn), ln = mn;      // Harmonie-Ton und (geglätteter) Hauptton der Lead
+                        for (long long c = af - gh + 1; c <= af + gh; ++c)
+                        {
+                            const int a = mainAt (c - 1), b = mainAt (c);
+                            if (a != b && a != -1000 && b != -1000 && semisAt (c - 1) > 0)
                             {
-                                const double ia = intervalFor (noteAt (c - 1)), ib = intervalFor (noteAt (c));
                                 const double t = (double) (af - (c - gh)) / (2.0 * gh);
-                                iv = ia + (ib - ia) * (0.5 - 0.5 * std::cos (kPi * std::clamp (t, 0.0, 1.0)));
+                                const double g = 0.5 - 0.5 * std::cos (kPi * std::clamp (t, 0.0, 1.0));
+                                hn = harmNote (a) + (harmNote (b) - harmNote (a)) * g;
+                                ln = a + (b - a) * g;
                                 break;
                             }
-                        target = contour + iv;
+                        }
+                        const double dev = 2.5 * std::tanh ((contour - ln) / 2.5);   // große Ausreißer/Läufe der Lead begrenzen
+                        target = hn + dev * leadFollow;
                     }
                     // Einschleifen von unten am Toneinsatz (pro Stimme und Einsatz etwas anders)
                     if (scoopMax > 0.0)
@@ -864,6 +892,7 @@ private:
     long long plannedTo = 0, cleanedTo = 0, plStart = 0, frameBase = 0;
     int plCur = -1000, plCand = -1000, plCnt = 0;
     std::vector<double> leadSm;
+    std::vector<int> mainLine;
     std::atomic<long long> writePos { 0 }, chunkDone { 0 };
     long long nextChunk = -1, trackPos = 0, lastMidiChunk = -100000, lastBeatChunk = -100000;
     std::array<uint8_t, 12> held {}; int heldN = 0;

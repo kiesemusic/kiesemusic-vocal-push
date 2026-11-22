@@ -100,3 +100,5 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
   angefangene Berechnungen werden fortgesetzt, die alte Version spielt weiter bis die neue fertig ist, Neuberechnung erst nach Loslassen.
 - v12.1: Tastatur unter der Tonartwahl – pro Stimme Töne erlauben/sperren (Klick), Live-Anzeige des gesungenen Tons der ausgewählten
   Stimme, "AUF ALLE"; Stimme an/aus nur über den runden Knopf; HARMONY LEVEL mit Fader-Kennlinie; während Neuberechnung keine alte Version.
+- v12.2: FEELING vereinfacht schnelle Verzierungen/Läufe der Lead (Haupttöne + weiche Glides, Lead-Schlenker je nach FEELING),
+  Vorhör-Ton beim Klick auf die Tastatur.
