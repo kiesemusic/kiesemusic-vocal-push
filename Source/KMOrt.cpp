@@ -23,7 +23,7 @@ namespace
     // Grafikkarte (Windows: DirectML) – Funktion wird aus der Runtime geholt, wenn vorhanden
     using AppendDml = OrtStatus* (ORT_API_CALL*) (OrtSessionOptions*, int);
     AppendDml appendDml = nullptr;
-    std::atomic<bool> gpuInUse { false };
+    std::atomic<bool> gpuInUse { false }, wantGpu { true };
     std::atomic<int> cpuThreads { 1 };
     juce::String loadedFrom;
 
@@ -120,7 +120,7 @@ namespace
             for (int pass = 0; pass < 2; ++pass)
             {
                 const bool gpu = pass == 0;
-                if (gpu && appendDml == nullptr) continue;
+                if (gpu && (appendDml == nullptr || ! wantGpu.load())) continue;
                 OrtSessionOptions* so = makeOptions (gpu);
                 if (so == nullptr) continue;
                #if JUCE_WINDOWS
@@ -248,6 +248,10 @@ bool ensureRuntime (juce::String& error)
     return false;
 }
 
+void setPreferGpu (bool gpu) { wantGpu = gpu; gpuInUse = false; }
+bool preferGpu() { return wantGpu.load(); }
+bool gpuAvailable() { return appendDml != nullptr; }
+
 juce::String backendInfo()
 {
     if (api == nullptr) return "-";
@@ -277,6 +281,9 @@ std::shared_ptr<km::VoiceModel> loadVoice (const juce::File& onnx, juce::String&
 namespace kmort
 {
 juce::String backendInfo() { return "-"; }
+void setPreferGpu (bool) {}
+bool preferGpu() { return false; }
+bool gpuAvailable() { return false; }
 bool ensureRuntime (juce::String& error) { error = "Dieses Plugin wurde ohne ONNX Runtime gebaut"; return false; }
 bool runtimeAvailable() { return false; }
 std::shared_ptr<km::ContentModel> loadContent (const juce::File&, juce::String& e) { ensureRuntime (e); return nullptr; }

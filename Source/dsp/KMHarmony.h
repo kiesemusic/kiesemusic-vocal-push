@@ -207,6 +207,7 @@ public:
     bool isActive() const { return active; }
     void setParams (const Params& p) { std::lock_guard<std::mutex> lk (paramMx); prm = p; paramsDirty = true; }
     void setNonRealtime (bool b) { offline = b; }
+    void requestReload() { reloadRequested = true; cv.notify_all(); }   // Modelle neu laden (z. B. GPU/CPU gewechselt)
 
     // MIDI für den nächsten Block (vor process aufrufen)
     void midiNote (int note, bool on)
@@ -340,6 +341,12 @@ private:
                 cv.wait_for (lk, std::chrono::milliseconds (8));
             }
             if (! workerRun) break;
+            if (reloadRequested.exchange (false))
+            {
+                content.reset(); status.contentReady = false; retryAt = {};
+                for (auto& w : wk) { w.model.reset(); w.tail.clear(); w.gain = -1; w.retryAt = {}; }
+                status.loadedVoices = 0; nextChunk = -1;
+            }
             if (! active) { continue; }
             Params p; { std::lock_guard<std::mutex> lk (paramMx); p = prm; }
             // Modelle laden / freigeben
@@ -690,7 +697,7 @@ private:
     long long nextChunk = -1, trackPos = 0, lastMidiChunk = -100000, lastBeatChunk = -100000;
     int leadCenter = -1;
     std::array<uint8_t, 12> held {}; int heldN = 0;
-    std::atomic<bool> active { false }, restartRequested { false }, workerRun { false }, offline { false }, paramsDirty { false };
+    std::atomic<bool> active { false }, restartRequested { false }, reloadRequested { false }, workerRun { false }, offline { false }, paramsDirty { false };
     Params prm;
     std::mutex paramMx, cvMx, doneMx;
     std::condition_variable cv, doneCv;

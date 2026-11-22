@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v10.6 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v10.7 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1505,7 +1505,7 @@ void HarmonyStage::paint (Graphics& g)
         bool anyVoice = false; for (auto& n : names) anyVoice = anyVoice || n.isNotEmpty();
         const String msg = anyVoice ? String::fromUTF8 ("Die Bühne ist leer – unten auf den Namen einer Stimme klicken.\nZiehen: links/rechts = Stereobild, vorne = lauter, hinten = leiser.")
                                     : String::fromUTF8 ("Noch keine Stimmen gefunden.\n") + (hint.isNotEmpty() ? hint : String())
-                                      + String::fromUTF8 ("\n\nLege contentvec.onnx, female1.onnx, male1.onnx in den Ordner  Dokumente\\KieseMusic Stimmen\noder klicke links auf  STIMMEN-ORDNER WÄHLEN.");
+                                      + String::fromUTF8 ("\n\nLege contentvec.onnx, female1.onnx, male1.onnx in den Ordner  Dokumente\\KieseMusic Stimmen\noder klicke links auf  STIMMEN-ORDNER.");
         g.drawFittedText (msg, getLocalBounds().reduced (60, 30), Justification::centred, 7);
         return;
     }
@@ -1633,7 +1633,12 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
 {
     modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nOKTAVE: jede Stimme singt die Lead in der gewählten Oktave\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
     for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &pitchHum, &timeHum, &modeScreen, &stage }) addAndMakeVisible (c);
-    folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER WÄHLEN"));
+    folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER"));
+    gpuBtn.setTooltip (String::fromUTF8 ("Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));
+    cpuBtn.setTooltip (String::fromUTF8 ("Mit dem Prozessor rechnen (besser bei schwacher eingebauter Laptop-Grafik). Wird für diesen Rechner gemerkt."));
+    gpuBtn.onClick = [this] { proc.setHarmonyUseGpu (true); };
+    cpuBtn.onClick = [this] { proc.setHarmonyUseGpu (false); };
+    addAndMakeVisible (gpuBtn); addAndMakeVisible (cpuBtn);
     folderBtn.onClick = [this] { chooseFolder(); };
     master.setTooltip (String::fromUTF8 ("Gesamtlautstärke aller Harmonie-Stimmen"));
     pitchHum.setTooltip (String::fromUTF8 ("Wie menschlich die Tonhöhe ist: mehr = leicht wandernde Intonation pro Stimme, Schleifer der Lead werden abgeschwächt übernommen"));
@@ -1781,7 +1786,9 @@ void HarmonyPage::resized()
     leftCard = { 16, top, 300, bottom - top };
     stageCard = { 326, top, getWidth() - 326 - 16, 300 };
     tilesCard = { 326, stageCard.getBottom() + 10, stageCard.getWidth(), bottom - stageCard.getBottom() - 10 };
-    folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28, 28);
+    folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28 - 112, 28);
+    gpuBtn.setBounds (folderBtn.getRight() + 8, folderBtn.getY(), 50, 28);
+    cpuBtn.setBounds (gpuBtn.getRight() + 4, folderBtn.getY(), 50, 28);
     modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
     // Info-Box (mit den Tonart-Knöpfen) oben, Fader unten
     modeScreen.setBounds (leftCard.getX() + 12, modeSel.getBottom() + 10, leftCard.getWidth() - 24, 222);
@@ -1824,7 +1831,7 @@ void HarmonyPage::tick (float phase)
         const String ft = dir.isDirectory() ? dir.getFullPathName() : String::fromUTF8 ("Noch kein Ordner – bitte wählen");
         if (ft != folderText) { folderText = ft; cache.invalidate(); repaint(); }
         errText = proc.harmonyError();
-        backend = kmort::backendInfo();
+        backend = loading ? String::fromUTF8 ("lädt …") : kmort::backendInfo();
         if (loaded > 0 && ++logCount % 20 == 0)
             proc.harmonyLog ("Auslastung " + String (roundToInt (cpu * 100.0f)) + " % mit " + String (loaded) + " Stimme(n), " + backend
                              + ", Stueck " + String (roundToInt (proc.harmony.status.chunkMs.load())) + " ms");
@@ -1834,6 +1841,7 @@ void HarmonyPage::tick (float phase)
     chordRoot = st.chordRoot.load(); chordMinor = st.chordMinor.load(); loaded = st.loadedVoices.load();
     midiHeld = st.midiHeld.load(); scDb = st.scDb.load(); keyKnown = st.keyKnown.load();
     mode = KMVocalPushProcessor::engineMode ((int) param (proc, pid::hMode));   // Anzeige folgt sofort der Auswahl
+    gpuBtn.setToggleState (proc.harmonyUseGpu(), dontSendNotification); cpuBtn.setToggleState (! proc.harmonyUseGpu(), dontSendNotification);
     keyNote = (int) param (proc, pid::hKeyNote); keyAcc = (int) param (proc, pid::hKeyAcc); keyMinorSel = param (proc, pid::hKeyMinor) > 0.5f;
     {
         const bool km_ = mode == km::harmony::modeKey;

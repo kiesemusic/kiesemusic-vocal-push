@@ -242,7 +242,7 @@ private:
     KMVocalPushProcessor& proc;
     kmui::BackgroundCache cache;
     juce::Rectangle<int> leftCard, stageCard, tilesCard;
-    juce::TextButton folderBtn;
+    juce::TextButton folderBtn, gpuBtn { "GPU" }, cpuBtn { "CPU" };
     kmui::Segments modeSel;
     juce::OwnedArray<juce::TextButton> keyBtns;
     juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };

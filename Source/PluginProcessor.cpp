@@ -8,6 +8,8 @@
 using namespace juce;
 
 //==============================================================================
+static juce::File settingsFile();
+
 KMVocalPushProcessor::KMVocalPushProcessor()
     : AudioProcessor (BusesProperties()
                         .withInput  ("Input",  AudioChannelSet::stereo(), true)
@@ -39,6 +41,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
         harmonyLog (m ? "Stimme geladen: " + vf.getFullPathName() + " (rechnet mit: " + kmort::backendInfo() + ")" : "FEHLER " + name + ": " + err);
         return m;
     };
+    if (auto xml = parseXML (settingsFile())) kmort::setPreferGpu (xml->getIntAttribute ("harmonyGpu", 1) != 0);
     rescanHarmony();
 }
 
@@ -575,7 +578,7 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     const ScopedLock sl (harmonyLock);
     slotNames = all; slotFiles = filesBySlot; contentFile = cv;
     slotMask = m;
-    if (! dir.isDirectory()) harmonyErr = String::fromUTF8 ("Kein Stimmen-Ordner gefunden – bitte \"STIMMEN-ORDNER WÄHLEN\" klicken");
+    if (! dir.isDirectory()) harmonyErr = String::fromUTF8 ("Kein Stimmen-Ordner gefunden – bitte links auf \"STIMMEN-ORDNER\" klicken");
     else if (fem.isEmpty() && mal.isEmpty()) harmonyErr = String::fromUTF8 ("Im Ordner liegen keine Stimmen (.onnx-Dateien wie female1.onnx)");
     else if (! cv.existsAsFile()) harmonyErr = "contentvec.onnx fehlt im Ordner";
     else if (harmonyErr.startsWith ("Kein") || harmonyErr.startsWith ("Im Ordner") || harmonyErr.startsWith ("contentvec")) harmonyErr.clear();
@@ -592,15 +595,27 @@ File KMVocalPushProcessor::rememberedHarmonyFolder()
         return File (xml->getStringAttribute ("harmonyFolder"));
     return {};
 }
-static void rememberHarmonyFolder (const File& dir)
+static void writeSetting (const String& key, const String& value)
 {
     auto f = settingsFile();
     f.getParentDirectory().createDirectory();
     std::unique_ptr<XmlElement> xml (parseXML (f));
     if (xml == nullptr) xml = std::make_unique<XmlElement> ("KieseMusicVocalPush");
-    xml->setAttribute ("harmonyFolder", dir.getFullPathName());
+    xml->setAttribute (key, value);
     xml->writeTo (f);
 }
+static void rememberHarmonyFolder (const File& dir) { writeSetting ("harmonyFolder", dir.getFullPathName()); }
+
+// Grafikkarte / CPU: gilt pro Rechner (nicht pro Projekt)
+void KMVocalPushProcessor::setHarmonyUseGpu (bool gpu)
+{
+    if (gpu == kmort::preferGpu()) return;
+    kmort::setPreferGpu (gpu);
+    writeSetting ("harmonyGpu", gpu ? "1" : "0");
+    harmonyLog (gpu ? "Umgeschaltet auf GRAFIKKARTE" : "Umgeschaltet auf CPU");
+    harmony.requestReload();
+}
+bool KMVocalPushProcessor::harmonyUseGpu() const { return kmort::preferGpu(); }
 
 void KMVocalPushProcessor::setHarmonyFolder (const File& dir, bool remember)
 {

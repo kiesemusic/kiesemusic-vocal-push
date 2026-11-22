@@ -134,6 +134,8 @@ public:
     static juce::String cleanVoiceName (const juce::String& raw);
     static juce::Array<juce::File> harmonyFolderCandidates();
     void rescanHarmony();
+    void setHarmonyUseGpu (bool gpu);
+    bool harmonyUseGpu() const;
     void harmonyLog (const juce::String& line);                                    // Ordner neu einlesen (sucht auch selbst in Dokumente/Desktop/Downloads)
     km::HarmonyEngine harmony;
     void setHarmonyFolder (const juce::File& dir, bool remember = true);   // Ordner mit contentvec.onnx + Stimmen (wird dauerhaft gemerkt)
