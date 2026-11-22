@@ -870,7 +870,7 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     // Bisherige Zuordnung bleibt, solange die Stimme in der richtigen Reihe sitzt (Einstellungen gültig).
     StringArray all; std::vector<File> filesBySlot ((size_t) km::harmony::kSlots);
     for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
-    constexpr int half = km::harmony::kSlots / 2;
+    static constexpr int half = km::harmony::kSlots / 2;
     auto rowOk = [] (int slot, bool fem) { return fem ? slot < half : slot >= half; };
     StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
     for (int i = 0; i < jmin (prev.size(), km::harmony::kSlots); ++i)
