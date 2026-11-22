@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v10.5 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v10.6 (Harmony Beta)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1375,8 +1375,15 @@ float HarmonyStage::depthY (float depth) const
 }
 float HarmonyStage::halfWidth (float depth) const
 {
+    // folgt dem Bühnenrand (Trapez): ganz zur Seite = immer am Rand, egal ob vorne oder hinten
     const auto r = getLocalBounds().toFloat();
-    return (r.getWidth() * 0.5f - 60.0f) * (0.62f + 0.38f * jlimit (0.0f, 1.0f, depth));
+    const float floorY = r.getY() + r.getHeight() * 0.42f;
+    const float y = depthY (depth);
+    const float t = jlimit (0.0f, 1.0f, (y - floorY) / (r.getBottom() - floorY));
+    const float floorHalf = r.getWidth() * (0.38f + 0.12f * t);
+    const float curtainInner = r.getWidth() * 0.5f - 34.0f;
+    const float sc = 0.72f + 0.38f * jlimit (0.0f, 1.0f, depth);
+    return jmin (floorHalf, curtainInner) - 30.0f * sc;
 }
 float HarmonyStage::figureScale (int slot) const { return 0.72f + 0.38f * param (proc, pid::hLvl (slot)) / 100.0f; }
 
@@ -1441,10 +1448,6 @@ void HarmonyStage::paint (Graphics& g)
     // hinten -> vorne zeichnen (vorne steht vor hinten)
     std::array<int, km::harmony::kSlots> ord {}; for (int i = 0; i < km::harmony::kSlots; ++i) ord[(size_t) i] = i;
     std::stable_sort (ord.begin(), ord.end(), [this] (int a, int b) { return param (proc, pid::hLvl (a)) < param (proc, pid::hLvl (b)); });
-    // Hilfslinien: vorne = laut, hinten = leise
-    g.setColour (col::sDim); g.setFont (font (8.5f, false));
-    g.drawText (String::fromUTF8 ("hinten = leiser"), Rectangle<float> (r.getRight() - 150, depthY (0.0f) - 16, 108, 12), Justification::centredRight);
-    g.drawText ("vorne = lauter", Rectangle<float> (r.getRight() - 150, depthY (1.0f) + 4, 108, 12), Justification::centredRight);
     for (int i : ord)
     {
         if (names[i].isEmpty() || param (proc, pid::hOn (i)) < 0.5f) continue;
@@ -1758,6 +1761,10 @@ void HarmonyPage::renderStatic (Graphics& g)
     g.setColour (t.text); g.setFont (font (11.0f));
     g.drawText ("STIMMEN & STEUERUNG", leftCard.getX() + 44, leftCard.getY() + 12, leftCard.getWidth() - 60, 18, Justification::centredLeft);
     g.drawText (String::fromUTF8 ("BÜHNE  ·  STEREOBILD"), stageCard.getX() + 44, stageCard.getY() + 12, 300, 18, Justification::centredLeft);
+    g.setColour (t.dim); g.setFont (font (9.5f, false));
+    g.drawText (String::fromUTF8 ("Sänger ziehen:  links / rechts = Stereobild   ·   nach vorne = lauter, nach hinten = leiser"),
+                stageCard.getRight() - 560, stageCard.getY() + 12, 540, 18, Justification::centredRight);
+    g.setColour (t.text); g.setFont (font (11.0f));
     g.drawText ("STIMMEN", tilesCard.getX() + 44, tilesCard.getY() + 12, 300, 18, Justification::centredLeft);
     g.setFont (font (9.0f, false));
     g.drawFittedText (folderText, Rectangle<int> (leftCard.getX() + 14, folderBtn.getBottom() + 4, leftCard.getWidth() - 28, 26), Justification::centredLeft, 2, 0.8f);
@@ -1785,10 +1792,11 @@ void HarmonyPage::resized()
         for (int i = 0; i < keyBtns.size(); ++i) keyBtns[i]->setBounds (row1.getX() + i * (bw + 4), row1.getY(), bw, 28);
         in.removeFromTop (6);
         auto row2 = in.removeFromTop (26);
-        sharpBtn.setBounds (row2.removeFromLeft (bw)); row2.removeFromLeft (4);
-        flatBtn.setBounds (row2.removeFromLeft (bw)); row2.removeFromLeft (14);
-        const int hw = (row2.getWidth() - 4) / 2;
-        majBtn.setBounds (row2.removeFromLeft (hw)); row2.removeFromLeft (4);
+        // #, b, MAJOR, MINOR: alle gleich breit (heben sich von den Grundton-Knöpfen ab)
+        const int qw = (row2.getWidth() - 3 * 4 - 8) / 4;
+        sharpBtn.setBounds (row2.removeFromLeft (qw)); row2.removeFromLeft (4);
+        flatBtn.setBounds (row2.removeFromLeft (qw)); row2.removeFromLeft (12);
+        majBtn.setBounds (row2.removeFromLeft (qw)); row2.removeFromLeft (4);
         minBtn.setBounds (row2);
     }
     auto fr = Rectangle<int> (leftCard.getX() + 10, modeScreen.getBottom() + 12, leftCard.getWidth() - 20, leftCard.getBottom() - modeScreen.getBottom() - 22);
