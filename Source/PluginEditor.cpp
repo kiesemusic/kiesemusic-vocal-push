@@ -1878,6 +1878,7 @@ void HarmonyPage::tick (float phase)
     modeScreen.repaint();
     stage.update (names, phase);
     araSt = proc.getAraStatus();
+    araStrip.roles = proc.araRoles();
     araStrip.update (araSt, active, roundToInt (proc.harmony.latencySamples() * 1000.0 / juce::jmax (1.0, proc.getSampleRate())), phase);
     for (auto* t : tiles)
         t->setVoice (t->slot < names.size() ? names[t->slot] : String(), mode, st.level[(size_t) t->slot].load(),
@@ -1888,6 +1889,7 @@ void HarmonyPage::tick (float phase)
 //------------------------------------------------------------------------------
 void AraStrip::paint (Graphics& g)
 {
+    const String rolesText = roles;
     auto r = getLocalBounds().toFloat();
     g.setColour (col::screen); g.fillRoundedRectangle (r, 10.0f);
     g.setColour (Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
@@ -1923,7 +1925,8 @@ void AraStrip::paint (Graphics& g)
         auto& d = kmara::diag();
         detail = String::fromUTF8 ("ARA-Diagnose:  im Plugin eingebaut ") + (kmara::compiledWithAra() ? String::fromUTF8 ("✓") : String ("NEIN"))
                + String::fromUTF8 ("  ·  Host hat ARA angefragt: ") + (d.factory.load() > 0 ? String::fromUTF8 ("ja") : String::fromUTF8 ("nein"))
-               + String::fromUTF8 ("  ·  ARA-Dokumente: ") + String (d.documents.load()) + String::fromUTF8 ("  ·  diese Instanz gebunden: nein")
+               + String::fromUTF8 ("  ·  Dokumente: ") + String (d.documents.load()) + String::fromUTF8 ("  ·  Bindungen: ") + String (d.binds.load())
+               + String::fromUTF8 ("  ·  Renderer: ") + String (d.renderers.load()) + String::fromUTF8 ("  ·  diese Instanz: ") + rolesText
                + String::fromUTF8 ("   →  Reaper: Preferences › Plug-ins › ARA einschalten, Plugin neu scannen und neu einfügen.");
     }
     // Aktivität (bei laufender Arbeit mit kleinem drehenden Punkt)

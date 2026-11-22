@@ -155,6 +155,20 @@ public:
 
     // ARA (Reaper u. a.): Harmonien werden im Hintergrund berechnet
     kmara::Status getAraStatus() const { const juce::ScopedLock sl (araLock); return araStatus; }
+    juce::String araRoles() const
+    {
+       #if JucePlugin_Enable_ARA
+        if (! isBoundToARA()) return "nicht gebunden";
+        juce::StringArray r;
+        if (isPlaybackRenderer()) r.add ("Wiedergabe");
+        if (isEditorRenderer()) r.add ("Vorhör");
+        if (isEditorView()) r.add ("Ansicht");
+        return "gebunden (" + r.joinIntoString (", ") + ")";
+       #else
+        return "ohne ARA gebaut";
+       #endif
+    }
+    std::atomic<int> araBlocks { 0 };
     bool isAraBound() const
     {
        #if JucePlugin_Enable_ARA
@@ -178,7 +192,7 @@ private:
     kmara::Status araStatus;
     std::array<std::atomic<uint64_t>, km::harmony::kSlots> araHash {};
     juce::AudioBuffer<float> araRing, araAligned;
-    int araRingPos = 0;
+    int araRingPos = 0, araLogTick = 0;
     mutable juce::CriticalSection harmonyLock;
     juce::File harmonyDir;
     juce::StringArray slotNames;

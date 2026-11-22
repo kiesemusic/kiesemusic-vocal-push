@@ -43,7 +43,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
     };
     if (auto xml = parseXML (settingsFile())) kmort::setPreferGpu (xml->getIntAttribute ("harmonyGpu", 1) != 0);
     rescanHarmony();
-    kmara::log (String ("Plugin gestartet in ") + PluginHostType().getHostDescription() + " · Format " + getWrapperTypeDescription (wrapperType)
+    kmara::log (String ("Instanz ") + String::toHexString ((pointer_sized_int) this) + String (" gestartet in ") + PluginHostType().getHostDescription() + " · Format " + getWrapperTypeDescription (wrapperType)
                 + " · ARA eingebaut: " + (kmara::compiledWithAra() ? "ja" : "nein") + " · ARA-Anfragen bisher: " + String (kmara::diag().factory.load()));
     araTimer = std::make_unique<AraTimer> (*this);
     araTimer->startTimerHz (5);
@@ -217,7 +217,7 @@ void KMVocalPushProcessor::didBindToARA() noexcept
 {
     AudioProcessorARAExtension::didBindToARA();
     ++kmara::diag().binds;
-    kmara::log (String ("Plugin-Instanz an ARA gebunden (Wiedergabe: ") + (isPlaybackRenderer() ? "ja" : "nein")
+    kmara::log (String ("Instanz ") + String::toHexString ((pointer_sized_int) this) + String (" an ARA gebunden (Wiedergabe: ") + (isPlaybackRenderer() ? "ja" : "nein")
                 + ", Editor-Renderer: " + (isEditorRenderer() ? "ja" : "nein") + ", Ansicht: " + (isEditorView() ? "ja" : "nein") + ")");
 }
 #endif
@@ -292,6 +292,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             r->mix.gr[(size_t) i] = (float) (g * std::sin (ang) * 1.4142);
         }
         processBlockForARA (buffer, isRealtime(), getPlayHead());
+        ++araBlocks;
         if (araHarm && r->harm.getNumSamples() >= buffer.getNumSamples())
         {
             araHL = r->harm.getReadPointer (0); araHR = r->harm.getReadPointer (1);
@@ -608,6 +609,15 @@ Array<File> KMVocalPushProcessor::harmonyFolderCandidates()
 void KMVocalPushProcessor::updateAra()
 {
    #if JucePlugin_Enable_ARA
+    if (++araLogTick % 25 == 1)
+    {
+        int nr = -1, ne = -1;
+        if (auto* pr = getPlaybackRenderer()) nr = (int) pr->getPlaybackRegions().size();
+        if (auto* er = getEditorRenderer()) ne = (int) er->getPlaybackRegions().size();
+        kmara::log ("Instanz " + String::toHexString ((pointer_sized_int) this) + ": " + araRoles()
+                    + " · Regionen Wiedergabe " + String (nr) + " / Vorhör " + String (ne)
+                    + " · ARA-Blöcke " + String (araBlocks.load()) + " · Editor offen: " + (getActiveEditor() != nullptr ? "ja" : "nein"));
+    }
     auto* r = getPlaybackRenderer<kmara::Renderer>();
     if (r == nullptr)
     {

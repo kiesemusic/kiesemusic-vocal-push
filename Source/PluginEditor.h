@@ -233,6 +233,7 @@ class AraStrip : public juce::Component
 {
 public:
     void paint (juce::Graphics&) override;
+    juce::String roles;
     void update (const kmara::Status& s, bool realtimeActive, int latencyMs, float phase) { st = s; live = realtimeActive; latMs = latencyMs; ph = phase; repaint(); }
 private:
     kmara::Status st;
