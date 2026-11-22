@@ -104,6 +104,7 @@ private:
     // MAIN
     kmui::Knob push, gain, tone, body, mix;
     kmui::Toggle limiter;
+    kmui::Segments compSel; int shownComp = -1;
     MainMeters meters;
     // CLEAN UP
     kmui::PowerButton cleanPower;

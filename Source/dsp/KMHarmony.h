@@ -178,7 +178,7 @@ struct HumanizeReader
         if (quiet == (int) (0.04 * fs))
         {   // Pause: Tonhöhen-Drift unhörbar zurücksetzen, neuen Timing-Versatz würfeln
             pOff = 0; cents = cFrom = cTo = 0; ramp = rampLen = 1; hold = 0.3 * fs * uni();
-            if (a > 0.0 && uni() < 0.35 + 0.65 * a) tOff = (uni() * 2.0 - 1.0) * 0.035 * fs * a * timeK;
+            if (a > 0.0 && uni() < 0.35 + 0.65 * a) tOff = (uni() * 2.0 - 1.0) * 0.07 * fs * a * timeK;       // bis ±70 ms
             else if (a <= 0.0) tOff = 0;
         }
         if (a <= 0.0 && cTo != 0.0 && ramp >= rampLen) { cFrom = cents; cTo = 0; ramp = 0; rampLen = 0.3 * fs; }
@@ -191,15 +191,15 @@ struct HumanizeReader
         else if ((hold -= 1.0) <= 0.0 && a > 0.0)
         {
             cFrom = cents;
-            const double amp = 50.0 * a * ampK * (0.35 + 0.65 * uni());            // bis ±50 Cent bei 100 %
+            const double amp = 100.0 * a * ampK * (0.35 + 0.65 * uni());           // bis ±100 Cent bei 100 %
             double sgn = uni() < 0.5 ? -1.0 : 1.0;
-            const double lim = 0.015 * fs;
+            const double lim = 0.025 * fs;
             if (pOff > 0.25 * lim) sgn = -1.0; else if (pOff < -0.25 * lim) sgn = 1.0;   // pendelt zurück, Timing läuft nicht weg
             cTo = sgn * amp;
             ramp = 0; rampLen = (0.18 + 0.25 * uni()) * fs;
             hold = (6.0 - 4.8 * a) * rateK * (0.6 + 0.8 * uni()) * fs;
             const double rate = std::abs (std::exp2 (cTo / 1200.0) - 1.0);
-            if (rate > 1e-9) hold = std::min (hold, 0.022 * fs / rate);              // starke Abweichung nicht zu lange am Stück
+            if (rate > 1e-9) hold = std::min (hold, 0.035 * fs / rate);              // starke Abweichung nicht zu lange am Stück
         }
         if (cents != 0.0) pOff += std::exp2 (cents / 1200.0) - 1.0;
         else if (a <= 0.0 && ! silent) pOff *= 0.99995;
@@ -265,7 +265,7 @@ public:
         for (auto& a : noteOut) a.assign (frameN, (int16_t) -1);
         tracker.prepare (fs);
         la = tracker.lookaheadSamples();
-        margin = (int) (0.09 * fs);   // Platz für Timing-Humanize (±70 ms + Drift)
+        margin = (int) (0.12 * fs);   // Platz für Timing-Humanize (±70 ms + Drift)
         latency = (2 * harmony::C + harmony::A) * hop + la + margin;   // ein ganzes Stück Rechenzeit als Puffer
         writePos = 0; chunkDone = 0; nextChunk = -1; trackPos = 0; active = false;
         for (auto& s : slotRt) s = SlotRt();

@@ -104,3 +104,7 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
   Vorhör-Ton beim Klick auf die Tastatur.
 - v12.3: Bühne vorne/hinten gleichmäßig in dB verteilt, 4. Fader REVERB+ (Extra-Hall nur auf den Chor), Vorhör-Ton = eigenes Sample
   (Assets/preview.bin, tools/make_preview.py), Solo schaltet die Hauptstimme stumm.
+- v13.0: Kompressor-Typ wählbar (PUSH = Standard, OPTO, MULTIBAND – gleich laut kalibriert, weiches Umschalten),
+  Harmonie-Modus OKTAVE entfernt (TONART / BEAT / MIDI), HUMANIZE doppelt so stark (bis ±100 Cent, ±70 ms),
+  Reverb-Grundwerte Size 68 % / Mix 53 % / Ducking 50 % (Reverb startet aus), feste Reihen: oben alle Frauen-,
+  unten alle Männerstimmen, jede Stimme mit eigener Farbe (Kachel, Name, Figur auf der Bühne).

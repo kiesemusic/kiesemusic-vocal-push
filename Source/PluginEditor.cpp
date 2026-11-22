@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v12.3 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v13.0 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -373,7 +373,7 @@ void ChoirRoll::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w) {
 ChainPage::ChainPage (KMVocalPushProcessor& p)
     : proc (p),
       push (p.apvts, pid::push, "PUSH", 14.0f), gain (p.apvts, pid::gain, "GAIN"), tone (p.apvts, pid::tone, "TONE"),
-      body (p.apvts, pid::body, "BODY"), mix (p.apvts, pid::mix, "MIX"), limiter (p.apvts, pid::limiter, "LIMITER"),
+      body (p.apvts, pid::body, "BODY"), mix (p.apvts, pid::mix, "MIX"), limiter (p.apvts, pid::limiter, "LIMITER"), compSel (p.apvts, pid::compType, choices::compTypes),
       cleanPower (p.apvts, pid::cleanOn),
       lift (p.apvts, pid::lift, "LIFT"), tame (p.apvts, pid::tame, "TAME"),
       deess (p.apvts, pid::deess, "DE-ESSER"), breath (p.apvts, pid::breath, "BREATH"), deharsh (p.apvts, pid::deharsh, "DE-HARSH"), dereverb (p.apvts, pid::dereverb, "DE-REVERB"),
@@ -388,7 +388,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
       dlyFb (p.apvts, pid::dlyFb, "FEEDBACK"), dlyMix (p.apvts, pid::dlyMix, "MIX"), dlyDuck (p.apvts, pid::dlyDuck, "DUCKING"), dlyWidth (p.apvts, pid::dlyWidth, "WIDTH"),
       revSize (p.apvts, pid::revSize, "SIZE"), revMix (p.apvts, pid::revMix, "MIX"), revDuck (p.apvts, pid::revDuck, "DUCKING")
 {
-    for (auto* c : std::initializer_list<Component*> { &push, &gain, &tone, &body, &mix, &limiter, &meters,
+    for (auto* c : std::initializer_list<Component*> { &push, &gain, &tone, &body, &mix, &limiter, &compSel, &meters,
                                                        &cleanPower, &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen,
                                                        &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop,
                                                        &satPower, &lofiPower, &dblPower, &satScreen, &lofiScreen, &satTypes, &lofiTypes, &satAmt, &lofiAmt, &width,
@@ -396,6 +396,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
                                                        &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &revSize, &revMix, &revDuck })
         addAndMakeVisible (c);
 
+    compSel.setTooltip (String::fromUTF8 ("Kompressor-Typ: PUSH = laut & dicht (Up + Down) · OPTO = weich & glatt (optisch) · MULTIBAND = Body, Präsenz und Luft getrennt geregelt. Der PUSH-Regler steuert bei allen die Stärke."));
     lift.setTooltip ("Macht leise Silben lauter");               tame.setTooltip ("Macht laute Silben leiser");
     breath.setTooltip (String::fromUTF8 ("Atmer automatisch leiser (links) oder betonen (rechts)"));
     depop.setTooltip (String::fromUTF8 ("Glättet P/B-Plosive und Mundklicks automatisch"));
@@ -572,7 +573,7 @@ void ChainPage::renderStatic (Graphics& g)
     drawSectionLabel (g, Rectangle<float> ((float) cardColor.getX(), 70, (float) cardColor.getWidth(), 16), "COLOR");
     drawSectionLabel (g, Rectangle<float> ((float) cardDly.getX(), 70, (float) (cardRev.getRight() - cardDly.getX()), 16), "SPACE");
 
-    drawGlassCard (g, cardMain.toFloat(), "01", "PUSH COMPRESSOR");
+    drawGlassCard (g, cardMain.toFloat(), "01", "COMPRESSOR");
     drawGlassCard (g, cardDyn.toFloat(), "02", "DYNAMICS");
     drawGlassCard (g, cardRes.toFloat(), "03", "REPAIR");
     drawGlassCard (g, cardColor.toFloat(), "04", "");
@@ -583,7 +584,8 @@ void ChainPage::renderStatic (Graphics& g)
     drawSubBox (g, boxDbl.toFloat(), "DOUBLER");
 
     g.setColour (th().dim); g.setFont (font (9.0f, false));
-    g.drawText ("UPWARD + DOWNWARD  |  LOOKAHEAD", cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
+    const int ct = (int) param (proc, pid::compType);
+    g.drawText (ct == 1 ? String::fromUTF8 ("OPTISCH  |  WEICH & PROGRAMMABHÄNGIG") : ct == 2 ? String::fromUTF8 ("3 BÄNDER  |  BODY · PRÄSENZ · LUFT") : String ("UPWARD + DOWNWARD  |  LOOKAHEAD"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
 }
 
 void ChainPage::paint (Graphics& g)
@@ -608,7 +610,8 @@ void ChainPage::resized()
     // MAIN
     { const auto& c = cardMain;
       limiter.setBounds (c.getRight() - 86, c.getY() + 12, 72, 22);
-      push.setBounds (c.getX() + (c.getWidth() - 230) / 2, c.getY() + 46, 230, 250);
+      compSel.setBounds (c.getX() + 14, c.getY() + 42, c.getWidth() - 28, 22);
+      push.setBounds (c.getX() + (c.getWidth() - 220) / 2, c.getY() + 70, 220, 228);
       auto lower = Rectangle<int> (c.getX() + 12, c.getY() + 320, c.getWidth() - 24, c.getHeight() - 332);
       meters.setBounds (lower.removeFromRight (100));
       const int kw = lower.getWidth() / 2, kh = lower.getHeight() / 2;
@@ -675,6 +678,7 @@ void ChainPage::resized()
 
 void ChainPage::tick (float)
 {
+    if (const int ct = (int) param (proc, pid::compType); ct != shownComp) { shownComp = ct; cache.invalidate(); repaint(); }
     auto& m = proc.meters;
     const float rv = m.rider.load();
     riderHist[(size_t) riderPos] = rv; riderPos = (riderPos + 1) % (int) riderHist.size();
@@ -1349,6 +1353,23 @@ static void setParamGesture (KMVocalPushProcessor& p, const String& id, float va
         prm->endChangeGesture();
     }
 }
+// Jede Stimme hat ihre eigene, gedeckte Grundfarbe (oben Frauen, unten Männer) – Kachel, Name und Figur
+static Colour voiceColour (int slot)
+{
+    static const uint32 pal[10] = {
+        0xffe0b45a,   // Female 1 – Gold
+        0xffd98c8c,   // Female 2 – Altrosa
+        0xffb59ad8,   // Female 3 – Lavendel
+        0xffe6a072,   // Female 4 – Apricot
+        0xffd2c48a,   // Female 5 – Sand
+        0xffe08a3c,   // Male 1 – Orange
+        0xff6fb4c8,   // Male 2 – Petrol
+        0xff8fbb7c,   // Male 3 – Salbei
+        0xff8297d8,   // Male 4 – Schieferblau
+        0xffa3abb8 }; // Male 5 – Grau-Blau
+    return Colour (pal[jlimit (0, 9, slot)]);
+}
+
 static String displayName (const String& n)
 {
     // "female1" -> "Female 1"
@@ -1459,7 +1480,7 @@ void HarmonyStage::paint (Graphics& g)
         const auto f = figurePos (i); const float sc = figureScale (i);
         const bool fem = proc.slotIsFemale (i);
         const float lv = jlimit (0.0f, 1.0f, lvl[(size_t) i] * 4.0f);
-        const Colour c = fem ? col::gold : col::orange;
+        const Colour c = voiceColour (i);
         // Lichtkegel (pulsiert mit dem Gesang)
         Path cone;
         cone.startNewSubPath (f.x - 8, r.getY()); cone.lineTo (f.x + 8, r.getY());
@@ -1470,7 +1491,7 @@ void HarmonyStage::paint (Graphics& g)
         g.fillEllipse (f.x - 40 * sc, f.y + 2 * sc, 80 * sc, 14 * sc);
         // Figur: Kopf, Körper, Mikrofon
         const float bob = std::sin (ph * 0.12f + i) * 1.2f * lv;
-        const Colour body = i == selected ? Colours::white : c;
+        const Colour body = i == selected ? c.brighter (0.45f) : c;
         g.setColour (Colours::black.withAlpha (0.5f));
         g.fillEllipse (f.x - 18 * sc, f.y + 3 * sc, 36 * sc, 8 * sc);
         Path b;
@@ -1495,7 +1516,7 @@ void HarmonyStage::paint (Graphics& g)
         g.drawLine (f.x + 16 * sc, f.y, f.x + 16 * sc, f.y - 64 * sc, 1.6f);
         g.fillEllipse (f.x + 11 * sc, f.y - 72 * sc, 10 * sc, 10 * sc);
         // Name
-        g.setColour (i == selected ? Colours::white : col::sText); g.setFont (font (10.0f));
+        g.setColour (i == selected ? Colours::white : c.brighter (0.2f)); g.setFont (font (10.0f));
         g.drawText (displayName (names[i]), Rectangle<float> (f.x - 50, f.y + 14 * sc, 100, 13), Justification::centred);
         const float pan = param (proc, pid::hPan (i));
         g.setColour (col::sDim); g.setFont (font (8.5f, false));
@@ -1594,7 +1615,7 @@ void VoiceTile::paint (Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (2.0f);
     const bool on = param (proc, pid::hOn (slot)) > 0.5f && name.isNotEmpty();
     const bool fem = proc.slotIsFemale (slot);
-    const Colour c = fem ? col::gold : col::orange;
+    const Colour c = voiceColour (slot); juce::ignoreUnused (fem);
     g.setColour (on ? c.withAlpha (0.12f) : t.well); g.fillRoundedRectangle (r, 10.0f);
     g.setColour (selected ? Colours::white.withAlpha (0.8f) : (on ? c : t.wellBorder)); g.drawRoundedRectangle (r, 10.0f, selected ? 1.6f : 1.0f);
     // Kopfzeile: LED + Name (klicken = an/aus)
@@ -1603,7 +1624,7 @@ void VoiceTile::paint (Graphics& g)
     g.setColour (on ? c : t.dim.withAlpha (0.4f)); g.fillEllipse (led);
     if (on) { g.setColour (c.withAlpha (0.3f)); g.drawEllipse (led.expanded (2.0f), 1.5f); }
     head.removeFromLeft (5);
-    g.setColour (name.isEmpty() ? t.dim.withAlpha (0.5f) : t.text); g.setFont (font (12.0f));
+    g.setColour (name.isEmpty() ? t.dim.withAlpha (0.5f) : (on ? c.brighter (0.15f) : c.withAlpha (0.6f))); g.setFont (font (12.0f));
     g.drawFittedText (name.isEmpty() ? String::fromUTF8 ("– frei –") : displayName (name), head.toNearestInt(), Justification::centredLeft, 1, 0.7f);
     // Pegelanzeige unten
     auto mr = getLocalBounds().toFloat().reduced (9.0f, 0).removeFromBottom (8).withTrimmedBottom (4);
@@ -1656,7 +1677,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
       feeling (p.apvts, pid::hFeeling, "FEELING"), humanize (p.apvts, pid::hHumanize, "HUMANIZE"), reverbPlus (p.apvts, pid::hReverbPlus, "REVERB+"), stage (p),
       leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn), noteKeys (p)
 {
-    modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nOKTAVE: jede Stimme singt die Lead in der gewählten Oktave\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
+    modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nTONART: du wählst die Tonart, jede Stimme singt passende Töne (Tastatur pro Stimme)\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
     for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER"));
     gpuBtn.setTooltip (String::fromUTF8 ("Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));

@@ -7,7 +7,7 @@
 // Parameter-IDs
 namespace pid
 {
-    inline const juce::String output = "output", push = "push", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
+    inline const juce::String output = "output", push = "push", compType = "compType", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
         lift = "lift", tame = "tame", deess = "deess", deharsh = "deharsh", dereverb = "dereverb",
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
@@ -49,7 +49,8 @@ namespace choices
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
-    inline const juce::StringArray hModes { "TONART", "OKTAVE", "BEAT", "MIDI" };
+    inline const juce::StringArray hModes { "TONART", "BEAT", "MIDI" };
+    inline const juce::StringArray compTypes { "PUSH", "OPTO", "MULTIBAND" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };
@@ -136,7 +137,7 @@ public:
 
     // HARMONY ENGINE
     // Modus-Schalter (Reihenfolge im GUI) -> Engine-Modus
-    static int engineMode (int choice) { static const int m[4] = { km::harmony::modeKey, km::harmony::modeLead, km::harmony::modeBeat, km::harmony::modeMidi }; return m[juce::jlimit (0, 3, choice)]; }
+    static int engineMode (int choice) { static const int m[3] = { km::harmony::modeKey, km::harmony::modeBeat, km::harmony::modeMidi }; return m[juce::jlimit (0, 2, choice)]; }
     // gewählte Tonart als Halbton 0..11 (C = 0)
     static int scaleMask (int tonic, bool minor)
     {

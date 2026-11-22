@@ -124,7 +124,7 @@ int main(){
     printf("HUMANIZE %3.0f %%: Tonhöhe bis %.1f Cent (Mittel %.1f), Versatz bis %.1f ms, Timing Stimme1/2/3 an 3 Stellen: %.0f/%.0f/%.0f  %.0f/%.0f/%.0f  %.0f/%.0f/%.0f ms\n",
       a*100, maxC, sumC/cnt, maxOff/fs2*1000, tOffs[0][2],tOffs[1][2],tOffs[2][2], tOffs[0][5],tOffs[1][5],tOffs[2][5], tOffs[0][8],tOffs[1][8],tOffs[2][8]);
     if (a==0 && (maxC>0.01 || maxOff>0.5)) fails++;
-    if (a==1 && (maxC<35 || maxOff/fs2*1000 < 15 || maxOff/fs2*1000 > 70)) fails++;
+    if (a==1 && (maxC<60 || maxOff/fs2*1000 < 30 || maxOff/fs2*1000 > 115)) fails++;   // doppelt so stark wie v12, Live-Puffer 120 ms
   }
   printf(fails? "%d FEHLER\n":"Alle Modus-Tests bestanden\n", fails);
   return fails;

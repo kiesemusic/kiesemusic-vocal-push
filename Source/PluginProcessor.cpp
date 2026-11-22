@@ -125,6 +125,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     bl (pid::creativeOn, "Creative On", true);
     // MAIN
     fl (pid::push,    "Push",     0, 100, 50, pct);
+    ch (pid::compType, "Compressor Type", choices::compTypes, 0);
     fl (pid::gain,    "Gain",   -12,  24,  0, db);
     fl (pid::tone,    "Tone",  -100, 100,  0, tone);
     fl (pid::body,    "Body",  -100, 100,  0, body);
@@ -167,8 +168,8 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::dlyWidth,"Delay Width", 0, 100, 50, pct);
     bl (pid::revOn,   "Reverb On", false);
     ch (pid::revType, "Reverb Type", choices::rev, 1);
-    fl (pid::revSize, "Reverb Size", 0, 100, 50, pct);
-    fl (pid::revMix,  "Reverb Mix", 0, 100, 20, pct);
+    fl (pid::revSize, "Reverb Size", 0, 100, 68, pct);
+    fl (pid::revMix,  "Reverb Mix", 0, 100, 53, pct);
     fl (pid::revDuck, "Reverb Ducking", 0, 100, 50, pct);
     // CREATIVE
     const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Stadium Chant", "Monster Gang",
@@ -366,7 +367,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     blockPpq = ppq + buffer.getNumSamples() * bpm / 60.0 / baseRate;   // für Hosts ohne Position
 
     km::ChainParams p;
-    p.push = get (pid::push) / 100.0f;   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
+    p.push = get (pid::push) / 100.0f; p.compType = (int) get (pid::compType);   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
     p.body = get (pid::body) / 100.0f; p.outputDb = get (pid::output);   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
     p.cleanOn = get (pid::cleanOn) > 0.5f; p.colorOn = get (pid::colorOn) > 0.5f; p.spaceOn = get (pid::spaceOn) > 0.5f;
     p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
@@ -411,7 +412,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     if (harmonyBuf.getNumSamples() < nS) harmonyBuf.setSize (2, nS, false, false, true);
     {
         km::HarmonyEngine::Params hp;
-        hp.enabled = get (pid::harmonyOn) > 0.5f && ! araHarm;    // im ARA-Modus kommen TONART/OKTAVE aus der Hintergrundberechnung
+        hp.enabled = get (pid::harmonyOn) > 0.5f && ! araHarm;    // im ARA-Modus kommt TONART aus der Hintergrundberechnung
         hp.mode = engineMode ((int) get (pid::hMode));
         hp.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hp.keyMinor = get (pid::hKeyMinor) > 0.5f;
         hp.master = masterGain (get (pid::hMaster) / 100.0f); hp.feeling = get (pid::hFeeling) / 100.0f; hp.humanize = get (pid::hHumanize) / 100.0f;
@@ -818,7 +819,7 @@ void KMVocalPushProcessor::updateAra()
     {
         st.phase = kmara::Status::notAvailable;
         st.activity = String::fromUTF8 ("BEAT und MIDI laufen live (nicht im Hintergrund)");
-        st.detail = String::fromUTF8 ("Im Hintergrund berechnet werden TONART und OKTAVE. BEAT/MIDI brauchen das Live-Signal – hier mit ca. 1,4 s Verzögerung.");
+        st.detail = String::fromUTF8 ("Im Hintergrund berechnet wird TONART. BEAT/MIDI brauchen das Live-Signal – hier mit ca. 1,4 s Verzögerung.");
     }
     const ScopedLock sl (araLock);
     araStatus = st;
@@ -851,7 +852,7 @@ void KMVocalPushProcessor::rescanHarmony()
 
 void KMVocalPushProcessor::scanHarmonyFolder()
 {
-    // feste Plätze: Frauenstimmen 0..8, Männerstimmen 9..19 (so bleiben Einstellungen gültig, wenn Stimmen dazukommen)
+    // feste Plätze: Frauenstimmen oben (0..4), Männerstimmen unten (5..9)
     File dir; { const ScopedLock sl (harmonyLock); dir = harmonyDir; }
     Array<File> files; collectOnnx (dir, 2, files);
     File cv;
@@ -865,14 +866,24 @@ void KMVocalPushProcessor::scanHarmonyFolder()
         (isFemaleVoiceName (n) ? fem : mal).add (n);
     }
     fem.sortNatural(); mal.sortNatural();
-    // Plätze bleiben fest: bisherige Zuordnung (im Projekt gespeichert) behalten, neue Stimmen auf freie Plätze (erst Frauen, dann Männer)
+    // Feste Reihen: oben (Plätze 0..4) alle Frauenstimmen, unten (5..9) alle Männerstimmen.
+    // Bisherige Zuordnung bleibt, solange die Stimme in der richtigen Reihe sitzt (Einstellungen gültig).
     StringArray all; std::vector<File> filesBySlot ((size_t) km::harmony::kSlots);
     for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
+    constexpr int half = km::harmony::kSlots / 2;
+    auto rowOk = [] (int slot, bool fem) { return fem ? slot < half : slot >= half; };
     StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
     for (int i = 0; i < jmin (prev.size(), km::harmony::kSlots); ++i)
-        if (prev[i].isNotEmpty() && byName.count (prev[i].toLowerCase())) all.set (i, prev[i]);
-    for (auto& n : fem) if (! all.contains (n)) { const int fr = all.indexOf (String()); if (fr >= 0) all.set (fr, n); }
-    for (auto& n : mal) if (! all.contains (n)) { const int fr = all.indexOf (String()); if (fr >= 0) all.set (fr, n); }
+        if (prev[i].isNotEmpty() && byName.count (prev[i].toLowerCase()) && rowOk (i, isFemaleVoiceName (prev[i]))) all.set (i, prev[i]);
+    auto place = [&] (const StringArray& names, int from, int to)
+    {
+        for (auto& n : names)
+        {
+            if (all.contains (n)) continue;
+            for (int i = from; i < to; ++i) if (all[i].isEmpty()) { all.set (i, n); break; }
+        }
+    };
+    place (fem, 0, half); place (mal, half, km::harmony::kSlots);
     uint32_t fm = 0;
     for (int i = 0; i < km::harmony::kSlots; ++i)
         if (all[i].isNotEmpty()) { filesBySlot[(size_t) i] = byName[all[i].toLowerCase()]; if (isFemaleVoiceName (all[i])) fm |= 1u << i; }
