@@ -14,8 +14,9 @@ jobs:
         include:
           - os: windows-latest
             name: Windows
-          - os: macos-latest
-            name: macOS
+          # macOS-Build deaktiviert (spart Bau-Minuten) – bei Bedarf wieder einkommentieren:
+          # - os: macos-latest
+          #   name: macOS
     runs-on: ${{ matrix.os }}
 
     steps:
