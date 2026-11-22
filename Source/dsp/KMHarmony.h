@@ -270,7 +270,8 @@ public:
         writePos = 0; chunkDone = 0; nextChunk = -1; trackPos = 0; active = false;
         for (auto& s : slotRt) s = SlotRt();
         for (int i = 0; i < harmony::kSlots; ++i) slotRt[(size_t) i].hum.reset (7001u + (uint32_t) i);
-        noteRing.assign (frameN, -1000); changeRing.assign (frameN, 0);
+        noteRing.assign (frameN, -1000); changeRing.assign (frameN, 0); chordRing.assign (frameN, -1);
+        chCur = -1; chCand = -1; chCandCnt = 0; chCandStart = 0; chHold = 0;
         envDelayed = 0; heldN = 0;
         startWorker();
     }
@@ -297,7 +298,29 @@ public:
             if (dn) return t - d;
         }
         return t;
-    }    // für Fortsetzen einer Offline-Berechnung (gleiches Rauschen)
+    }
+    // Harmonie-Ton auf den nächsten Akkordton legen (Richtung zur Lead bleibt: drüber bleibt drüber)
+    static int snapToChord (int t, int leadNote, int chord, int dir)
+    {
+        if (chord < 0) return t;
+        const int root = chord / 2; const bool mi = (chord & 1) != 0;
+        const int pcs[3] = { root, (root + (mi ? 3 : 4)) % 12, (root + 7) % 12 };
+        auto isChord = [&] (int n) { const int pc = ((n % 12) + 12) % 12; return pc == pcs[0] || pc == pcs[1] || pc == pcs[2]; };
+        const int lpc = ((leadNote % 12) + 12) % 12;
+        int best = t, bestD = 99;
+        for (int d = -6; d <= 6; ++d)
+        {
+            const int n = t + d;
+            if (! isChord (n)) continue;
+            if (dir > 0 && n <= leadNote) continue;
+            if (dir < 0 && n >= leadNote) continue;
+            const int pen = (((n % 12) + 12) % 12) == lpc ? 3 : 0;      // nicht denselben Ton wie die Lead (nur Oktave)
+            const int dd = std::abs (d) + pen;
+            if (dd < bestD) { bestD = dd; best = n; }
+        }
+        return best;
+    }
+    // für Fortsetzen einer Offline-Berechnung (gleiches Rauschen)
     void requestReload() { reloadRequested = true; cv.notify_all(); }   // Modelle neu laden (z. B. GPU/CPU gewechselt)
 
     // MIDI für den nächsten Block (vor process aufrufen)
@@ -380,6 +403,12 @@ public:
             hl[i] = (float) sl; hr[i] = (float) sr;
         }
         if (under) underruns++;
+        if (status.mode.load() == harmony::modeBeat)
+        {   // Anzeige: Akkord genau an der Stelle, die gerade zu hören ist
+            const long long pf = (writePos - 1 - latency) / hop;
+            const int c = pf >= 0 ? chordAt (pf) : -1;
+            status.chordRoot = c >= 0 ? c / 2 : -1; status.chordMinor = c >= 0 && (c & 1) != 0;
+        }
         status.overload = underruns > 3;
         {   // Live-Anzeige: welcher Ton wird gerade (an der Abspielposition) gesungen
             const long long rp = writePos - 1 - latency;
@@ -714,13 +743,16 @@ private:
                     const double contour = sm + (lm - sm) * vibKeep;                // Lead-Kurve, schnelles Zittern weicher
                     const int nl = noteAt (af) != -1000 ? noteAt (af) : (int) std::lround (lm);
                     // Intervall zur Lead für einen Ton
-                    auto intervalFor = [&] (int note) -> double
+                    auto intervalFor = [&] (int note, long long atF) -> double
                     {
                         if (mode == modeBeat || mode == modeKey)
                         {
                             static const int steps[ivCount] = { 0, 2, -2, 4, -4, 7, -7 };
-                            int t = (mode == modeKey ? manualKey : key).diatonic (note, steps[std::clamp (sp.interval, 0, ivCount - 1)]);
+                            const int st = steps[std::clamp (sp.interval, 0, ivCount - 1)];
+                            int t = (mode == modeKey ? manualKey : key).diatonic (note, st);
                             if (mode == modeKey) t = snapToMask (t, note, sp.noteMask);
+                            // BEAT: im gerade gespielten Akkord bleiben (Terzen/Quinten auf Akkordtöne)
+                            if (mode == modeBeat && st != 0 && std::abs (st) != 7) t = snapToChord (t, note, chordAt (atF), st > 0 ? 1 : -1);
                             return t - note;
                         }
                         return 12.0 * sp.octave;
@@ -745,8 +777,9 @@ private:
                         // Harmonie-Ton = Hauptton der Lead + passendes Intervall; Wechsel gleiten weich (mittig zum Tonwechsel),
                         // dazu klingen die Schlenker der Lead je nach FEELING mehr oder weniger durch
                         const int mn = mainAt (af) != -1000 ? mainAt (af) : nl;
-                        auto harmNote = [&] (int n) { return n + intervalFor (n); };
-                        double hn = harmNote (mn), ln = mn;      // Harmonie-Ton und (geglätteter) Hauptton der Lead
+                        auto harmNote = [&] (int n, long long atF) { return n + intervalFor (n, atF); };
+                        double hn = harmNote (mn, af), ln = mn;      // Harmonie-Ton und (geglätteter) Hauptton der Lead
+                        bool blended = false;
                         for (long long c = af - gh + 1; c <= af + gh; ++c)
                         {
                             const int a = mainAt (c - 1), b = mainAt (c);
@@ -754,10 +787,23 @@ private:
                             {
                                 const double t = (double) (af - (c - gh)) / (2.0 * gh);
                                 const double g = 0.5 - 0.5 * std::cos (kPi * std::clamp (t, 0.0, 1.0));
-                                hn = harmNote (a) + (harmNote (b) - harmNote (a)) * g;
+                                hn = harmNote (a, af) + (harmNote (b, af) - harmNote (a, af)) * g;
                                 ln = a + (b - a) * g;
+                                blended = true;
                                 break;
                             }
+                        }
+                        if (! blended && mode == modeBeat)
+                        {   // Akkordwechsel bei gehaltenem Ton: Harmonie gleitet weich in den neuen Akkordton
+                            for (long long c = af - gh + 1; c <= af + gh; ++c)
+                                if (chordAt (c) != chordAt (c - 1))
+                                {
+                                    const double t = (double) (af - (c - gh)) / (2.0 * gh);
+                                    const double g = 0.5 - 0.5 * std::cos (kPi * std::clamp (t, 0.0, 1.0));
+                                    const double ha = harmNote (mn, c - 1), hb = harmNote (mn, c);
+                                    hn = ha + (hb - ha) * g;
+                                    break;
+                                }
                         }
                         const double dev = 2.5 * std::tanh ((contour - ln) / 2.5);   // große Ausreißer/Läufe der Lead begrenzen
                         target = hn + dev * leadFollow;
@@ -832,51 +878,99 @@ private:
         }
     }
 
+    int chordAt (long long f) const { return f < 0 || chordRing.empty() ? -1 : chordRing[(size_t) (f % (long long) frameN)]; }
+
+    // Akkord-Erkennung aus dem Sidechain: alle 100 ms ein Fenster von 250 ms (mit Vorausschau),
+    // Obertöne werden herausgerechnet, Wechsel nach 2 bestätigten Fenstern – und rückwirkend ab dem Wechselzeitpunkt
+    void analyzeChords (long long s, std::array<double, 12>& keyChroma, bool& any)
+    {
+        using namespace harmony;
+        constexpr int blk = 10, wHalf = 12;
+        const int step = std::max (1, (int) (fs / 8000.0));
+        any = false;
+        for (long long b0 = s; b0 < s + C; b0 += blk)
+        {
+            const long long a = (b0 + blk / 2 - wHalf) * hop, e = (b0 + blk / 2 + wHalf) * hop;
+            double en = 0; for (long long k = a; k < e; k += step) { const double v = ringAt (scRing, k); en += v * v; }
+            en /= std::max (1.0, (double) (e - a) / step);
+            int det = -1; double conf = 0;
+            if (en > 1e-7)
+            {
+                std::array<double, 60> amp {};
+                const long long nWin = (e - a) / step;
+                for (int m = 36; m < 96; ++m)
+                {
+                    const double w = 2.0 * std::cos (2.0 * kPi * midiToHz (m) * step / fs);
+                    double s1 = 0, s2 = 0; long long j = 0;
+                    for (long long k = a; k < e; k += step, ++j)
+                    {
+                        const double win = 0.5 - 0.5 * std::cos (2.0 * kPi * (double) j / (double) nWin);
+                        const double s0 = ringAt (scRing, k) * win + w * s1 - s2; s2 = s1; s1 = s0;
+                    }
+                    amp[(size_t) (m - 36)] = std::sqrt (std::max (0.0, s1 * s1 + s2 * s2 - w * s1 * s2));
+                }
+                // Obertöne abziehen (Oktave und Quinte darüber stammen oft vom Grundton)
+                std::array<double, 12> ch {}, bass {};
+                double mx = 0; for (double v : amp) mx = std::max (mx, v);
+                for (int m = 36; m < 96; ++m)
+                {
+                    double v = amp[(size_t) (m - 36)];
+                    if (m - 12 >= 36) v -= 0.45 * amp[(size_t) (m - 48)];
+                    if (m - 19 >= 36) v -= 0.30 * amp[(size_t) (m - 55)];
+                    v = std::max (0.0, v);
+                    if (v < 0.05 * mx) continue;                       // Rauschen / Schlagzeug-Teppich ignorieren
+                    ch[(size_t) (m % 12)] += v;
+                    if (m < 55) bass[(size_t) (m % 12)] += v;
+                }
+                double cm = 0; for (double v : ch) cm = std::max (cm, v);
+                double bm = 0; for (double v : bass) bm = std::max (bm, v);
+                if (cm > 0)
+                {
+                    for (int i = 0; i < 12; ++i) { ch[(size_t) i] /= cm; keyChroma[(size_t) i] += ch[(size_t) i]; }
+                    any = true;
+                    double best = -9, second = -9;
+                    for (int r = 0; r < 12; ++r)
+                        for (int mi = 0; mi < 2; ++mi)
+                        {
+                            const int t3 = (r + (mi ? 3 : 4)) % 12, t5 = (r + 7) % 12, o3 = (r + (mi ? 4 : 3)) % 12;
+                            double other = 0; for (int i = 0; i < 12; ++i) if (i != r && i != t3 && i != t5) other += ch[(size_t) i];
+                            double v = 1.0 * ch[(size_t) r] + 0.9 * ch[(size_t) t3] + 0.7 * ch[(size_t) t5] - 0.25 * other - 0.5 * ch[(size_t) o3];
+                            if (bm > 0) v += 0.35 * bass[(size_t) r] / bm;    // Basston = Grundton bevorzugt
+                            if (v > best) { second = best; best = v; det = r * 2 + mi; } else if (v > second) second = v;
+                        }
+                    conf = best - second;
+                    if (ch[(size_t) (det / 2)] < 0.25) det = -1;          // Grundton muss wirklich klingen
+                }
+            }
+            // Entscheidung mit kurzer Bestätigung (200 ms), sehr klare Wechsel sofort
+            if (det < 0) { if (++chHold > 20) chCur = -1; }              // nach 2 s ohne Akkord: keiner
+            else
+            {
+                chHold = 0;
+                if (det == chCur) chCandCnt = 0;
+                else
+                {
+                    if (det != chCand) { chCand = det; chCandCnt = 0; chCandStart = b0; }
+                    if (++chCandCnt >= 2 || (chCur < 0) || conf > 0.6)
+                    {
+                        chCur = det; chCandCnt = 0;
+                        for (long long f = std::max (chCandStart, s); f < b0; ++f) chordRing[(size_t) (f % (long long) frameN)] = (int16_t) chCur;
+                    }
+                }
+            }
+            for (long long f = b0; f < b0 + blk; ++f) chordRing[(size_t) (f % (long long) frameN)] = (int16_t) chCur;
+        }
+    }
+
     void updateKey (long long s)
     {
-        // Chroma des Beats per Goertzel auf allen Halbtönen (C2..B6), basslastig gewichtet
         using namespace harmony;
-        std::array<double, 12> ch {};
-        const long long a = s * hop, b = (s + C) * hop;
-        const int step = std::max (1, (int) (fs / 8000.0));
-        double scE = 0;
-        for (long long k = a; k < b; k += step) { const double v = ringAt (scRing, k); scE += v * v; }
-        scE /= std::max (1.0, (double) (b - a) / step);
-        const bool hasBeat = scE > 1e-7;   // ca. -70 dB
-        if (hasBeat)
-        {
-            // Goertzel auf allen Halbtönen (C2..B6) mit Fenster, basslastig gewichtet
-            const long long nWin = (b - a) / step;
-            for (int midi = 36; midi < 96; ++midi)
-            {
-                const double fhz = midiToHz (midi), w = 2.0 * std::cos (2.0 * kPi * fhz * step / fs);
-                double s1 = 0, s2 = 0; long long j = 0;
-                for (long long k = a; k < b; k += step, ++j)
-                {
-                    const double win = 0.5 - 0.5 * std::cos (2.0 * kPi * (double) j / (double) nWin);
-                    const double s0 = ringAt (scRing, k) * win + w * s1 - s2; s2 = s1; s1 = s0;
-                }
-                const double pw = s1 * s1 + s2 * s2 - w * s1 * s2;
-                ch[(size_t) (midi % 12)] += std::sqrt (std::max (0.0, pw)) * (midi < 60 ? 1.3 : 1.0);
-            }
-            double mx = 0; for (double v : ch) mx = std::max (mx, v);
-            if (mx <= 0) return;
-            for (auto& v : ch) v /= mx;
-            // Akkord jetzt (nur aus dem Beat)
-            double best = -1; int br = -1; bool bm = false;
-            for (int r = 0; r < 12; ++r)
-                for (int m = 0; m < 2; ++m)
-                {
-                    const double v = ch[(size_t) r] + ch[(size_t) ((r + (m ? 3 : 4)) % 12)] + ch[(size_t) ((r + 7) % 12)];
-                    if (v > best) { best = v; br = r; bm = m == 1; }
-                }
-            status.chordRoot = br; status.chordMinor = bm;
-        }
-        else status.chordRoot = -1;
+        std::array<double, 12> ch {}; bool hasBeat = false;
+        analyzeChords (s, ch, hasBeat);
         {   // die gesungenen Töne der Lead zählen schwächer mit (hilft, falls der Beat dünn ist)
             std::array<double, 12> lc {}; double tot = 0;
             for (long long f = s; f < s + C; ++f) { const float v = fr (f0Clean, f); if (v > 0) { lc[(size_t) (((int) std::lround (hzToMidi (v)) % 12 + 12) % 12)] += 1; tot += 1; } }
-            if (tot > 0) for (int i = 0; i < 12; ++i) ch[(size_t) i] += (hasBeat ? 0.35 : 1.0) * lc[(size_t) i] / tot;
+            if (tot > 0) for (int i = 0; i < 12; ++i) ch[(size_t) i] += (hasBeat ? 0.35 * 6.0 : 1.0) * lc[(size_t) i] / tot;
         }
         double sum = 0; for (double v : ch) sum += v;
         if (sum <= 0) return;
@@ -913,6 +1007,8 @@ private:
     PitchTracker tracker;
     std::shared_ptr<ContentModel> content;   // bleibt über prepare() hinweg geladen
     harmony::KeyDetector key;
+    std::vector<int16_t> chordRing;                       // erkannter Akkord pro Bild (root*2+moll, -1 = keiner)
+    int chCur = -1, chCand = -1, chCandCnt = 0, chHold = 0; long long chCandStart = 0;
     double envDelayed = 0, envPeak = 0;
     std::chrono::steady_clock::time_point retryAt {};
     int underruns = 0; unsigned blockCount = 0;

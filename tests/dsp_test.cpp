@@ -96,7 +96,8 @@ int main()
         check (spanOut < spanIn - 8.0, "Rider gleicht Silben an");
         // Lookahead: direkt am Anfang einer lauten Silbe kein Überschwinger
         const int lat = (int) std::round (InputRider::kLookMs * 0.001 * fsCore);
-        const size_t on = 10 * s + (size_t) lat + 288;   // laute Silbe beginnt (inkl. Latenz)
+        CoreChain cc; cc.prepare (fsCore);
+        const size_t on = 10 * s + (size_t) lat + (size_t) cc.compLatency();   // laute Silbe beginnt (inkl. Latenz)
         const double first = rmsDb (b.L, on, on + (size_t) (0.01 * fsCore)), later = rmsDb (b.L, on + (size_t) (0.1 * fsCore), on + (size_t) (0.2 * fsCore));
         std::printf ("       Rider-Lookahead: erste 10 ms %.1f dB vs. später %.1f dB\n", first, later);
         check (first < later + 3.0, "Rider greift schon vor der lauten Silbe (Lookahead)");

@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v13.1 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v13.2 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -396,7 +396,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
                                                        &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &revSize, &revMix, &revDuck })
         addAndMakeVisible (c);
 
-    compSel.setTooltip (String::fromUTF8 ("Kompressor-Typ: PUSH = laut & dicht (Up + Down) · OPTO = weich & glatt (optisch). Der PUSH-Regler steuert bei allen die Stärke."));
+    compSel.setTooltip (String::fromUTF8 ("Kompressor-Typ: PUSH = laut & dicht (Up + Down) · OPTO = weich & glatt (optisch) · VELVET = regelt nach Wahrnehmung: Silben gleichmäßig vorne, S-Laute und Atmer werden nicht angehoben, Höhen-Resonanzen und Low End werden mitkorrigiert. Der PUSH-Regler steuert bei allen die Stärke."));
     lift.setTooltip ("Macht leise Silben lauter");               tame.setTooltip ("Macht laute Silben leiser");
     breath.setTooltip (String::fromUTF8 ("Atmer automatisch leiser (links) oder betonen (rechts)"));
     depop.setTooltip (String::fromUTF8 ("Glättet P/B-Plosive und Mundklicks automatisch"));
@@ -427,12 +427,16 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     };
     deessScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        drawBar (g, r.withSizeKeepingCentre (r.getWidth() - 8, 6), deessV / 15.0f);
         screenText (g, r, "-" + String (deessV, 1) + " dB", Justification::topRight);
+        auto bar = r.withTrimmedTop (14.0f);
+        drawBar (g, bar.withSizeKeepingCentre (bar.getWidth() - 8, jlimit (6.0f, 14.0f, bar.getHeight() * 0.4f)), deessV / 15.0f);
     };
     breathScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        // Pegelverlauf, erkannte Atmer orange markiert
+        // Pegelverlauf, erkannte Atmer orange markiert (Text oben, Verlauf darunter – nichts überlappt)
+        const float b = param (proc, pid::breath);
+        screenText (g, r, std::abs (b) < 0.5f ? String ("ERKENNUNG") : (String (breathV >= 0 ? "+" : "") + String (breathV, 1) + " dB"), Justification::topRight, 8.5f, col::sText);
+        r = r.withTrimmedTop (13.0f);
         const int n = (int) breathLvl.size(); const float w = r.getWidth() / n;
         for (int i = 0; i < n; ++i)
         {
@@ -441,8 +445,6 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
             g.setColour (breathFlag[k] > 0.5f ? col::orange : Colours::white.withAlpha (0.22f));
             g.fillRect (r.getX() + i * w, r.getBottom() - v * r.getHeight(), jmax (1.0f, w - 0.3f), v * r.getHeight());
         }
-        const float b = param (proc, pid::breath);
-        screenText (g, r, std::abs (b) < 0.5f ? String ("ERKENNUNG") : (String (breathV >= 0 ? "+" : "") + String (breathV, 1) + " dB"), Justification::topRight, 8.5f, col::sText);
     };
     depopScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
@@ -585,7 +587,7 @@ void ChainPage::renderStatic (Graphics& g)
 
     g.setColour (th().dim); g.setFont (font (9.0f, false));
     const int ct = (int) param (proc, pid::compType);
-    g.drawText (ct == 1 ? String::fromUTF8 ("OPTISCH  |  WEICH & PROGRAMMABHÄNGIG") : String ("UPWARD + DOWNWARD  |  LOOKAHEAD"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
+    g.drawText (ct == 2 ? String::fromUTF8 ("WAHRNEHMUNG  |  SILBEN · RESONANZEN · LOW END") : ct == 1 ? String::fromUTF8 ("OPTISCH  |  WEICH & PROGRAMMABHÄNGIG") : String ("UPWARD + DOWNWARD  |  LOOKAHEAD"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
 }
 
 void ChainPage::paint (Graphics& g)
@@ -622,9 +624,12 @@ void ChainPage::resized()
       const int kh = 104, half = c.getWidth() / 2;
       riderScreen.setBounds (c.getX(), y, c.getWidth(), 84); y += 88;
       lift.setBounds (c.getX(), y, half, kh); tame.setBounds (c.getX() + half, y, half, kh); y += kh + 10;
-      deessScreen.setBounds (c.getX(), y, c.getWidth(), 40); y += 44;
+      // freien Platz unten auf die beiden Anzeigen (De-Esser, Breath) verteilen
+      const int spare = jmax (0, cardDyn.getBottom() - 8 - (y + 44 + kh + 10 + 44 + kh));
+      const int sh = 40 + jmin (40, spare / 2);
+      deessScreen.setBounds (c.getX(), y, c.getWidth(), sh); y += sh + 4;
       deess.setBounds (c.getX() + (c.getWidth() - 110) / 2, y, 110, kh); y += kh + 10;
-      breathScreen.setBounds (c.getX(), y, c.getWidth(), 40); y += 44;
+      breathScreen.setBounds (c.getX(), y, c.getWidth(), sh); y += sh + 4;
       breath.setBounds (c.getX() + (c.getWidth() - 110) / 2, y, 110, jmin (kh, cardDyn.getBottom() - y - 8)); }
     // REPAIR: De-Harsh · De-Reverb · De-Pop
     { auto c = cardRes.reduced (12, 0); int y = cardRes.getY() + 44;
@@ -1021,7 +1026,15 @@ void CreativePage::tick (float phase)
         auto& sc = *cards[(size_t) i].screen;
         const bool cOnNow = param (proc, pid::creative[i] + "On") > 0.5f;
         const float a = cOnNow && param (proc, pid::creative[i]) > 0.5f ? 1.0f : 0.55f;
-        cards[(size_t) i].fader->setAlpha (cOnNow ? 1.0f : 0.5f);
+        // alle Elemente der Karte folgen dem ON/OFF-Schalter
+        const float ea = cOnNow ? 1.0f : 0.55f;
+        auto dimTo = [ea] (Component& c) { if (std::abs (c.getAlpha() - ea) > 0.01f) c.setAlpha (ea); };
+        dimTo (*cards[(size_t) i].fader); dimTo (*cards[(size_t) i].solo);
+        if (i == km::cfReverse) dimTo (revDiv);
+        if (i == km::cfGate) dimTo (gateDiv);
+        if (i == km::cfOctave) { dimTo (octMode); dimTo (octCut); }
+        if (i == km::cfGlide) { dimTo (glideLen); dimTo (glideDepth); dimTo (glideStart); dimTo (glideTempo); dimTo (glideCut); }
+        if (i == km::cfChoir) dimTo (choirOpen);
         if (std::abs (sc.getAlpha() - a) > 0.01f) sc.setAlpha (a);
         sc.repaint();
     }
@@ -1682,7 +1695,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
       feeling (p.apvts, pid::hFeeling, "FEELING"), humanize (p.apvts, pid::hHumanize, "HUMANIZE"), reverbPlus (p.apvts, pid::hReverbPlus, "REVERB+"), doubler (p.apvts, pid::hDoubler, "DOUBLER"), stage (p),
       leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn), noteKeys (p)
 {
-    modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nTONART: du wählst die Tonart, jede Stimme singt passende Töne (Tastatur pro Stimme)\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
+    modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nTONART: du wählst die Tonart, jede Stimme singt passende Töne (Tastatur pro Stimme)\nBEAT (AUDIO): Song/Akkorde in den Sidechain – die Harmonien bleiben im gerade gespielten Akkord und wechseln mit\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
     for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER"));
     gpuBtn.setTooltip (String::fromUTF8 ("Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));
@@ -2093,7 +2106,8 @@ void NoteKeys::layoutKeys()
 
 void NoteKeys::update (int s, const String& nm, bool fem, int t, bool mi, int sing)
 {
-    const int m = s >= 0 ? (int) param (proc, pid::hMask (s)) : 0;
+    // ohne ausgewählte Stimme neutral anzeigen (alle Töne der Tonart frei, keine X)
+    const int m = s >= 0 ? (int) param (proc, pid::hMask (s)) : KMVocalPushProcessor::scaleMask (t, mi);
     const bool relayout = t != tonic;
     if (s == slot && nm == name && t == tonic && mi == minor && sing == singing && m == mask) return;
     slot = s; name = nm; female = fem; tonic = t; minor = mi; singing = sing; mask = m;

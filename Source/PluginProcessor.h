@@ -50,7 +50,7 @@ namespace choices
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
     inline const juce::StringArray hModes { "TONART", "BEAT", "MIDI" };
-    inline const juce::StringArray compTypes { "PUSH", "OPTO" };
+    inline const juce::StringArray compTypes { "PUSH", "OPTO", "VELVET" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };

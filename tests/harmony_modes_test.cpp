@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <map>
 #include "KMHarmony.h"
 using namespace km;
 struct StubCV : ContentModel { bool run(const float*, int n, std::vector<float>& f, int& t) override { t = n/320 + 1; f.assign((size_t)t*768, 0.f); return true; } };
@@ -32,7 +33,9 @@ int main(){
     double lat=r.e.latencySamples()/fs;
     printf("BEAT: Tonart %s %s (bekannt %d), Akkord-Anzeige %d, Modus %d, SC %.1f dB\n", nn(60+r.e.status.keyTonic.load()), r.e.status.keyMinor?"Moll":"Dur", (int)r.e.status.keyKnown.load(), r.e.status.chordRoot.load(), r.e.status.mode.load(), r.e.status.scDb.load());
     for(double t: {12.3, 13.3, 14.3, 15.3, 16.3, 17.3}){ int ln=domNote(r.L,t+lat), h0=domNote(r.HL,t+lat), h1=domNote(r.HR,t+lat);
-      int seg=((int)t)%3; int m= seg==0?64:(seg==1?69:74); int exp0= m==64?67:(m==69?72:77); int exp1= m==64?57:(m==69?62:67);
+      // Harmonien bleiben im gerade gespielten Akkord (F, F, G, G, C, C)
+      static const std::map<int,std::pair<int,int>> ex={{123,{65,57}},{133,{72,60}},{143,{79,67}},{153,{67,55}},{163,{72,60}},{173,{76,67}}};
+      const auto e2=ex.at((int)std::lround(t*10)); int exp0=e2.first, exp1=e2.second;
       bool ok = h0==exp0 && h1==exp1; if(!ok) fails++;
       printf("  t=%.1f Lead %s -> Terz+ %s (soll %s), Quinte- %s (soll %s) %s\n", t, nn(ln), nn(h0), nn(exp0), nn(h1), nn(exp1), ok?"OK":"FEHLER"); }
   }
@@ -43,7 +46,7 @@ int main(){
     auto lead=[&](int i)->float{ double t=i/fs; int m= ((int)t)%2==0?72:71; return (float)(0.3*(std::fmod(t,1.0)<0.85)*std::sin(2*kPi*harmony::midiToHz(m)*t)); };
     run(r,p,N,lead,sc,nullptr); double lat=r.e.latencySamples()/fs;
     printf("BEAT Moll: Tonart %s %s\n", nn(60+r.e.status.keyTonic.load()), r.e.status.keyMinor?"Moll":"Dur");
-    for(double t: {14.3,15.3}){ int ln=domNote(r.L,t+lat), h=domNote(r.HL,t+lat); int exp= ln==72?76:74; bool ok=h==exp; if(!ok) fails++; printf("  Lead %s -> %s (soll %s) %s\n", nn(ln), nn(h), nn(exp), ok?"OK":"FEHLER"); }
+    for(double t: {14.3,15.3}){ int ln=domNote(r.L,t+lat), h=domNote(r.HL,t+lat); int exp= 76;   /* E-Dur-Akkord: C5 -> E5, H4 -> E5 (Akkordton) */ bool ok=h==exp; if(!ok) fails++; printf("  Lead %s -> %s (soll %s) %s\n", nn(ln), nn(h), nn(exp), ok?"OK":"FEHLER"); }
   }
   // ---------- MIDI: C3 E3 G3 B3 gehalten; Stimme 1 = Note 1, Stimme 2 = Note 3 (+1 Okt), Stimme 10 = Note 4; dann Akkordwechsel
   { Run r; HarmonyEngine::Params p; p.enabled=true; p.mode=harmony::modeMidi; p.feeling=0; p.humanize=0;

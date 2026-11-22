@@ -101,7 +101,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     ch (pid::hKeyAcc, "Harmony Key Accidental", choices::hKeyAccs, 0);
     bl (pid::hKeyMinor, "Harmony Key Minor", false);
     fl (pid::hMaster, "Harmony Level", 0, 100, 80, pct);
-    fl (pid::hFeeling, "Harmony Feeling", 0, 100, 50, pct);
+    fl (pid::hFeeling, "Harmony Feeling", 0, 100, 100, pct);
     fl (pid::hHumanize, "Harmony Humanize", 0, 100, 30, pct);
     fl (pid::hReverbPlus, "Harmony Reverb+", 0, 100, 0, pct);
     for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -167,7 +167,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::dlyDuck, "Delay Ducking", 0, 100, 50, pct);
     fl (pid::dlyWidth,"Delay Width", 0, 100, 50, pct);
     bl (pid::revOn,   "Reverb On", false);
-    ch (pid::revType, "Reverb Type", choices::rev, 1);
+    ch (pid::revType, "Reverb Type", choices::rev, 0);
     fl (pid::revSize, "Reverb Size", 0, 100, 68, pct);
     fl (pid::revMix,  "Reverb Mix", 0, 100, 53, pct);
     fl (pid::revDuck, "Reverb Ducking", 0, 100, 50, pct);
