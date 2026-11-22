@@ -97,6 +97,13 @@ namespace harmony
         const double mel = 1127.0 * std::log (1.0 + f0 / 700.0);
         return std::clamp ((int) std::lround ((mel - mn) * 254.0 / (mx - mn) + 1.0), 1, 255);
     }
+    // Lautstärke einer Stimme aus dem Level-Regler (Bühne vorne/hinten): gleichmäßig in dB verteilt,
+    // ganz hinten sehr leise, Standard (75 %) ca. -4,5 dB, ganz vorne +4 dB
+    inline double voiceGain (double x)
+    {
+        if (x <= 0.0) return 0.0;
+        return std::pow (10.0, (-30.0 + 34.0 * std::min (1.0, x)) / 20.0) * std::min (1.0, x / 0.02);
+    }
     inline double midiToHz (double m) { return 440.0 * std::pow (2.0, (m - 69.0) / 12.0); }
     inline double hzToMidi (double f) { return 69.0 + 12.0 * std::log2 (f / 440.0); }
 
@@ -349,7 +356,7 @@ public:
             for (int s = 0; s < harmony::kSlots; ++s)
             {
                 auto& rt = slotRt[(size_t) s]; const auto& sp = p.slot[(size_t) s];
-                rt.lvl += 0.0008 * ((sp.on ? (double) sp.level * sp.level * 1.6 : 0.0) - rt.lvl);
+                rt.lvl += 0.0008 * ((sp.on ? harmony::voiceGain (sp.level) : 0.0) - rt.lvl);
                 rt.pan += 0.0008 * ((double) sp.pan - rt.pan);
                 if (rt.lvl < 1e-5 && slotOut == nullptr) continue;
                 // HUMANIZE: Leseversatz (leicht schief / leicht unrhythmisch), bruchteilgenau gelesen

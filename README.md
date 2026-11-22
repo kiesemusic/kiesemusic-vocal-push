@@ -102,3 +102,5 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
   Stimme, "AUF ALLE"; Stimme an/aus nur über den runden Knopf; HARMONY LEVEL mit Fader-Kennlinie; während Neuberechnung keine alte Version.
 - v12.2: FEELING vereinfacht schnelle Verzierungen/Läufe der Lead (Haupttöne + weiche Glides, Lead-Schlenker je nach FEELING),
   Vorhör-Ton beim Klick auf die Tastatur.
+- v12.3: Bühne vorne/hinten gleichmäßig in dB verteilt, 4. Fader REVERB+ (Extra-Hall nur auf den Chor), Vorhör-Ton = eigenes Sample
+  (Assets/preview.bin, tools/make_preview.py), Solo schaltet die Hauptstimme stumm.

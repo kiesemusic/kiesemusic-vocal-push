@@ -23,7 +23,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize";
+        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
@@ -221,7 +221,11 @@ private:
     juce::AudioBuffer<float> araRing, araAligned, araLocal;
     std::atomic<double> araPlayhead { -1.0 };
     int araRingPos = 0, araLogTick = 0;
-    double pvPhase = 0, pvEnv = 0, pvFreq = 440;
+    // Vorhör-Ton (Sample aus Assets/preview.bin, passend gepitcht)
+    struct PreviewSample { int root = 60; std::vector<float> data; };
+    std::vector<PreviewSample> previewBank;
+    double pvPos = 0, pvEnv = 0, pvStep = 1; int pvNote = -1; const PreviewSample* pvSmp = nullptr;
+    km::FdnReverb harmonyVerb;           // REVERB+: großer Extra-Hall nur auf den Chor
     mutable juce::CriticalSection harmonyLock;
     juce::File harmonyDir;
     juce::StringArray slotNames;

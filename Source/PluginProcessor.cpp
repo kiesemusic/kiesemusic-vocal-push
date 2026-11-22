@@ -21,6 +21,23 @@ KMVocalPushProcessor::KMVocalPushProcessor()
    #if KM_HAS_BURPS
     burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
    #endif
+   #if KM_HAS_PREVIEW
+    {   // Vorhör-Töne: "KMPV", Anzahl, je (Grundton, Länge, int16 @ 48 kHz)
+        MemoryInputStream in (BinaryData::preview_bin, (size_t) BinaryData::preview_binSize, false);
+        char magic[4] = {}; in.read (magic, 4);
+        if (std::memcmp (magic, "KMPV", 4) == 0)
+        {
+            const int cnt = in.readInt();
+            for (int i = 0; i < cnt && ! in.isExhausted(); ++i)
+            {
+                PreviewSample ps; ps.root = in.readInt(); const int len = in.readInt();
+                ps.data.resize ((size_t) jmax (0, len));
+                for (auto& v : ps.data) v = (float) in.readShort() / 32768.0f;
+                previewBank.push_back (std::move (ps));
+            }
+        }
+    }
+   #endif
     harmony.loadContent = [this]() -> std::shared_ptr<km::ContentModel>
     {
         File cf; { const ScopedLock sl (harmonyLock); cf = contentFile; }
@@ -86,6 +103,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::hMaster, "Harmony Level", 0, 100, 80, pct);
     fl (pid::hFeeling, "Harmony Feeling", 0, 100, 50, pct);
     fl (pid::hHumanize, "Harmony Humanize", 0, 100, 30, pct);
+    fl (pid::hReverbPlus, "Harmony Reverb+", 0, 100, 0, pct);
     for (int i = 0; i < km::harmony::kSlots; ++i)
     {
         const String n = "Voice " + String (i + 1) + " ";
@@ -251,6 +269,8 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     oversampler->initProcessing ((size_t) samplesPerBlock);
     core.prepare (sampleRate * 2.0);
     harmonyCore.prepare (sampleRate);
+    harmonyVerb.prepare (sampleRate);
+    harmonyVerb.configureCustom (1.45, 3.4, 6200, 30, 0.72, 1.2, 0.4);
     harmonyCoreBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
     post.prepare (sampleRate);
     burpBank.prepare (sampleRate);
@@ -301,7 +321,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             const uint64_t h = araHash[(size_t) i].load();
             const float lv = get (pid::hLvl (i)) / 100.0f;
             const bool audible = ! anySolo || get (pid::hSolo (i)) > 0.5f;
-            const float g = (h != 0 && audible && get (pid::hOn (i)) > 0.5f) ? lv * lv * 1.6f * master : 0.0f;
+            const float g = (h != 0 && audible && get (pid::hOn (i)) > 0.5f) ? (float) km::harmony::voiceGain (lv) * master : 0.0f;
             const double ang = (get (pid::hPan (i)) / 100.0 * 0.5 + 0.5) * MathConstants<double>::halfPi;
             mix.hash[(size_t) i] = h;
             mix.fallback[(size_t) i] = araFallback[(size_t) i].load();
@@ -459,10 +479,24 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             }
             hmL = ol; hmR = orr;
         }
+        // REVERB+: großer Extra-Hall nur auf den Chor (geht danach mit in Delay/Hall der Kette)
+        const float rp = get (pid::hReverbPlus) / 100.0f;
+        if (hmL != nullptr && (rp > 0.0f || harmonyVerb.wetLevel() > 1e-6))
+        {
+            auto* ol = araAligned.getWritePointer (0); auto* orr = araAligned.getWritePointer (1);
+            const double mixv = 1.3 * std::pow ((double) rp, 1.5);
+            for (int i = 0; i < nS; ++i)
+            {
+                double l = 0, r = 0;
+                harmonyVerb.process (ol[i], orr[i], 2, l, r, mixv, 0.0);
+                ol[i] += (float) l; orr[i] += (float) r;
+            }
+        }
     }
 
     // POST (Creative, Space, Limiter) mit Basisrate; Harmonien kommen nach Creative, vor Delay/Hall dazu
-    post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters, hmL, hmR, get (pid::hLeadMute) > 0.5f && get (pid::harmonyOn) > 0.5f);
+    bool anySoloOn = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySoloOn = anySoloOn || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
+    post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters, hmL, hmR, (get (pid::hLeadMute) > 0.5f || anySoloOn) && get (pid::harmonyOn) > 0.5f);
 
     // Latenz geändert (Reverse Hall an/aus)? -> Host informieren (Message-Thread)
     const int pl = post.latencySamples();
@@ -479,22 +513,32 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     if (m.creative.pitchFinished) { pitchOffPending = true; triggerAsyncUpdate(); }
     meters.latencyMs = roundToInt (1000.0 * totalLatency() / baseRate);
 
-    // Vorhör-Ton der Tastatur: weicher, neutraler Klang (Sinus + etwas Oberton), am Ende dazugemischt
+    // Vorhör-Ton der Tastatur: das Sample, passend gepitcht – nur solange die Taste gedrückt ist (kein Ausklingen)
     {
         const int pn = previewNote.load();
-        if (pn >= 0 || pvEnv > 1e-5)
+        if (pn >= 0 && pn != pvNote && ! previewBank.empty())
         {
-            if (pn >= 0) pvFreq = 440.0 * std::pow (2.0, (pn - 69) / 12.0);
-            const double target = pn >= 0 ? 1.0 : 0.0;
-            const double att = 1.0 - std::exp (-1.0 / (0.008 * baseRate)), rel = 1.0 - std::exp (-1.0 / (0.06 * baseRate));
-            const double inc = MathConstants<double>::twoPi * pvFreq / baseRate;
+            pvNote = pn; pvPos = 0; pvEnv = 0;
+            pvSmp = &previewBank.front();
+            for (auto& ps : previewBank) if (std::abs (ps.root - pn) < std::abs (pvSmp->root - pn)) pvSmp = &ps;
+            pvStep = std::pow (2.0, (pn - pvSmp->root) / 12.0) * 48000.0 / baseRate;
+        }
+        if (pn < 0) pvNote = -1;
+        if (pvSmp != nullptr && (pn >= 0 || pvEnv > 0.0))
+        {
+            const double att = 1.0 / (0.002 * baseRate), rel = 1.0 / (0.005 * baseRate);   // 2 ms rein, 5 ms raus
+            const auto& d = pvSmp->data;
             for (int i = 0; i < buffer.getNumSamples(); ++i)
             {
-                pvEnv += (target > pvEnv ? att : rel) * (target - pvEnv);
-                pvPhase += inc; if (pvPhase > MathConstants<double>::twoPi) pvPhase -= MathConstants<double>::twoPi;
-                const float v = (float) (0.16 * pvEnv * (std::sin (pvPhase) + 0.25 * std::sin (2.0 * pvPhase) + 0.08 * std::sin (3.0 * pvPhase)));
+                pvEnv = pn >= 0 ? jmin (1.0, pvEnv + att) : jmax (0.0, pvEnv - rel);
+                const auto k = (size_t) pvPos;
+                if (k + 1 >= d.size() || pvEnv <= 0.0) { pvEnv = 0.0; break; }
+                const float fr = (float) (pvPos - (double) k);
+                const float v = (float) pvEnv * 0.8f * (d[k] + fr * (d[k + 1] - d[k]));
                 for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.getWritePointer (c)[i] += v;
+                pvPos += pvStep;
             }
+            if (pvEnv <= 0.0 && pn < 0) pvSmp = nullptr;
         }
     }
     for (size_t b = 0; b < m.harshCuts.size(); ++b) meters.harsh[b] = m.harshCuts[b];
