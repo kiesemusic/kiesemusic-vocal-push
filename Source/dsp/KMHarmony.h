@@ -38,6 +38,7 @@ namespace harmony
     constexpr int kSlots = 10;
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
     constexpr int C = 60, K = 16, R = 8, X = 4, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
+    constexpr int A = 40;                                            // Vorausschau der Tonhöhen-Planung (für weiche, mittige Glides)
     enum Mode { modeLead = 0, modeBeat, modeMidi, modeKey };   // modeKey: Tonart selbst gewählt
     enum Interval { ivUnison = 0, ivThirdUp, ivThirdDown, ivFifthUp, ivFifthDown, ivOctUp, ivOctDown, ivCount };
 
@@ -147,6 +148,68 @@ namespace harmony
 }
 
 //==============================================================================
+// HUMANIZE (nachträglich, ohne Neuberechnung): liefert pro Sample einen Leseversatz für eine fertige Stimme.
+//  * Tonhöhe: die Stimme läuft zeitweise minimal schneller/langsamer (wie eine Bandmaschine) -> mal ein paar Cent
+//    zu hoch, mal zu tief; weich gleitend, Stärke und Häufigkeit wachsen mit dem Regler, jede Stimme eigener Turnus.
+//  * Timing: in Gesangspausen springt der Einsatz auf einen neuen Versatz (mal zu früh, mal zu spät) – nie mitten im Ton.
+//  * 0 = exakt, nichts wird verändert.
+struct HumanizeReader
+{
+    void reset (uint32_t seed)
+    {
+        *this = HumanizeReader();
+        rng = seed * 2654435761u + 0x9E3779B9u;
+        for (int i = 0; i < 3; ++i) uni();
+        ampK = 0.55 + 0.45 * uni(); rateK = 0.7 + 0.6 * uni(); timeK = 0.5 + 0.5 * uni();
+    }
+    // a: Regler 0..1 · x: Betrag des zuletzt gelesenen Samples dieser Stimme · Ergebnis: Versatz in Samples (+ = später gelesen)
+    double next (double a, double fs, float x)
+    {
+        env += (x > env ? 0.02 : 0.0006) * ((double) x - env);
+        const bool silent = env < 0.003;
+        quiet = silent ? quiet + 1 : 0;
+        if (quiet == (int) (0.04 * fs))
+        {   // Pause: Tonhöhen-Drift unhörbar zurücksetzen, neuen Timing-Versatz würfeln
+            pOff = 0; cents = cFrom = cTo = 0; ramp = rampLen = 1; hold = 0.3 * fs * uni();
+            if (a > 0.0 && uni() < 0.35 + 0.65 * a) tOff = (uni() * 2.0 - 1.0) * 0.035 * fs * a * timeK;
+            else if (a <= 0.0) tOff = 0;
+        }
+        if (a <= 0.0 && cTo != 0.0 && ramp >= rampLen) { cFrom = cents; cTo = 0; ramp = 0; rampLen = 0.3 * fs; }
+        if (ramp < rampLen)
+        {
+            ramp += 1.0;
+            const double t = ramp / rampLen;
+            cents = cFrom + (cTo - cFrom) * (0.5 - 0.5 * std::cos (kPi * t));
+        }
+        else if ((hold -= 1.0) <= 0.0 && a > 0.0)
+        {
+            cFrom = cents;
+            const double amp = 50.0 * a * ampK * (0.35 + 0.65 * uni());            // bis ±50 Cent bei 100 %
+            double sgn = uni() < 0.5 ? -1.0 : 1.0;
+            const double lim = 0.015 * fs;
+            if (pOff > 0.25 * lim) sgn = -1.0; else if (pOff < -0.25 * lim) sgn = 1.0;   // pendelt zurück, Timing läuft nicht weg
+            cTo = sgn * amp;
+            ramp = 0; rampLen = (0.18 + 0.25 * uni()) * fs;
+            hold = (6.0 - 4.8 * a) * rateK * (0.6 + 0.8 * uni()) * fs;
+            const double rate = std::abs (std::exp2 (cTo / 1200.0) - 1.0);
+            if (rate > 1e-9) hold = std::min (hold, 0.022 * fs / rate);              // starke Abweichung nicht zu lange am Stück
+        }
+        if (cents != 0.0) pOff += std::exp2 (cents / 1200.0) - 1.0;
+        else if (a <= 0.0 && ! silent) pOff *= 0.99995;
+        return tOff + pOff;
+    }
+    double currentCents() const { return cents; }
+    float lastValue = 0.0f;           // zuletzt gelesenes Sample (vom Aufrufer gesetzt, für die Pausen-Erkennung)
+private:
+    double uni() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (rng & 0xFFFFFF) / 16777216.0; }
+    uint32_t rng = 1;
+    double ampK = 1, rateK = 1, timeK = 1;
+    double cents = 0, cFrom = 0, cTo = 0, ramp = 1, rampLen = 1, hold = 0;
+    double pOff = 0, tOff = 0, env = 0;
+    int quiet = 0;
+};
+
+//==============================================================================
 class HarmonyEngine
 {
 public:
@@ -156,7 +219,9 @@ public:
         bool enabled = false;
         int mode = harmony::modeLead;                      // vom Nutzer gewählt: OKTAVE / BEAT / MIDI / TONART
         int keyTonic = 0; bool keyMinor = false;           // für TONART (0 = C … 11 = H)
-        float master = 0.8f, pitchHum = 0.3f, timeHum = 0.3f;
+        float master = 0.8f;
+        float feeling = 0.5f;     // Weichheit der Tonwechsel beim Erzeugen (0 = präzise, 0,5 = natürlich, 1 = sehr gefühlvoll)
+        float humanize = 0.3f;    // nachträglich: leicht schief + leicht unrhythmisch (pro Stimme eigener Rhythmus)
         std::array<Slot, harmony::kSlots> slot {};
         std::array<bool, harmony::kSlots> female {};      // für die Verteilung der Akkordtöne (Frauen höher)
     };
@@ -190,15 +255,14 @@ public:
         frameN = (size_t) (ringN / (size_t) hop) + 4;
         midiRing.assign (frameN, {}); f0Raw.assign (frameN, 0.0f); f0Clean.assign (frameN, 0.0f); eDb.assign (frameN, -120.0f);
         for (auto& a : assigned) a.assign (frameN, -1);
-        for (auto& a : noteBase) a.assign (frameN, -1000);
-        for (auto& a : noteStart) a.assign (frameN, 0);
         tracker.prepare (fs);
         la = tracker.lookaheadSamples();
         margin = (int) (0.09 * fs);   // Platz für Timing-Humanize (±70 ms + Drift)
-        latency = (2 * harmony::C + harmony::R) * hop + la + margin;   // ein ganzes Stück Rechenzeit als Puffer
+        latency = (2 * harmony::C + harmony::A) * hop + la + margin;   // ein ganzes Stück Rechenzeit als Puffer
         writePos = 0; chunkDone = 0; nextChunk = -1; trackPos = 0; active = false;
         for (auto& s : slotRt) s = SlotRt();
-        centers.fill (-1); leadCenter = -1;
+        for (int i = 0; i < harmony::kSlots; ++i) slotRt[(size_t) i].hum.reset (7001u + (uint32_t) i);
+        noteRing.assign (frameN, -1000); changeRing.assign (frameN, 0);
         envDelayed = 0; heldN = 0;
         startWorker();
     }
@@ -207,6 +271,7 @@ public:
     bool isActive() const { return active; }
     void setParams (const Params& p) { std::lock_guard<std::mutex> lk (paramMx); prm = p; paramsDirty = true; }
     void setNonRealtime (bool b) { offline = b; }
+    void setFrameBase (long long fb) { frameBase = fb; }    // für Fortsetzen einer Offline-Berechnung (gleiches Rauschen)
     void requestReload() { reloadRequested = true; cv.notify_all(); }   // Modelle neu laden (z. B. GPU/CPU gewechselt)
 
     // MIDI für den nächsten Block (vor process aufrufen)
@@ -261,11 +326,6 @@ public:
             const size_t ri = (size_t) ((rp % (long long) ringN + (long long) ringN) % (long long) ringN);
             const float dl = rp >= 0 ? leadRing[0][ri] : 0.0f, dr = rp >= 0 ? leadRing[1][ri] : 0.0f;
             l[i] = dl; if (numCh > 1) r[i] = dr;
-            // Lücken in der Lead erkennen (Timing-Humanize springt nur in Pausen -> keine Artefakte)
-            const double a = std::abs (0.5 * (dl + dr));
-            envDelayed += (a > envDelayed ? 0.01 : 0.0015) * (a - envDelayed);
-            envPeak = std::max (envDelayed, envPeak * 0.999995);
-            const bool gap = envDelayed < std::max (0.002, 0.10 * envPeak);
             double sl = 0, sr = 0;
             for (int s = 0; s < harmony::kSlots; ++s)
             {
@@ -273,19 +333,19 @@ public:
                 rt.lvl += 0.0008 * ((sp.on ? (double) sp.level * sp.level * 1.6 : 0.0) - rt.lvl);
                 rt.pan += 0.0008 * ((double) sp.pan - rt.pan);
                 if (rt.lvl < 1e-5 && slotOut == nullptr) continue;
-                if (gap && ++rt.gapCount == (int) (0.03 * fs))
-                {
-                    // neuer, zufälliger Einsatzversatz für die nächste Phrase
-                    rt.offTarget = p.timeHum * 0.070 * fs * harmony::hashSigned (1000u + (uint32_t) s, rt.phrase++);   // bis ±70 ms pro Phrase
-                    rt.offset = rt.offTarget;
-                }
-                if (! gap) rt.gapCount = 0;
-                // langsames Mitschwimmen innerhalb der Phrase (nur wenige ms, unhörbar in der Tonhöhe)
-                const double drift = p.timeHum * 0.010 * fs * harmony::smoothNoise (2000u + (uint32_t) s, writePos / hop, 300.0);
-                const long long pos = rp + (long long) std::lround (rt.offset + drift);
+                // HUMANIZE: Leseversatz (leicht schief / leicht unrhythmisch), bruchteilgenau gelesen
+                const double off = slotOut != nullptr ? 0.0 : rt.hum.next (p.humanize, fs, std::abs (rt.lastV));
+                const double pos = (double) rp + off;
+                const long long i0 = (long long) std::floor (pos);
+                const float frac = (float) (pos - (double) i0);
                 float v = 0.0f;
-                if (pos >= 0 && pos < ready) v = outRing[(size_t) s][(size_t) (pos % (long long) ringN)];
-                else if (pos >= ready && sp.on && status.contentReady.load() && status.loadedVoices.load() > 0 && ! status.loading.load()) under = true;
+                if (i0 >= 0 && i0 + 1 < ready)
+                {
+                    const float a0 = outRing[(size_t) s][(size_t) (i0 % (long long) ringN)], a1 = outRing[(size_t) s][(size_t) ((i0 + 1) % (long long) ringN)];
+                    v = a0 + frac * (a1 - a0);
+                }
+                else if (i0 + 1 >= ready && sp.on && status.contentReady.load() && status.loadedVoices.load() > 0 && ! status.loading.load()) under = true;
+                rt.lastV = v;
                 if (slotOut != nullptr) { slotOut[s][i] = sp.on ? v : 0.0f; continue; }
                 const double ang = (rt.pan * 0.5 + 0.5) * kPi * 0.5;
                 const double g = rt.lvl * p.master;
@@ -300,7 +360,7 @@ public:
     }
 
 private:
-    struct SlotRt { double lvl = 0, pan = 0, offset = 0, offTarget = 0; int gapCount = 0; uint32_t phrase = 0; };
+    struct SlotRt { double lvl = 0, pan = 0; float lastV = 0; HumanizeReader hum; };
     struct SlotWk
     {
         std::shared_ptr<VoiceModel> model;
@@ -368,16 +428,17 @@ private:
             const long long wp = writePos.load();
             if (restartRequested.exchange (false) || nextChunk < 0)
             {
-                nextChunk = std::max (0LL, wp / hop - 2);
+                nextChunk = offline.load() ? 0LL : std::max (0LL, wp / hop - 2);   // offline: immer gleiches Raster
                 trackPos = std::max (0LL, nextChunk * hop - (long long) (0.5 * fs));
                 tracker.reset();
                 chunkDone = nextChunk;
                 for (auto& w : wk) { w.tail.clear(); }
+                resetPlanner (nextChunk);
             }
             // zu weit zurück (Rechner zu langsam)? -> aufholen
-            const long long newest = (wp - la) / hop - harmony::R - harmony::C;
-            if (newest - nextChunk > 3 * harmony::C) { nextChunk = newest; chunkDone = nextChunk; for (auto& w : wk) w.tail.clear(); }
-            while (workerRun && active && (writePos.load() - la) / hop - harmony::R >= nextChunk + harmony::C)
+            const long long newest = (wp - la) / hop - harmony::A - harmony::C;
+            if (newest - nextChunk > 3 * harmony::C) { nextChunk = newest; chunkDone = nextChunk; for (auto& w : wk) w.tail.clear(); resetPlanner (nextChunk); }
+            while (workerRun && active && (writePos.load() - la) / hop - harmony::A >= nextChunk + harmony::C)
             {
                 const auto t0 = std::chrono::steady_clock::now();
                 processChunk (nextChunk, *content, p);
@@ -414,8 +475,9 @@ private:
     float& frw (std::vector<float>& v, long long f) { return v[(size_t) (f % (long long) frameN)]; }
 
     // Tonhöhe bereinigen: Hallfahnen weg, Oktavausreißer falten, glätten, kurze Lücken überbrücken
-    void cleanF0 (long long a, long long b)
+    void cleanF0 (long long a, long long b, long long writeFrom)
     {
+        if (b <= a) return;
         std::vector<double> lf ((size_t) (b - a), 0.0);
         for (long long f = a; f < b; ++f)
         {
@@ -449,15 +511,60 @@ private:
                 for (int k = i; k < j; ++k) o[(size_t) k] = o[(size_t) i - 1] + (o[(size_t) j] - o[(size_t) i - 1]) * (k - i + 1) / (double) (j - i + 1);
             i = j;
         }
-        for (long long f = a; f < b; ++f) frw (f0Clean, f) = o[(size_t) (f - a)] > 0 ? (float) std::exp2 (o[(size_t) (f - a)]) : 0.0f;
+        for (long long f = std::max (std::max (a, writeFrom), 0LL); f < b; ++f) frw (f0Clean, f) = o[(size_t) (f - a)] > 0 ? (float) std::exp2 (o[(size_t) (f - a)]) : 0.0f;
     }
+
+    //--------------------------------------------------------------------------
+    // Tonhöhen-Planung: welcher Ton wird gerade gesungen? (stabiler Ton, nicht mitten im Glide umschalten)
+    // Ergebnis pro Bild in noteRing, Tonwechsel (Mitte des Übergangs der Lead) in changeRing.
+    void resetPlanner (long long from)
+    {
+        plannedTo = from; cleanedTo = from; plCur = -1000; plCand = -1000; plCnt = 0; plStart = from;
+        std::fill (noteRing.begin(), noteRing.end(), -1000); std::fill (changeRing.begin(), changeRing.end(), (uint8_t) 0);
+    }
+    double semisAt (long long f) const { const float v = fr (f0Clean, f); return v > 0 ? harmony::hzToMidi (v) : -1.0; }
+    void planUpTo (long long end)
+    {
+        for (long long f = plannedTo; f < end; ++f)
+        {
+            const size_t fi = (size_t) (f % (long long) frameN);
+            changeRing[fi] = 0;
+            if (semisAt (f) < 0) { plCand = -1000; plCnt = 0; noteRing[fi] = plCur; continue; }
+            double w[7]; int m = 0;
+            for (long long k = f - 3; k <= f + 3; ++k) { const double q = semisAt (k); if (q > 0) w[m++] = q; }
+            std::nth_element (w, w + m / 2, w + m);
+            const double sm = w[m / 2];
+            const int r = (int) std::lround (sm);
+            if (plCur == -1000) plCur = r;
+            if (std::abs (sm - plCur) > 0.6)
+            {
+                if (plCand == r) ++plCnt; else { plCand = r; plCnt = 1; plStart = f; }
+                if (plCnt >= 4)
+                {
+                    plCur = r;
+                    for (long long k = plStart; k <= f; ++k) noteRing[(size_t) (k % (long long) frameN)] = r;
+                    // Phrasenanfang = sofort richtig; mitten in der Phrase = weicher Übergang
+                    if (semisAt (plStart - 1) > 0) changeRing[(size_t) (plStart % (long long) frameN)] = 1;
+                    plCand = -1000; plCnt = 0;
+                }
+            }
+            else { plCand = -1000; plCnt = 0; }
+            noteRing[fi] = plCur;
+        }
+        plannedTo = std::max (plannedTo, end);
+    }
+    int noteAt (long long f) const { return f < 0 ? -1000 : noteRing[(size_t) (f % (long long) frameN)]; }
+    bool changeAt (long long f) const { return f >= 0 && changeRing[(size_t) (f % (long long) frameN)] != 0; }
 
     void processChunk (long long s, ContentModel& content, const Params& p)
     {
         using namespace harmony;
         const long long w0 = s - K, w1 = s + C + R; const int W = (int) (w1 - w0);
-        analyseUpTo (w1);
-        cleanF0 (s, w1);
+        const long long cleanEnd = s + C + A - 16;
+        analyseUpTo (s + C + A);
+        cleanF0 (cleanedTo - 30, cleanEnd, cleanedTo);
+        cleanedTo = std::max (cleanedTo, cleanEnd);
+        planUpTo (cleanEnd - 3);
 
         // ContentVec (einmal für alle Stimmen)
         const long long c0 = s - KC;
@@ -484,19 +591,6 @@ private:
         manualKey.tonic = ((p.keyTonic % 12) + 12) % 12; manualKey.minor = p.keyMinor;
         status.mode = mode;
         if (mode == modeBeat) updateKey (s);
-        // Lead-Grundton pro Bild (mit Hysterese) für Schleifer-Abschwächung und Beat-Harmonien
-        for (long long f = s; f < w1; ++f)
-        {
-            const float v = fr (f0Clean, f);
-            if (v <= 0) { centerRing (f) = leadCenter; continue; }
-            double w[25]; int m = 0;
-            for (long long k = f - 12; k <= std::min (w1 - 1, f + 4); ++k) { const float q = fr (f0Clean, k); if (q > 0) w[m++] = hzToMidi (q); }
-            std::nth_element (w, w + m / 2, w + m);
-            const double med = w[m / 2];
-            if (leadCenter < 0 || std::abs (med - leadCenter) > 0.65) leadCenter = (int) std::lround (med);
-            centerRing (f) = leadCenter;
-        }
-
         // Akkordtöne verteilen (MIDI): feste Zuordnung (n-te Note von unten) oder automatisch auf die übrigen Stimmen
         std::vector<int> autoOrder;
         for (int sl = 0; sl < kSlots; ++sl) if (p.slot[(size_t) sl].on && p.slot[(size_t) sl].midiNote == 0) autoOrder.push_back (sl);
@@ -525,7 +619,25 @@ private:
             }
         }
 
-        const double ph = std::clamp ((double) p.pitchHum, 0.0, 1.0);
+        // FEELING: wie weich gleiten die Harmonien zwischen den Tönen
+        const double fe = std::clamp ((double) p.feeling, 0.0, 1.0);
+        const int gh = std::max (2, (int) std::lround ((6.0 + 22.0 * fe) * 0.5));     // halbe Glide-Länge in Bildern (30–140 ms)
+        const double sigma = std::min (4.0, 13.3 / (10.0 - 7.0 * fe));                // Glättung der Lead-Kurve (Bilder)
+        const double vibKeep = 1.0 - 0.8 * fe;                                          // wie viel vom schnellen Zittern bleibt
+        const double scoopMax = 0.7 * fe;                                               // Einschleifen am Toneinsatz (Halbtöne)
+        // geglättete Lead-Kurve (Gauss, nur gesungene Bilder)
+        leadSm.assign ((size_t) W, -1.0);
+        {
+            const int rad = (int) std::ceil (3.0 * sigma);
+            for (int f = 0; f < W; ++f)
+            {
+                const long long af = w0 + f;
+                if (semisAt (af) < 0) continue;
+                double sw = 0, sv = 0;
+                for (int k = -rad; k <= rad; ++k) { const double q = semisAt (af + k); if (q < 0) continue; const double wgt = std::exp (-0.5 * k * k / (sigma * sigma)); sw += wgt; sv += wgt * q; }
+                leadSm[(size_t) f] = sw > 0 ? sv / sw : semisAt (af);
+            }
+        }
         int midiChord = -1; bool midiMinor = false;
         { const auto& mf = midiRing[(size_t) ((s + C / 2) % (long long) frameN)]; if (mf.count >= 3) chordFromNotes (mf, midiChord, midiMinor); }
         if (mode == modeMidi) { status.chordRoot = midiChord; status.chordMinor = midiMinor; }
@@ -548,42 +660,65 @@ private:
                 if (lv > 0)
                 {
                     const double lm = hzToMidi (lv);
-                    const int center = centerAt (af) >= 0 ? centerAt (af) : (int) std::lround (lm);
-                    const double dev = lm - center;                                // Vibrato / Schleifer der Lead
-                    int base = center;
+                    const double sm = leadSm[(size_t) f] > 0 ? leadSm[(size_t) f] : lm;
+                    const double contour = sm + (lm - sm) * vibKeep;                // Lead-Kurve, schnelles Zittern weicher
+                    const int nl = noteAt (af) != -1000 ? noteAt (af) : (int) std::lround (lm);
+                    // Intervall zur Lead für einen Ton
+                    auto intervalFor = [&] (int note) -> double
+                    {
+                        if (mode == modeBeat || mode == modeKey)
+                        {
+                            static const int steps[ivCount] = { 0, 2, -2, 4, -4, 7, -7 };
+                            return (mode == modeKey ? manualKey : key).diatonic (note, steps[std::clamp (sp.interval, 0, ivCount - 1)]) - note;
+                        }
+                        return 12.0 * sp.octave;
+                    };
                     if (mode == modeMidi)
                     {
-                        const int an = assigned[(size_t) sl][(size_t) (af % (long long) frameN)];
+                        auto asg = [&] (long long q) { return q < 0 ? -1 : assigned[(size_t) sl][(size_t) (q % (long long) frameN)]; };
+                        const int an = asg (af);
                         if (an < 0) { target = -1; goto done; }
-                        base = an + 12 * sp.octave;
+                        double base = an;
+                        for (long long c = af - gh + 1; c <= af + gh; ++c)          // weicher Wechsel zwischen MIDI-Noten
+                            if (asg (c) >= 0 && asg (c - 1) >= 0 && asg (c) != asg (c - 1))
+                            {
+                                const double t = (double) (af - (c - gh)) / (2.0 * gh);
+                                base = asg (c - 1) + (asg (c) - asg (c - 1)) * (0.5 - 0.5 * std::cos (kPi * std::clamp (t, 0.0, 1.0)));
+                                break;
+                            }
+                        target = base + 12 * sp.octave + (contour - nl);
                     }
-                    else if (mode == modeBeat || mode == modeKey)
+                    else
                     {
-                        static const int steps[ivCount] = { 0, 2, -2, 4, -4, 7, -7 };
-                        base = (mode == modeKey ? manualKey : key).diatonic (center, steps[std::clamp (sp.interval, 0, ivCount - 1)]);
+                        double iv = intervalFor (nl);
+                        for (long long c = af - gh + 1; c <= af + gh; ++c)          // weicher Intervall-Wechsel, mittig zum Tonwechsel der Lead
+                            if (changeAt (c) && noteAt (c - 1) != -1000)
+                            {
+                                const double ia = intervalFor (noteAt (c - 1)), ib = intervalFor (noteAt (c));
+                                const double t = (double) (af - (c - gh)) / (2.0 * gh);
+                                iv = ia + (ib - ia) * (0.5 - 0.5 * std::cos (kPi * std::clamp (t, 0.0, 1.0)));
+                                break;
+                            }
+                        target = contour + iv;
                     }
-                    else base = center + 12 * sp.octave;
-                    // dynamische Menschlichkeit (alles pro Stimme verschieden und ständig in Bewegung):
-                    //  * Schleifer/Vibrato der Lead werden abgeschwächt übernommen
-                    //  * langsames + schnelleres Wandern der Intonation (bis ca. ±45 Cent)
-                    //  * pro Ton ein eigener Grund-Versatz und ein Einschleifen von unten am Tonanfang
-                    const size_t fi = (size_t) (af % (long long) frameN);
-                    const size_t fp = (size_t) ((af - 1 + (long long) frameN) % (long long) frameN);
-                    const long long start = (noteBase[(size_t) sl][fp] == base) ? noteStart[(size_t) sl][fp] : af;
-                    noteBase[(size_t) sl][fi] = base; noteStart[(size_t) sl][fi] = start;
-                    const uint32_t ns = (uint32_t) (start & 0xFFFFFFFF);
-                    const double noteOff = ph * 0.20 * hashSigned (3000u + (uint32_t) sl, ns);
-                    const double scoopDepth = ph * (0.15 + 0.45 * hashUni (3100u + (uint32_t) sl, ns));
-                    const double scoopLen = 4.0 + 6.0 * hashUni (3200u + (uint32_t) sl, ns);          // 40–100 ms
-                    const double scoop = -scoopDepth * std::exp (-(double) (af - start) / scoopLen);
-                    const double hum = ph * (0.33 * smoothNoise (4000u + (uint32_t) sl, af, 90.0) + 0.12 * smoothNoise (5000u + (uint32_t) sl, af, 19.0));
-                    target = base + dev * (1.0 - 0.8 * ph) + hum + noteOff + scoop;
+                    // Einschleifen von unten am Toneinsatz (pro Stimme und Einsatz etwas anders)
+                    if (scoopMax > 0.0)
+                    {
+                        long long o = af; int back = 0;
+                        while (back < 30 && semisAt (o - 1) > 0) { --o; ++back; }
+                        if (back < 30)
+                        {
+                            const uint32_t oh = (uint32_t) ((o + frameBase) & 0xFFFFFFFF);
+                            const double depth = scoopMax * (0.6 + 0.8 * hashUni (3100u + (uint32_t) sl, oh));
+                            const double len = 5.0 + 5.0 * hashUni (3200u + (uint32_t) sl, oh);
+                            target -= depth * std::exp (-(double) (af - o) / len);
+                        }
+                    }
                 }
             done:
-                if (target <= 0 && w0 + f >= 0) { const size_t fi = (size_t) ((w0 + f) % (long long) frameN); noteBase[(size_t) sl][fi] = -1000; noteStart[(size_t) sl][fi] = w0 + f; }
                 const double hz = target > 0 ? midiToHz (target) : 0.0;
                 f0Buf[(size_t) f] = (float) hz; pitchBuf[(size_t) f] = coarsePitch (hz);
-                for (int c = 0; c < 192; ++c) rnd[(size_t) c * W + f] = (float) (0.66666 * hashGauss ((uint32_t) (af & 0xFFFFFFFF) * 193u + (uint32_t) c, 77u + (uint32_t) sl));
+                for (int c = 0; c < 192; ++c) rnd[(size_t) c * W + f] = (float) (0.66666 * hashGauss ((uint32_t) ((af + frameBase) & 0xFFFFFFFF) * 193u + (uint32_t) c, 77u + (uint32_t) sl));
                 if (f == K + C / 2) status.note[(size_t) sl] = target > 0 ? (int) std::lround (target) : -1;
             }
             if (! w.model->run (phone.data(), W, pitchBuf.data(), f0Buf.data(), rnd.data(), audio48)) continue;
@@ -618,8 +753,6 @@ private:
         }
     }
 
-    int& centerRing (long long f) { return centers[(size_t) (f % (long long) centers.size())]; }
-    int centerAt (long long f) { return centers[(size_t) (f % (long long) centers.size())]; }
 
     void chordFromNotes (const MidiFrame& mf, int& root, bool& minor)
     {
@@ -692,13 +825,14 @@ private:
     std::array<std::vector<float>, harmony::kSlots> outRing;
     std::vector<MidiFrame> midiRing;
     std::vector<float> f0Raw, f0Clean, eDb;
-    std::array<std::vector<int>, harmony::kSlots> assigned, noteBase;
-    std::array<std::vector<long long>, harmony::kSlots> noteStart;
+    std::array<std::vector<int>, harmony::kSlots> assigned;
     harmony::KeyDetector manualKey;
-    std::array<int, 4096> centers {};
+    std::vector<int> noteRing; std::vector<uint8_t> changeRing;
+    long long plannedTo = 0, cleanedTo = 0, plStart = 0, frameBase = 0;
+    int plCur = -1000, plCand = -1000, plCnt = 0;
+    std::vector<double> leadSm;
     std::atomic<long long> writePos { 0 }, chunkDone { 0 };
     long long nextChunk = -1, trackPos = 0, lastMidiChunk = -100000, lastBeatChunk = -100000;
-    int leadCenter = -1;
     std::array<uint8_t, 12> held {}; int heldN = 0;
     std::atomic<bool> active { false }, restartRequested { false }, reloadRequested { false }, workerRun { false }, offline { false }, paramsDirty { false };
     Params prm;
@@ -728,6 +862,7 @@ struct OfflineHarmonyJob
     std::array<std::shared_ptr<VoiceModel>, harmony::kSlots> voices {};
     HarmonyEngine::Params params;                          // slot[i].on = soll berechnet werden
     std::array<float*, harmony::kSlots> out {};            // Ziel pro Stimme (Länge n), nullptr = nicht gebraucht
+    std::array<long long, harmony::kSlots> writeFrom {};   // ab hier schreiben (Fortsetzen einer begonnenen Berechnung)
     std::function<void (long long validSamples)> progress; // wie weit die Ausgabe schon gültig ist
     std::atomic<bool>* cancel = nullptr;
 
@@ -739,13 +874,25 @@ struct OfflineHarmonyJob
         e.loadVoice = [this] (int s) { return voices[(size_t) s]; };
         constexpr int B = 4096;
         e.prepare (sr, B);
-        auto p = params; p.enabled = true; p.master = 1.0f;
-        for (int s = 0; s < harmony::kSlots; ++s) { p.slot[(size_t) s].level = 1.0f; p.slot[(size_t) s].pan = 0.0f; if (! voices[(size_t) s]) p.slot[(size_t) s].on = false; }
+        auto p = params; p.enabled = true; p.master = 1.0f; p.humanize = 0.0f;
+        long long startAt = n;
+        for (int s = 0; s < harmony::kSlots; ++s)
+        {
+            p.slot[(size_t) s].level = 1.0f; p.slot[(size_t) s].pan = 0.0f;
+            if (! voices[(size_t) s] || out[(size_t) s] == nullptr) p.slot[(size_t) s].on = false;
+            if (p.slot[(size_t) s].on) startAt = std::min (startAt, writeFrom[(size_t) s]);
+        }
+        if (startAt >= n) startAt = 0;
+        // Fortsetzen: 3 s Vorlauf (die KI braucht Kontext), gleiches Rauschen über frameBase
+        const long long hopN = std::max (1LL, (long long) std::lround (sr / 100.0));
+        const long long st = startAt > 0 ? std::max (0LL, startAt - (long long) (3.0 * sr)) / hopN * hopN : 0;
+        e.setFrameBase (st / hopN);
         e.setParams (p);
         e.setNonRealtime (true);
         std::vector<float> l (B), r (B), hl (B), hr (B), scratch ((size_t) B * harmony::kSlots);
         std::array<float*, harmony::kSlots> so {};
         for (int s = 0; s < harmony::kSlots; ++s) so[(size_t) s] = scratch.data() + (size_t) s * B;
+        const long long xf = (long long) (0.05 * sr);       // Überblendung beim Fortsetzen
         long long fed = 0, lat = -1;
         while (true)
         {
@@ -753,7 +900,7 @@ struct OfflineHarmonyJob
             const int m = B;
             for (int i = 0; i < m; ++i)
             {
-                const long long k = fed + i;
+                const long long k = st + fed + i;
                 l[(size_t) i] = k < n ? in[0][k] : 0.0f;
                 r[(size_t) i] = k < n ? in[numCh > 1 ? 1 : 0][k] : 0.0f;
             }
@@ -762,14 +909,18 @@ struct OfflineHarmonyJob
             for (int s = 0; s < harmony::kSlots; ++s)
             {
                 if (out[(size_t) s] == nullptr || ! p.slot[(size_t) s].on) continue;
+                const long long wf = writeFrom[(size_t) s];
                 for (int i = 0; i < m; ++i)
                 {
-                    const long long j = fed + i - lat;
-                    if (j >= 0 && j < n) out[(size_t) s][j] = so[(size_t) s][i];
+                    const long long j = st + fed + i - lat;
+                    if (j < wf || j < 0 || j >= n) continue;
+                    const float v = so[(size_t) s][i];
+                    if (wf > 0 && j < wf + xf) { const float w = (float) (j - wf) / (float) xf; out[(size_t) s][j] = out[(size_t) s][j] * (1.0f - w) + v * w; }
+                    else out[(size_t) s][j] = v;
                 }
             }
             fed += m;
-            const long long valid = std::min (n, std::max (0LL, fed - lat));
+            const long long valid = std::min (n, std::max (startAt, st + fed - lat));
             if (progress) progress (valid);
             if (valid >= n) break;
         }

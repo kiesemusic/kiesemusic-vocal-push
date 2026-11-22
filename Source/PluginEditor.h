@@ -261,7 +261,7 @@ private:
     juce::OwnedArray<juce::TextButton> keyBtns;
     juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };
     int keyNote = 2, keyAcc = 0; bool keyMinorSel = false;
-    kmui::Fader master, pitchHum, timeHum;
+    kmui::Fader master, feeling, humanize;
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
     juce::TextButton leadMuteBtn;

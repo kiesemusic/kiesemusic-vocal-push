@@ -21,8 +21,9 @@ namespace kmara
     {
         juce::File contentFile;
         int mode = 0, keyTonic = 0; bool keyMinor = false;
-        float pitchHum = 0, timeHum = 0;
+        float feeling = 0.5f;
         std::array<SlotJob, km::harmony::kSlots> slot {};
+        std::array<uint64_t, km::harmony::kSlots> keep {};   // ältere Berechnung, die weiterspielt, bis die neue fertig ist
         void computeHashes();
         bool anyOn() const { for (auto& s : slot) if (s.on) return true; return false; }
     };
@@ -68,6 +69,7 @@ namespace kmara
         std::vector<float> data;
         std::atomic<long long> valid { 0 };     // bis hierhin schon berechnet
         std::atomic<bool> done { false };
+        double unwantedSince = 0;               // wird erst nach einer Weile verworfen (schnelles Wieder-Einschalten)
     };
 
     struct SourceData
@@ -111,7 +113,10 @@ namespace kmara
     {
         bool harmonies = false;
         std::array<float, km::harmony::kSlots> gl {}, gr {};
-        std::array<uint64_t, km::harmony::kSlots> hash {};
+        std::array<uint64_t, km::harmony::kSlots> hash {}, fallback {};
+        float humanize = 0.0f;
+        km::HumanizeReader* readers = nullptr;            // pro Stimme (gehört der Plugin-Instanz)
+        float* xfade = nullptr;                           // pro Stimme: 0 = alte Berechnung, 1 = neue
     };
 
     class Renderer : public juce::ARAPlaybackRenderer
@@ -145,12 +150,12 @@ namespace kmara
         void removeRequest (const void* instance);
         Status makeStatus (const Request& req, const std::vector<juce::ARAPlaybackRegion*>& regions, double playhead, bool playing);
 
-        // eine Region in einen Block mischen (Lead optional, Harmonien optional) – Echtzeit-tauglich
-        static void mixRegion (juce::ARAPlaybackRegion* region, double t0, double sr, int n,
-                               juce::AudioBuffer<float>* lead, float* hl, float* hr, int hn, const Mix& mix) noexcept;
-        // Harmonien für alle Aufnahmen des Dokuments (für die sichtbare Instanz, wenn Reaper die Wiedergabe
-        // einer zweiten, unsichtbaren Instanz gibt – Track-FX)
-        bool renderTimeline (double t0, double sr, int n, float* hl, float* hr, const Mix& mix) noexcept;
+        // Aufnahme (Lead) einer Region in einen Block mischen – Echtzeit-tauglich
+        static void mixLead (juce::ARAPlaybackRegion* region, double t0, double sr, juce::AudioBuffer<float>& lead) noexcept;
+        // fertige Harmonien für einen Block: regions = Regionen der Wiedergabe-Instanz, nullptr = alle Regionen des Dokuments
+        // (Reaper Track-FX: Wiedergabe liegt bei einer zweiten, unsichtbaren Instanz). Mit HUMANIZE und alter Version als Ersatz.
+        bool renderHarmony (const std::vector<juce::ARAPlaybackRegion*>* regions, double t0, double sr, int n,
+                            float* hl, float* hr, const Mix& mix) noexcept;
         std::vector<juce::ARAPlaybackRegion*> allRegions();
 
     protected:

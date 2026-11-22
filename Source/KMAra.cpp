@@ -27,12 +27,12 @@ void Request::computeHashes()
         auto& j = slot[(size_t) s];
         if (! j.on) { j.hash = 0; continue; }
         juce::String k;
-        k << "KMH3|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
+        k << "KMH4|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
           << "|" << contentFile.getFullPathName() << "|" << juce::String ((juce::int64) contentFile.getSize())
           << "|m" << mode;
         if (mode == modeKey) k << "|k" << keyTonic << (keyMinor ? "m" : "M") << "|i" << j.interval;
         else k << "|o" << j.octave;
-        k << "|ph" << juce::roundToInt (pitchHum * 100.0f) << "|th" << juce::roundToInt (timeHum * 100.0f) << "|s" << s;
+        k << "|fe" << juce::roundToInt (feeling * 100.0f) << "|s" << s;
         j.hash = (uint64_t) k.hashCode64();
         if (j.hash == 0) j.hash = 1;
     }
@@ -110,9 +110,7 @@ void Renderer::prepareToPlay (double sampleRate, int maximumSamplesPerBlock, int
 bool Renderer::processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProcessor::Realtime,
                              const juce::AudioPlayHead::PositionInfo& positionInfo) noexcept
 {
-    const int n = buffer.getNumSamples();
     buffer.clear();
-    const int hn = juce::jmin (n, harm.getNumSamples());
     harm.clear();
     const auto timeInSamples = positionInfo.getTimeInSamples().orFallback (0);
     const bool isPlaying = positionInfo.getIsPlaying();
@@ -123,30 +121,21 @@ bool Renderer::processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProces
     if (! lk.isLocked()) return true;
     const double t0 = (double) timeInSamples / sr;
     for (auto* region : getPlaybackRegions())
-        Document::mixRegion (region, t0, sr, n, &buffer, harm.getWritePointer (0), harm.getWritePointer (1), hn, mix);
+        Document::mixLead (region, t0, sr, buffer);
     return true;
 }
 
-void Document::mixRegion (juce::ARAPlaybackRegion* region, double t0, double sr, int n,
-                          juce::AudioBuffer<float>* lead, float* hl, float* hr, int hn, const Mix& mix) noexcept
+void Document::mixLead (juce::ARAPlaybackRegion* region, double t0, double sr, juce::AudioBuffer<float>& lead) noexcept
 {
     auto* src = region->getAudioModification()->getAudioSource<AudioSource>();
     if (src == nullptr) return;
     auto& sd = *src->data;
     if (sd.state.load() != 2 || sd.n < 2) return;
+    const int n = lead.getNumSamples(), numCh = lead.getNumChannels();
     const double ps = region->getStartInPlaybackTime(), pe = ps + region->getDurationInPlaybackTime();
     const double ms = region->getStartInAudioModificationTime();
     const int k0 = juce::jlimit (0, n, (int) std::ceil ((ps - t0) * sr));
     const int k1 = juce::jlimit (0, n, (int) std::ceil ((pe - t0) * sr));
-    if (k0 >= k1) return;
-    std::array<VoiceCache*, km::harmony::kSlots> vc {};
-    bool anyVoice = false;
-    if (mix.harmonies && hl != nullptr)
-        for (int s = 0; s < km::harmony::kSlots; ++s)
-            if (mix.hash[(size_t) s] != 0 && (mix.gl[(size_t) s] != 0.0f || mix.gr[(size_t) s] != 0.0f))
-                { vc[(size_t) s] = sd.findRealtime (mix.hash[(size_t) s]); anyVoice = anyVoice || vc[(size_t) s] != nullptr; }
-    if (! anyVoice && lead == nullptr) return;
-    const int numCh = lead != nullptr ? lead->getNumChannels() : 0;
     for (int k = k0; k < k1; ++k)
     {
         const double pos = ((t0 + k / sr) - ps + ms) * sd.sr;
@@ -156,32 +145,75 @@ void Document::mixRegion (juce::ARAPlaybackRegion* region, double t0, double sr,
         for (int c = 0; c < numCh; ++c)
         {
             const auto& a = sd.audio[(size_t) juce::jmin (c, sd.numCh - 1)];
-            lead->getWritePointer (c)[k] += a[(size_t) i] + fr * (a[(size_t) i + 1] - a[(size_t) i]);
-        }
-        if (anyVoice && k < hn)
-        {
-            float l = 0, r = 0;
-            for (int s = 0; s < km::harmony::kSlots; ++s)
-            {
-                auto* v = vc[(size_t) s];
-                if (v == nullptr || i + 1 >= v->valid.load (std::memory_order_relaxed)) continue;
-                const float x = v->data[(size_t) i] + fr * (v->data[(size_t) i + 1] - v->data[(size_t) i]);
-                l += x * mix.gl[(size_t) s]; r += x * mix.gr[(size_t) s];
-            }
-            hl[k] += l; hr[k] += r;
+            lead.getWritePointer (c)[k] += a[(size_t) i] + fr * (a[(size_t) i + 1] - a[(size_t) i]);
         }
     }
 }
 
-bool Document::renderTimeline (double t0, double sr, int n, float* hl, float* hr, const Mix& mix) noexcept
+bool Document::renderHarmony (const std::vector<juce::ARAPlaybackRegion*>* regions, double t0, double sr, int n,
+                              float* hl, float* hr, const Mix& mix) noexcept
 {
     const juce::ScopedTryReadLock lk (modelLock);
     if (! lk.isLocked()) return false;
-    auto* d = getDocument();
-    if (d == nullptr) return false;
-    for (auto* seq : d->getRegionSequences())
-        for (auto* region : seq->getPlaybackRegions())
-            mixRegion (region, t0, sr, n, nullptr, hl, hr, n, mix);
+    // Regionen dieses Blocks sammeln (ohne Speicher anzufordern)
+    struct Reg { SourceData* sd; double ps, pe, ms; std::array<VoiceCache*, km::harmony::kSlots> cur, old; };
+    std::array<Reg, 32> regs; int nr = 0;
+    auto addRegion = [&] (juce::ARAPlaybackRegion* region)
+    {
+        if (nr >= (int) regs.size()) return;
+        auto* src = region->getAudioModification()->getAudioSource<AudioSource>();
+        if (src == nullptr) return;
+        auto& sd = *src->data;
+        if (sd.state.load() != 2 || sd.n < 2) return;
+        Reg r; r.sd = &sd;
+        r.ps = region->getStartInPlaybackTime(); r.pe = r.ps + region->getDurationInPlaybackTime(); r.ms = region->getStartInAudioModificationTime();
+        if (r.pe < t0 - 0.2 || r.ps > t0 + n / sr + 0.2) return;           // spielt in diesem Block nicht
+        for (int s = 0; s < km::harmony::kSlots; ++s)
+        {
+            r.cur[(size_t) s] = mix.hash[(size_t) s] != 0 ? sd.findRealtime (mix.hash[(size_t) s]) : nullptr;
+            r.old[(size_t) s] = mix.fallback[(size_t) s] != 0 ? sd.findRealtime (mix.fallback[(size_t) s]) : nullptr;
+        }
+        regs[(size_t) nr++] = r;
+    };
+    if (regions != nullptr) { for (auto* region : *regions) addRegion (region); }
+    else if (auto* d = getDocument()) { for (auto* seq : d->getRegionSequences()) for (auto* region : seq->getPlaybackRegions()) addRegion (region); }
+
+    for (int k = 0; k < n; ++k)
+    {
+        const double t = t0 + k / sr;
+        float l = 0, r = 0;
+        for (int s = 0; s < km::harmony::kSlots; ++s)
+        {
+            const float gl = mix.gl[(size_t) s], gr = mix.gr[(size_t) s];
+            if ((gl == 0.0f && gr == 0.0f) || (mix.hash[(size_t) s] == 0 && mix.fallback[(size_t) s] == 0)) continue;
+            auto& hum = mix.readers[s];
+            float& xw = mix.xfade[s];
+            // HUMANIZE: Leseversatz dieser Stimme (in Abspiel-Samples)
+            const double off = hum.next (mix.humanize, sr, std::abs (hum.lastValue));
+            float v = 0.0f; bool haveNew = false;
+            float vNew = 0.0f, vOld = 0.0f; bool anyOld = false;
+            for (int ri = 0; ri < nr; ++ri)
+            {
+                const auto& rg = regs[(size_t) ri];
+                if (t < rg.ps || t >= rg.pe) continue;
+                const double pos = (t - rg.ps + rg.ms) * rg.sd->sr + off * rg.sd->sr / sr;
+                const long long i = (long long) std::floor (pos);
+                if (i < 0 || i + 1 >= rg.sd->n) continue;
+                const float fr = (float) (pos - (double) i);
+                if (auto* c = rg.cur[(size_t) s]; c != nullptr && i + 1 < c->valid.load (std::memory_order_relaxed))
+                    { vNew += c->data[(size_t) i] + fr * (c->data[(size_t) i + 1] - c->data[(size_t) i]); haveNew = true; }
+                if (auto* c = rg.old[(size_t) s]; c != nullptr && i + 1 < c->valid.load (std::memory_order_relaxed))
+                    { vOld += c->data[(size_t) i] + fr * (c->data[(size_t) i + 1] - c->data[(size_t) i]); anyOld = true; }
+            }
+            // weich von der alten auf die neue Berechnung wechseln, sobald die neue an dieser Stelle fertig ist
+            const float target = haveNew || ! anyOld ? 1.0f : 0.0f;
+            xw += (target - xw) * 0.002f;
+            v = vNew * xw + vOld * (1.0f - xw);
+            hum.lastValue = v;
+            l += v * gl; r += v * gr;
+        }
+        hl[k] = l; hr[k] = r;
+    }
     return true;
 }
 
@@ -286,6 +318,7 @@ bool Document::isWanted (const SourceData* sd, uint64_t hash)
         for (auto& s : kv.second.sources) hasSource = hasSource || s.get() == sd;
         if (! hasSource) continue;
         for (auto& j : kv.second.req.slot) if (j.on && j.hash == hash) return true;
+        for (auto k : kv.second.req.keep) if (k != 0 && k == hash) return true;
     }
     return false;
 }
@@ -340,7 +373,12 @@ void Document::collectGarbage()
             const juce::SpinLock::ScopedLockType sl (sd->lock);
             list = sd->caches;
         }
-        for (auto& c : list) if (c->done && ! isWanted (sd.get(), c->hash)) drop.push_back (c);
+        for (auto& c : list)
+        {
+            if (isWanted (sd.get(), c->hash)) { c->unwantedSince = 0; continue; }
+            if (c->unwantedSince <= 0) c->unwantedSince = now;
+            else if (now - c->unwantedSince > 180.0) drop.push_back (c);    // 3 Minuten aufheben: schnelles Wieder-Einschalten
+        }
         for (auto& c : drop)
         {
             const juce::SpinLock::ScopedLockType sl (sd->lock);
@@ -366,16 +404,23 @@ bool Document::doOneJob()
             auto& sd = *sdp;
             if (sd.dead || sd.state.load() != 2) continue;
             std::vector<int> missing;
+            std::array<std::shared_ptr<VoiceCache>, km::harmony::kSlots> existing {};
             for (int s = 0; s < km::harmony::kSlots; ++s)
             {
                 const auto& j = req.slot[(size_t) s];
-                if (! j.on || sd.find (j.hash) != nullptr) continue;
-                if (auto c = readCache (sd, j.hash))             // schon mal berechnet?
+                if (! j.on) continue;
+                auto c = sd.find (j.hash);
+                if (c != nullptr && c->done) continue;
+                if (c == nullptr)
                 {
-                    const juce::SpinLock::ScopedLockType sl (sd.lock);
-                    sd.caches.push_back (c);
-                    continue;
+                    if (auto dc = readCache (sd, j.hash))           // schon mal berechnet?
+                    {
+                        const juce::SpinLock::ScopedLockType sl (sd.lock);
+                        sd.caches.push_back (dc);
+                        continue;
+                    }
                 }
+                existing[(size_t) s] = c;                           // angefangene Berechnung wird fortgesetzt
                 missing.push_back (s);
             }
             if (missing.empty()) continue;
@@ -411,16 +456,21 @@ bool Document::doOneJob()
             std::array<std::shared_ptr<VoiceCache>, km::harmony::kSlots> caches {};
             for (int s : missing)
             {
-                auto c = std::make_shared<VoiceCache>();
-                c->hash = req.slot[(size_t) s].hash;
-                c->data.assign ((size_t) sd.n, 0.0f);
+                auto c = existing[(size_t) s];
+                if (c == nullptr)
+                {
+                    c = std::make_shared<VoiceCache>();
+                    c->hash = req.slot[(size_t) s].hash;
+                    c->data.assign ((size_t) sd.n, 0.0f);
+                    const juce::SpinLock::ScopedLockType sl (sd.lock);
+                    sd.caches.push_back (c);
+                }
+                else job.writeFrom[(size_t) s] = std::max (0LL, c->valid.load() - (long long) (0.05 * sd.sr));
                 caches[(size_t) s] = c;
                 job.out[(size_t) s] = c->data.data();
-                const juce::SpinLock::ScopedLockType sl (sd.lock);
-                sd.caches.push_back (c);
             }
             job.params.mode = req.mode; job.params.keyTonic = req.keyTonic; job.params.keyMinor = req.keyMinor;
-            job.params.pitchHum = req.pitchHum; job.params.timeHum = req.timeHum;
+            job.params.feeling = req.feeling; job.params.humanize = 0.0f;
             for (int s : missing)
             {
                 auto& ps = job.params.slot[(size_t) s];
@@ -431,7 +481,7 @@ bool Document::doOneJob()
             job.cancel = &cancel;
             job.progress = [&] (long long valid)
             {
-                for (int s : missing) caches[(size_t) s]->valid = valid;
+                for (int s : missing) caches[(size_t) s]->valid = std::max (caches[(size_t) s]->valid.load(), valid);
                 {
                     const juce::ScopedLock sl (jobLock);
                     current.phase = Status::computing;
@@ -456,16 +506,7 @@ bool Document::doOneJob()
                 const double work = (double) sd.n / sd.sr * (double) missing.size();
                 if (el > 0.1) throughput = throughput <= 0 ? work / el : 0.6 * throughput + 0.4 * work / el;
             }
-            else
-            {
-                const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-                const juce::SpinLock::ScopedLockType sl (sd.lock);
-                for (int s : missing)
-                {
-                    sd.caches.erase (std::remove (sd.caches.begin(), sd.caches.end(), caches[(size_t) s]), sd.caches.end());
-                    graveyard.push_back ({ caches[(size_t) s], now });
-                }
-            }
+            // abgebrochen: das bisher Berechnete bleibt erhalten und wird später fortgesetzt
             {
                 const juce::ScopedLock sl (jobLock);
                 current = Current();
@@ -604,7 +645,7 @@ Status Document::makeStatus (const Request& req, const std::vector<juce::ARAPlay
     {
         st.phase = Status::ready;
         st.activity = juce::String::fromUTF8 ("✓ Alles berechnet – Harmonien bereit");
-        st.detail = juce::String::fromUTF8 ("Lautstärke und Stereoposition wirken sofort. Tonart, Intervall, Oktave oder Humanize ändern = neu berechnen.");
+        st.detail = juce::String::fromUTF8 ("Lautstärke, Stereoposition, Solo und HUMANIZE wirken sofort. Tonart, Intervall, Oktave oder FEELING = neu berechnen.");
     }
     else if (err.isNotEmpty())
     {

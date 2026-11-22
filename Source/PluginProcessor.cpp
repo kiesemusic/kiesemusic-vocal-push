@@ -45,6 +45,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
     rescanHarmony();
     kmara::log (String ("Instanz ") + String::toHexString ((pointer_sized_int) this) + String (" gestartet in ") + PluginHostType().getHostDescription() + " · Format " + getWrapperTypeDescription (wrapperType)
                 + " · ARA eingebaut: " + (kmara::compiledWithAra() ? "ja" : "nein") + " · ARA-Anfragen bisher: " + String (kmara::diag().factory.load()));
+    for (int i = 0; i < km::harmony::kSlots; ++i) { araHum[(size_t) i].reset (9001u + (uint32_t) i); araXf[(size_t) i] = 1.0f; }
     araTimer = std::make_unique<AraTimer> (*this);
     araTimer->startTimerHz (5);
 }
@@ -83,8 +84,8 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     ch (pid::hKeyAcc, "Harmony Key Accidental", choices::hKeyAccs, 0);
     bl (pid::hKeyMinor, "Harmony Key Minor", false);
     fl (pid::hMaster, "Harmony Level", 0, 100, 80, pct);
-    fl (pid::hPitchHum, "Harmony Pitch Humanize", 0, 100, 35, pct);
-    fl (pid::hTimeHum, "Harmony Timing Humanize", 0, 100, 35, pct);
+    fl (pid::hFeeling, "Harmony Feeling", 0, 100, 50, pct);
+    fl (pid::hHumanize, "Harmony Humanize", 0, 100, 30, pct);
     for (int i = 0; i < km::harmony::kSlots; ++i)
     {
         const String n = "Voice " + String (i + 1) + " ";
@@ -290,6 +291,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         const bool wantHarm = get (pid::harmonyOn) > 0.5f && (em == km::harmony::modeKey || em == km::harmony::modeLead);
         kmara::Mix mix;
         mix.harmonies = wantHarm;
+        mix.humanize = get (pid::hHumanize) / 100.0f;
+        mix.readers = araHum.data(); mix.xfade = araXf.data();
         const float master = get (pid::hMaster) / 100.0f;
         bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -300,32 +303,18 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             const float g = (h != 0 && audible && get (pid::hOn (i)) > 0.5f) ? lv * lv * 1.6f * master : 0.0f;
             const double ang = (get (pid::hPan (i)) / 100.0 * 0.5 + 0.5) * MathConstants<double>::halfPi;
             mix.hash[(size_t) i] = h;
+            mix.fallback[(size_t) i] = araFallback[(size_t) i].load();
             mix.gl[(size_t) i] = (float) (g * std::cos (ang) * 1.4142);
             mix.gr[(size_t) i] = (float) (g * std::sin (ang) * 1.4142);
         }
-        if (auto* r = getPlaybackRenderer<kmara::Renderer>())
+        auto* r = getPlaybackRenderer<kmara::Renderer>();
+        if (r != nullptr)
         {
-            if (! isEditorView())
-            {
-                // Reaper Track-FX: diese (unsichtbare) Instanz spielt nur die Aufnahme ab – bearbeitet wird in der sichtbaren Instanz
-                r->mix.harmonies = false;
-                processBlockForARA (buffer, isRealtime(), getPlayHead());
-                ++araBlocks;
-                return;
-            }
-            r->mix = mix;
-            processBlockForARA (buffer, isRealtime(), getPlayHead());
+            processBlockForARA (buffer, isRealtime(), getPlayHead());     // Aufnahme aus dem Projekt
             ++araBlocks;
-            if (wantHarm && r->harm.getNumSamples() >= buffer.getNumSamples())
-            {
-                araHarm = true;
-                araHL = r->harm.getReadPointer (0); araHR = r->harm.getReadPointer (1);
-            }
+            if (! isEditorView()) return;   // Reaper Track-FX: diese unsichtbare Instanz spielt nur die Aufnahme ab
         }
-        else if (wantHarm)
-        {
-            // Sichtbare Instanz ohne Wiedergabe-Rolle (Reaper Track-FX): Aufnahme kommt als normales Audio herein,
-            // die fertigen Harmonien holen wir passend zur Song-Position aus dem ARA-Dokument
+        if (wantHarm)
             if (auto* doc = araDocument())
             {
                 const int nn = buffer.getNumSamples();
@@ -333,13 +322,15 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
                 araLocal.clear();
                 bool isPlaying = false; long long tis = 0;
                 if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) { isPlaying = pos->getIsPlaying(); tis = pos->getTimeInSamples().orFallback (0); }
-                if (isPlaying) doc->renderTimeline ((double) tis / getSampleRate(), getSampleRate(), nn, araLocal.getWritePointer (0), araLocal.getWritePointer (1), mix);
-                araPlayhead = isPlaying ? (double) tis / getSampleRate() : -1.0;
+                if (isPlaying)
+                {
+                    const auto* regs = r != nullptr ? &r->getPlaybackRegions() : nullptr;
+                    doc->renderHarmony (regs, (double) tis / getSampleRate(), getSampleRate(), nn, araLocal.getWritePointer (0), araLocal.getWritePointer (1), mix);
+                }
+                if (r == nullptr) { araPlayhead = isPlaying ? (double) tis / getSampleRate() : -1.0; ++araBlocks; }
                 araHarm = true;
                 araHL = araLocal.getReadPointer (0); araHR = araLocal.getReadPointer (1);
-                ++araBlocks;
             }
-        }
     }
    #endif
 
@@ -401,7 +392,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hp.enabled = get (pid::harmonyOn) > 0.5f && ! araHarm;    // im ARA-Modus kommen TONART/OKTAVE aus der Hintergrundberechnung
         hp.mode = engineMode ((int) get (pid::hMode));
         hp.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hp.keyMinor = get (pid::hKeyMinor) > 0.5f;
-        hp.master = get (pid::hMaster) / 100.0f; hp.pitchHum = get (pid::hPitchHum) / 100.0f; hp.timeHum = get (pid::hTimeHum) / 100.0f;
+        hp.master = get (pid::hMaster) / 100.0f; hp.feeling = get (pid::hFeeling) / 100.0f; hp.humanize = get (pid::hHumanize) / 100.0f;
         const uint32_t mask = slotMask.load();
         bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -699,7 +690,7 @@ void KMVocalPushProcessor::updateAra()
     const bool modeOk = em == km::harmony::modeKey || em == km::harmony::modeLead;
     req.mode = em;
     req.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); req.keyMinor = get (pid::hKeyMinor) > 0.5f;
-    req.pitchHum = get (pid::hPitchHum) / 100.0f; req.timeHum = get (pid::hTimeHum) / 100.0f;
+    req.feeling = get (pid::hFeeling) / 100.0f;
     {
         const ScopedLock sl (harmonyLock);
         req.contentFile = contentFile;
@@ -707,14 +698,39 @@ void KMVocalPushProcessor::updateAra()
         {
             auto& j = req.slot[(size_t) i];
             const String nm = i < slotNames.size() ? slotNames[i] : String();
-            j.on = harmOn && modeOk && nm.isNotEmpty() && get (pid::hOn (i)) > 0.5f && i < (int) slotFiles.size();
+            // berechnet wird jede eingeschaltete Stimme – auch wenn HARMONY gerade aus ist (dann geht es beim Einschalten sofort weiter)
+            j.on = modeOk && nm.isNotEmpty() && get (pid::hOn (i)) > 0.5f && i < (int) slotFiles.size();
             j.name = nm;
             if (i < (int) slotFiles.size()) j.voiceFile = slotFiles[(size_t) i];
             j.octave = (int) get (pid::hOct (i)) - 1; j.interval = (int) get (pid::hInt (i));
         }
     }
     req.computeHashes();
-    for (int i = 0; i < km::harmony::kSlots; ++i) araHash[(size_t) i] = req.slot[(size_t) i].hash;
+    {
+        // Neuberechnung erst, wenn die Einstellungen 0,8 s ruhen (z. B. FEELING-Fader losgelassen)
+        const double now = Time::getMillisecondCounterHiRes() * 0.001;
+        std::array<uint64_t, km::harmony::kSlots> h {};
+        for (int i = 0; i < km::harmony::kSlots; ++i) h[(size_t) i] = req.slot[(size_t) i].hash;
+        if (h != araPendingHash) { araPendingHash = h; araPendingSince = now; }
+        const bool onlyOnOff = [&] { for (int i = 0; i < km::harmony::kSlots; ++i) if (h[(size_t) i] != 0 && araSentHash[(size_t) i] != 0 && h[(size_t) i] != araSentHash[(size_t) i]) return false; return true; }();
+        if (h != araSentHash && (onlyOnOff || now - araPendingSince > 0.8))
+        {
+            for (int i = 0; i < km::harmony::kSlots; ++i)
+            {
+                // alte, fertige Version spielt weiter, bis die neue an der jeweiligen Stelle fertig ist
+                if (h[(size_t) i] != araSentHash[(size_t) i] && h[(size_t) i] != 0 && araGoodHash[(size_t) i] != 0 && araGoodHash[(size_t) i] != h[(size_t) i])
+                    araFallback[(size_t) i] = araGoodHash[(size_t) i];
+            }
+            araSentHash = h;
+        }
+        for (int i = 0; i < km::harmony::kSlots; ++i)
+        {
+            req.slot[(size_t) i].hash = araSentHash[(size_t) i];
+            req.slot[(size_t) i].on = req.slot[(size_t) i].on && araSentHash[(size_t) i] != 0;
+            req.keep[(size_t) i] = araFallback[(size_t) i].load();
+            araHash[(size_t) i] = araSentHash[(size_t) i];
+        }
+    }
 
     std::vector<juce::ARAPlaybackRegion*> regions;
     if (r != nullptr) regions.assign (r->getPlaybackRegions().begin(), r->getPlaybackRegions().end());
@@ -726,6 +742,13 @@ void KMVocalPushProcessor::updateAra()
     doc->setRequest (this, req, sources);
     const double phs = r != nullptr ? r->playheadSeconds.load() : araPlayhead.load();
     auto st = doc->makeStatus (req, regions, phs, r != nullptr ? r->playing.load() : phs >= 0.0);
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+        if (req.slot[(size_t) i].on && st.slotDone[(size_t) i] >= 0.999f)
+        {   // neue Version komplett fertig -> merken, alte freigeben
+            araGoodHash[(size_t) i] = req.slot[(size_t) i].hash;
+            araFallback[(size_t) i] = 0;
+        }
+    if (araPendingHash != araSentHash) { st.detail = String::fromUTF8 ("Einstellung geändert – Neuberechnung startet, sobald der Regler losgelassen ist. Bis dahin spielt die bisherige Version."); }
     if (! harmOn)
     {
         st.phase = kmara::Status::noVoices;

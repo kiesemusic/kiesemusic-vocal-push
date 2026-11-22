@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v11.2 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v12 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1652,11 +1652,11 @@ void VoiceTile::mouseUp (const MouseEvent& e)
 //------------------------------------------------------------------------------
 HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     : proc (p), modeSel (p.apvts, pid::hMode, choices::hModes), master (p.apvts, pid::hMaster, "HARMONY LEVEL"),
-      pitchHum (p.apvts, pid::hPitchHum, "PITCH HUMANIZE"), timeHum (p.apvts, pid::hTimeHum, "TIMING HUMANIZE"), stage (p),
+      feeling (p.apvts, pid::hFeeling, "FEELING"), humanize (p.apvts, pid::hHumanize, "HUMANIZE"), stage (p),
       leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn)
 {
     modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nOKTAVE: jede Stimme singt die Lead in der gewählten Oktave\nBEAT (AUDIO): Beat in den Sidechain – Terz/Quinte/Oktave passend zur erkannten Tonart\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
-    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &pitchHum, &timeHum, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &feeling, &humanize, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER"));
     gpuBtn.setTooltip (String::fromUTF8 ("Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));
     cpuBtn.setTooltip (String::fromUTF8 ("Mit dem Prozessor rechnen (besser bei schwacher eingebauter Laptop-Grafik). Wird für diesen Rechner gemerkt."));
@@ -1665,8 +1665,8 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     addAndMakeVisible (gpuBtn); addAndMakeVisible (cpuBtn);
     folderBtn.onClick = [this] { chooseFolder(); };
     master.setTooltip (String::fromUTF8 ("Gesamtlautstärke aller Harmonie-Stimmen"));
-    pitchHum.setTooltip (String::fromUTF8 ("Wie menschlich die Tonhöhe ist: mehr = leicht wandernde Intonation pro Stimme, Schleifer der Lead werden abgeschwächt übernommen"));
-    timeHum.setTooltip (String::fromUTF8 ("Wie menschlich das Timing ist: mehr = jede Stimme setzt pro Phrase etwas anders ein (wechselt immer wieder)"));
+    feeling.setTooltip (String::fromUTF8 ("FEELING: wie weich die Harmonien zwischen den Tönen gleiten – links präzise, Mitte natürlich, rechts sehr gefühlvoll. Ändern = Stimmen werden neu berechnet (die bisherige Version spielt so lange weiter)."));
+    humanize.setTooltip (String::fromUTF8 ("HUMANIZE: macht den Chor menschlich unperfekt – jede Stimme mal leicht zu hoch/zu tief und mal etwas zu früh/zu spät, immer wieder wechselnd und bei jeder Stimme anders. 0 = exakt. Wirkt sofort, ohne Neuberechnung."));
     for (int i = 0; i < km::harmony::kSlots; ++i)
     {
         auto* t = tiles.add (new VoiceTile (p, i));
@@ -1836,7 +1836,7 @@ void HarmonyPage::resized()
     }
     auto fr = Rectangle<int> (leftCard.getX() + 10, modeScreen.getBottom() + 12, leftCard.getWidth() - 20, leftCard.getBottom() - modeScreen.getBottom() - 22);
     const int fw = fr.getWidth() / 3;
-    master.setBounds (fr.removeFromLeft (fw)); pitchHum.setBounds (fr.removeFromLeft (fw)); timeHum.setBounds (fr);
+    master.setBounds (fr.removeFromLeft (fw)); feeling.setBounds (fr.removeFromLeft (fw)); humanize.setBounds (fr);
     {
         auto sa = stageCard.reduced (12).withTrimmedTop (26);
         araStrip.setBounds (sa.removeFromBottom (54));

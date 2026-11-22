@@ -95,3 +95,6 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
 - Fertige Berechnungen werden zwischengespeichert (`%APPDATA%/KieseMusic/HarmonyCache`, max. 6 GB).
 - Statuszeile unter der Bühne: Modus (ARA/ECHTZEIT), was gerade passiert, Prozent, Restzeit, Zeitleiste der Aufnahmen.
 - BEAT/MIDI laufen auch im ARA-Modus live (brauchen das Live-Signal).
+- v12: FEELING (Weichheit der Tonwechsel beim Erzeugen, Mitte = natürlich) und HUMANIZE (nachträglich, ohne Neuberechnung:
+  bis ±50 Cent gleitend + Timing-Versatz in Pausen, jede Stimme eigener Turnus). ARA: Berechnung läuft auch bei HARMONY aus weiter,
+  angefangene Berechnungen werden fortgesetzt, die alte Version spielt weiter bis die neue fertig ist, Neuberechnung erst nach Loslassen.

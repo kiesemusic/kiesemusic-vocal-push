@@ -23,7 +23,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hPitchHum = "hPitchHum", hTimeHum = "hTimeHum";
+        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
@@ -194,7 +194,12 @@ private:
     std::unique_ptr<AraTimer> araTimer;
     mutable juce::CriticalSection araLock;
     kmara::Status araStatus;
-    std::array<std::atomic<uint64_t>, km::harmony::kSlots> araHash {};
+    std::array<std::atomic<uint64_t>, km::harmony::kSlots> araHash {}, araFallback {};
+    std::array<km::HumanizeReader, km::harmony::kSlots> araHum {};     // HUMANIZE pro Stimme (nachträglich)
+    std::array<float, km::harmony::kSlots> araXf {};                    // Überblendung alte -> neue Berechnung
+    // Neuberechnung erst, wenn die Einstellungen kurz ruhen (Fader losgelassen)
+    std::array<uint64_t, km::harmony::kSlots> araPendingHash {}, araSentHash {}, araGoodHash {};
+    double araPendingSince = 0;
     juce::AudioBuffer<float> araRing, araAligned, araLocal;
     std::atomic<double> araPlayhead { -1.0 };
     int araRingPos = 0, araLogTick = 0;

@@ -11,7 +11,7 @@ double dft(const std::vector<float>& x, size_t a, size_t n, double f, double fs)
 int main(){
   double fs=44100; HarmonyEngine e; e.loadContent=[]{return std::make_shared<StubCV>();}; e.loadVoice=[](int){return std::make_shared<StubVoice>();};
   e.prepare(fs,512);
-  HarmonyEngine::Params p; p.enabled=true; p.pitchHum=0; p.timeHum=0; p.slot[0].on=true; p.slot[0].octave=1; p.slot[0].pan=0; p.female[0]=true;
+  HarmonyEngine::Params p; p.enabled=true; p.feeling=0; p.humanize=0; p.slot[0].on=true; p.slot[0].octave=1; p.slot[0].pan=0; p.female[0]=true;
   p.slot[1].on=true; p.slot[1].octave=-1; p.slot[1].pan=0;
   e.setParams(p);
   const int N=(int)(8*fs), B=512; std::vector<float> L(N),R(N),HL(N),HR(N),sc(B,0.f);
