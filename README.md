@@ -20,6 +20,11 @@ Tonhöhenerkennung v8: volle Auflösung, Oktav- und Unteroktav-Prüfung, Entsche
 
 Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 53 ms verzögert, damit alles exakt aufeinander liegt. Reverse Hall verzögert um seine Länge. Die DAW gleicht beides automatisch aus. Steht alles auf 0, entsteht keine Zusatzlatenz.
 
+## Seite HARMONIC FX (v16, zum Testen)
+- **HARMONIC DELAY**: Wiederholungen singen Harmonien passend zum Akkord – links/rechts mit eigenem Notenwert und eigener Stimme, FEST oder RANDOM (1–2 Oktaven), ORBIT kreist um den Kopf.
+- **CHORD REVERB**: der Hall singt den Akkord (Dreiklang oder Terz über der Melodie) und gleitet rechtzeitig in den nächsten Akkord – SMOOTH / EPIC / FLOATING, FUTURE, ORBIT.
+- Einschalten über die Power-Knöpfe oder "ARA EXTENDED" in Delay/Hall der Vocal Chain. Akkorde am besten vom "Vocal Push Chord Detector".
+
 ## Und dann wäre da noch …
 eine Faust. Man sollte sie nicht dreimal anklicken.
 

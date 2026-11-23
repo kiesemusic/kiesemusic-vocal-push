@@ -10,6 +10,7 @@
 #include "KMDynamics.h"
 #include "KMCompModes.h"
 #include "KMVelvet.h"
+#include "KMHarmonicFx.h"
 #include "KMColor.h"
 #include "KMCreative.h"
 
@@ -195,22 +196,25 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        creative.prepare (fs); delay.prepare (fs); reverb.prepare (fs); limiter.prepare (fs);
+        creative.prepare (fs); delay.prepare (fs); reverb.prepare (fs); limiter.prepare (fs); hfx.prepare (fs);
         for (auto& d : harmDelay) d.prepare ((int) (9.0 * fs));
         fadeStep = 1.0 / (0.02 * fs);
         outC = timeCoef (20.0, fs); outG = 1.0;
         reset();
     }
-    void reset() { creative.reset(); delay.reset(); reverb.reset(); limiter.reset(); dlyFade = revFade = 0; for (auto& d : harmDelay) d.reset(); }
+    void reset() { creative.reset(); delay.reset(); reverb.reset(); limiter.reset(); hfx.reset(); dlyFade = revFade = 0; for (auto& d : harmDelay) d.reset(); }
 
     // Latenz = Limiter + Creative-Lookahead (nur wenn Tonhöhen-Layer oder Reverse PRE aktiv)
     int latencySamples() const { return limiter.latencySamples() + creative.currentLookahead(); }
 
     void setParams (const ChainParams& p) { target = p; creative.setParams (p.creative); }
+    // HARMONIC FX (ARA EXTENDED): ersetzt Delay bzw. Hall durch die Harmonie-Versionen
+    void setHarmonicFx (const hfx::Context& c, const hfx::DelayParams& d, const hfx::ReverbParams& r) { hfxAny = d.on || r.on; hfxOn = hfxAny || hfxTail > 0; hfx.setBlock (c, d, r); }
+    const hfx::Meters& harmonicMeters() const { return hfx.meters(); }
 
     // hL/hR (optional): Harmonien, werden nach Creative (gleich verzögert) dazugemischt – vor Delay und Hall
     // muteLead: Leadstimme hier stumm (nur der Chor geht in Delay/Hall weiter)
-    void process (float* const* ch, int numCh, int n, ChainMeters& m, const float* hL = nullptr, const float* hR = nullptr, bool muteLead = false)
+    void process (float* const* ch, int numCh, int n, ChainMeters& m, const float* hL = nullptr, const float* hR = nullptr, bool muteLead = false, const float* sc = nullptr)
     {
         numCh = std::min (numCh, 2);
         const auto& p = target;
@@ -224,6 +228,7 @@ public:
             creative.process (l, r, numCh);
             leadGain += 0.0015 * ((muteLead ? 0.0 : 1.0) - leadGain);
             l *= leadGain; r *= leadGain;
+            const double leadMono = numCh > 1 ? 0.5 * (l + r) : l;     // nur die Hauptstimme für HARMONIC FX
             harmDelay[0].push (hL ? hL[i] : 0.0f); harmDelay[1].push (hR ? hR[i] : 0.0f);
             if (hL != nullptr || hasHarm)
             {
@@ -237,6 +242,7 @@ public:
             revFade = std::clamp (revFade + ((p.revOn && p.spaceOn && p.chainOn) ? fadeStep : -fadeStep), 0.0, 1.0);
             if (dlyFade > 0.0) delay.process (l, r, numCh, oL, oR, p.bpm, p.dlyDiv, p.dlyFb, p.dlyMix * dlyFade, p.dlyDuck, p.dlyWidth);
             if (revFade > 0.0) reverb.process (l, r, numCh, oL, oR, p.revMix * revFade, p.revDuck);
+            if (hfxOn && p.spaceOn && p.chainOn) { double hl = 0, hr = 0; hfx.process (leadMono, sc != nullptr ? sc[i] : 0.0, hl, hr); oL += hl; oR += numCh > 1 ? hr : 0.0; if (numCh < 2) oL += hr; }
 
             outG += outC * (dbToGain (p.outputDb) - outG);     // OUTPUT: Summe vor dem Limiter
             oL *= outG; oR *= outG;
@@ -254,6 +260,7 @@ public:
         m.creative = creative.meters();
         m.creative.pitchFinished = creative.takePitchFinished();
         hasHarm = hL != nullptr;
+        hfxTail = hfxAny ? (int) (7.0 * fs) : std::max (0, hfxTail - n);   // Ausklang nach dem Ausschalten
     }
 
 private:
@@ -261,6 +268,7 @@ private:
     ChainParams target;
     CreativeRack creative;
     TempoDelay delay; FdnReverb reverb; OutputLimiter limiter;
+    hfx::HarmonicFx hfx; bool hfxOn = false, hfxAny = false; int hfxTail = 0;
     std::array<DelayLine, 2> harmDelay;
     bool hasHarm = false;
     double leadGain = 1.0;

@@ -7,7 +7,11 @@
 // Parameter-IDs
 namespace pid
 {
-    inline const juce::String output = "output", push = "push", compType = "compType", hDoubler = "hDoubler", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
+    inline const juce::String output = "output", push = "push", compType = "compType", hDoubler = "hDoubler",
+        hxDlyExt = "hxDlyExt", hxRevExt = "hxRevExt", hxDlyMix = "hxDlyMix", hxDlyFb = "hxDlyFb", hxDlyDuck = "hxDlyDuck", hxDlyDivL = "hxDlyDivL", hxDlyDivR = "hxDlyDivR",
+        hxDlyMode = "hxDlyMode", hxDlyRoleL = "hxDlyRoleL", hxDlyRoleR = "hxDlyRoleR", hxDlyOct = "hxDlyOct", hxDlyOrbit = "hxDlyOrbit", hxDlyOrbitRate = "hxDlyOrbitRate",
+        hxRevMix = "hxRevMix", hxRevSize = "hxRevSize", hxRevDuck = "hxRevDuck", hxRevVoicing = "hxRevVoicing", hxRevChar = "hxRevChar", hxRevGlide = "hxRevGlide",
+        hxRevFuture = "hxRevFuture", hxRevOrbit = "hxRevOrbit", hxRevOrbitRate = "hxRevOrbitRate", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
         lift = "lift", tame = "tame", deess = "deess", deharsh = "deharsh", dereverb = "dereverb",
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
@@ -51,6 +55,12 @@ namespace choices
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
     inline const juce::StringArray hModes { "TONART", "CHORD DETECTOR", "MIDI" };
     inline const juce::StringArray compTypes { "PUSH", "OPTO", "VELVET" };
+    inline const juce::StringArray hxDivs { "1/2", "1/4.", "1/4", "1/4T", "1/8.", "1/8", "1/8T", "1/16" };
+    inline const juce::StringArray hxModes { "FEST", "RANDOM" };
+    inline const juce::StringArray hxRoles { "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -", "GRUNDTON" };
+    inline const juce::StringArray hxOcts { "1 OKTAVE", "2 OKTAVEN" };
+    inline const juce::StringArray hxVoicings { "DREIKLANG", "TERZ +" };
+    inline const juce::StringArray hxChars { "SMOOTH", "EPIC", "FLOATING" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };
@@ -152,6 +162,8 @@ public:
     static juce::String cleanVoiceName (const juce::String& raw);
     void migrateState (const juce::XmlElement& xml);
     bool chordDetectorLinked() const { return chordTl != nullptr && ! chordTl->empty(); }   // Message-Thread
+    std::shared_ptr<const kmchord::Timeline> chordTimeline() const { return chordTl; }      // Message-Thread
+    const km::hfx::Meters& harmonicFxMeters() const { return post.harmonicMeters(); }
     static juce::Array<juce::File> harmonyFolderCandidates();
     void rescanHarmony();
     void setHarmonyUseGpu (bool gpu);
@@ -211,6 +223,8 @@ private:
     void scanHarmonyFolder();
     void updateAra();                                           // Message-Thread, 5x pro Sekunde
     std::shared_ptr<const kmchord::Timeline> chordTl;           // Akkorde vom Chord Detector (BEAT über ARA)
+    std::shared_ptr<const kmchord::Timeline> chordTlAudio;      // dieselben, für den Audio-Thread (atomic_load/store)
+    juce::AudioBuffer<float> hfxSc;
     juce::int64 chordFileTime = -1; juce::uint32 chordPollMs = 0;
     std::atomic<bool> araBeatReady { false };
     bool araHarmEverOn = false;                                 // ARA rechnet erst, wenn HARMONY einmal eingeschaltet wurde

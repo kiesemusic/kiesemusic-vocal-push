@@ -120,7 +120,10 @@ private:
     kmui::Knob satAmt, lofiAmt, width;
     // SPACE
     kmui::PowerButton spacePower;
-    kmui::Toggle dlyOn, revOn;
+    kmui::Toggle dlyOn, revOn, dlyExt, revExt;     // ARA EXTENDED: Harmonie-Versionen (Reiter HARMONIC FX)
+public:
+    std::function<void()> onOpenHfx;
+private:
     kmui::VisualScreen dlyScreen { "" }, revScreen { "" };
     kmui::TileSelector dlyTypes, revTypes;
     kmui::Choice dlyDiv;
@@ -336,6 +339,38 @@ private:
     kmui::HFader amount;
 };
 
+//==============================================================================
+// HARMONIC FX: Harmonie-Delay und Akkord-Hall (ARA EXTENDED) mit Visualisierung
+class HarmonicFxPage : public juce::Component
+{
+public:
+    explicit HarmonicFxPage (KMVocalPushProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick (float phase);
+private:
+    void renderStatic (juce::Graphics&);
+    void drawChords (juce::Graphics&, juce::Rectangle<float>);
+    void drawDelay (juce::Graphics&, juce::Rectangle<float>);
+    void drawReverb (juce::Graphics&, juce::Rectangle<float>);
+    KMVocalPushProcessor& proc;
+    kmui::BackgroundCache cache;
+    juce::Rectangle<int> chordCard, dlyCard, revCard;
+    kmui::PowerButton dlyPower, revPower;
+    kmui::VisualScreen chordScreen { "" }, dlyScreen { "" }, revScreen { "" };
+    juce::ComboBox dlyDivL, dlyDivR, dlyRoleL, dlyRoleR;
+    std::unique_ptr<juce::ComboBoxParameterAttachment> attDivL, attDivR, attRoleL, attRoleR;
+    kmui::Segments dlyMode, dlyOct, revVoicing, revChar;
+    kmui::Toggle dlyOrbit, revOrbit, revFuture;
+    kmui::MiniSlider dlyMix, dlyFb, dlyDuck, dlyOrbitRate, revMix, revSize, revGlide, revDuck, revOrbitRate;
+    km::hfx::Meters m;
+    std::shared_ptr<const kmchord::Timeline> tl;
+    static constexpr int kHist = 300;
+    std::array<std::array<float, kHist>, km::hfx::kMaxRevVoices> revHist {};
+    std::array<float, kHist> leadHist {};
+    int histPos = 0; float ph = 0;
+};
+
 // Geheime Funktion: erscheint mittig über dem Plugin, Hintergrund unscharf (erst Sicherheitsabfrage, dann das Gadget)
 class SecretOverlay : public juce::Component
 {
@@ -414,7 +449,8 @@ private:
         ChainPage chain;
         CreativePage creative;
         HarmonyPage harmony;
-        juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" }, pageHarmony { "HARMONY" };
+        HarmonicFxPage hfxPage;
+        juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" }, pageHarmony { "HARMONY" }, pageHfx { "HARMONIC FX" };
         kmui::PowerButton chainBypass, creativeBypass, harmonyBypass;     // Modul-Bypass direkt im Seiten-Button
         FistButton fist;
         ThemeButton themeBtn;

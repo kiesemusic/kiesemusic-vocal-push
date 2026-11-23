@@ -173,6 +173,33 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::revMix,  "Reverb Mix", 0, 100, 53, pct);
     fl (pid::revDuck, "Reverb Ducking", 0, 100, 50, pct);
     fl (pid::hDoubler, "Harmony Doubler", 0, 100, 0, pct);
+    {   // HARMONIC FX
+        bl (pid::hxDlyExt, "ARA Extended Delay", false);
+        bl (pid::hxRevExt, "ARA Extended Reverb", false);
+        fl (pid::hxDlyMix, "Harmonic Delay Mix", 0, 100, 35, pct);
+        fl (pid::hxDlyFb, "Harmonic Delay Feedback", 0, 90, 50, pct);
+        fl (pid::hxDlyDuck, "Harmonic Delay Ducking", 0, 100, 40, pct);
+        ch (pid::hxDlyDivL, "Harmonic Delay Rate L", choices::hxDivs, 2);
+        ch (pid::hxDlyDivR, "Harmonic Delay Rate R", choices::hxDivs, 1);
+        ch (pid::hxDlyMode, "Harmonic Delay Mode", choices::hxModes, 0);
+        ch (pid::hxDlyRoleL, "Harmonic Delay Voice L", choices::hxRoles, 0);
+        ch (pid::hxDlyRoleR, "Harmonic Delay Voice R", choices::hxRoles, 3);
+        ch (pid::hxDlyOct, "Harmonic Delay Range", choices::hxOcts, 0);
+        bl (pid::hxDlyOrbit, "Harmonic Delay Orbit", false);
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxDlyOrbitRate, 1 }, "Harmonic Delay Orbit Speed", NormalisableRange<float> (0.03f, 1.0f, 0.01f, 0.5f), 0.2f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " Hz"; })));
+        fl (pid::hxRevMix, "Chord Reverb Mix", 0, 100, 40, pct);
+        fl (pid::hxRevSize, "Chord Reverb Size", 0, 100, 60, pct);
+        fl (pid::hxRevDuck, "Chord Reverb Ducking", 0, 100, 30, pct);
+        ch (pid::hxRevVoicing, "Chord Reverb Voicing", choices::hxVoicings, 0);
+        ch (pid::hxRevChar, "Chord Reverb Character", choices::hxChars, 0);
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevGlide, 1 }, "Chord Reverb Glide", NormalisableRange<float> (0.05f, 2.0f, 0.01f, 0.5f), 0.35f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
+        bl (pid::hxRevFuture, "Chord Reverb Future", false);
+        bl (pid::hxRevOrbit, "Chord Reverb Orbit", false);
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevOrbitRate, 1 }, "Chord Reverb Orbit Speed", NormalisableRange<float> (0.03f, 1.0f, 0.01f, 0.5f), 0.12f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " Hz"; })));
+    }
     // CREATIVE
     const char* cNames[] = { "Warm Octave", "Double Tracks", "Kinderchor", "Stadium Chant", "Monster Gang",
                              "Vinyl Ghost", "Rhythmic Gate", "Glide Reverb", "Reverse Hall" };
@@ -391,7 +418,10 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.dlyOn = get (pid::dlyOn) > 0.5f; p.dlyType = (int) get (pid::dlyType); p.dlyDiv = (int) get (pid::dlyDiv);
     p.dlyFb = get (pid::dlyFb) / 100.0f; p.dlyMix = get (pid::dlyMix) / 100.0f; p.dlyDuck = get (pid::dlyDuck) / 100.0f;
     p.dlyWidth = get (pid::dlyWidth) / 50.0f;
+    const bool dlyExt = get (pid::hxDlyExt) > 0.5f, revExt = get (pid::hxRevExt) > 0.5f;
+    p.dlyOn = p.dlyOn && ! dlyExt;      // ARA EXTENDED: Harmonie-Delay statt normalem Delay
     p.revOn = get (pid::revOn) > 0.5f; p.revType = (int) get (pid::revType); p.revSize = get (pid::revSize) / 100.0f;
+    p.revOn = p.revOn && ! revExt;
     p.revMix = get (pid::revMix) / 100.0f; p.revDuck = get (pid::revDuck) / 100.0f;
     for (int i = 0; i < km::cfCount; ++i) { p.creative.level[(size_t) i] = get (pid::creative[i] + "On") > 0.5f ? get (pid::creative[i]) / 100.0f : 0.0f; p.creative.solo[(size_t) i] = get (pid::creative[i] + "Solo") > 0.5f; }
     p.creative.reverseDiv = (int) get (pid::cRevDiv);
@@ -513,7 +543,45 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
 
     // POST (Creative, Space, Limiter) mit Basisrate; Harmonien kommen nach Creative, vor Delay/Hall dazu
     bool anySoloOn = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySoloOn = anySoloOn || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
-    post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters, hmL, hmR, (get (pid::hLeadMute) > 0.5f || anySoloOn) && get (pid::harmonyOn) > 0.5f);
+    {   // HARMONIC FX: Akkorde (ARA/Chord Detector, sonst live aus dem Sidechain, sonst Tonart) und Einstellungen
+        km::hfx::Context hc; km::hfx::DelayParams hd; km::hfx::ReverbParams hr;
+        hc.bpm = bpm;
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+            {
+                hc.playing = pos->getIsPlaying();
+                if (auto ts = pos->getTimeInSeconds()) hc.t0 = *ts; else hc.t0 = (double) pos->getTimeInSamples().orFallback (0) / baseRate;
+            }
+        if (auto tl = std::atomic_load (&chordTlAudio); tl != nullptr && hc.playing)
+        {
+            const auto& sg = tl->segs;
+            auto it = std::lower_bound (sg.begin(), sg.end(), hc.t0 - 4.0, [] (const kmchord::Segment& a, double t) { return a.end < t; });
+            for (; it != sg.end() && hc.nseg < (int) hc.segs.size() && it->start < hc.t0 + 30.0; ++it)
+                hc.segs[(size_t) hc.nseg++] = { it->start, it->end, it->chord };
+        }
+        hc.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hc.keyMinor = get (pid::hKeyMinor) > 0.5f;
+        hd.on = dlyExt;                      // ARA EXTENDED an = Harmonie-Delay statt normalem Delay
+        hd.mix = get (pid::hxDlyMix) / 100.0f; hd.fb = get (pid::hxDlyFb) / 100.0f; hd.duck = get (pid::hxDlyDuck) / 100.0f;
+        hd.divL = (int) get (pid::hxDlyDivL); hd.divR = (int) get (pid::hxDlyDivR); hd.mode = (int) get (pid::hxDlyMode);
+        hd.roleL = (int) get (pid::hxDlyRoleL); hd.roleR = (int) get (pid::hxDlyRoleR); hd.octaves = (int) get (pid::hxDlyOct) + 1;
+        hd.orbit = get (pid::hxDlyOrbit) > 0.5f; hd.orbitRate = get (pid::hxDlyOrbitRate);
+        hr.on = revExt;
+        hr.mix = get (pid::hxRevMix) / 100.0f; hr.size = get (pid::hxRevSize) / 100.0f; hr.duck = get (pid::hxRevDuck) / 100.0f;
+        hr.voicing = (int) get (pid::hxRevVoicing); hr.character = (int) get (pid::hxRevChar); hr.glide = get (pid::hxRevGlide);
+        hr.future = get (pid::hxRevFuture) > 0.5f; hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
+        post.setHarmonicFx (hc, hd, hr);
+    }
+    {
+        const float* scMono = nullptr;
+        if (hasSc && scBuf.getNumChannels() > 0)
+        {
+            hfxSc.setSize (1, nS, false, false, true);
+            auto* d = hfxSc.getWritePointer (0);
+            for (int i = 0; i < nS; ++i) d[i] = scBuf.getNumChannels() > 1 ? 0.5f * (scBuf.getSample (0, i) + scBuf.getSample (1, i)) : scBuf.getSample (0, i);
+            scMono = d;
+        }
+        post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters, hmL, hmR, (get (pid::hLeadMute) > 0.5f || anySoloOn) && get (pid::harmonyOn) > 0.5f, scMono);
+    }
 
     // Latenz geändert (Reverse Hall an/aus)? -> Host informieren (Message-Thread)
     const int pl = post.latencySamples();
@@ -747,6 +815,24 @@ kmara::Document* KMVocalPushProcessor::araDocument() const
 
 void KMVocalPushProcessor::updateAra()
 {
+    // Akkord-Folge vom Chord Detector (Datei) – höchstens 2x pro Sekunde nachsehen
+    {   // auch ohne ARA: HARMONIC FX nutzt die Akkorde ebenfalls
+        const auto now = Time::getMillisecondCounter();
+        if (now - chordPollMs > 500)
+        {
+            chordPollMs = now;
+            const auto lf = kmchord::linkFile();
+            const auto mt = lf.existsAsFile() ? lf.getLastModificationTime().toMilliseconds() : 0;
+            if (mt != chordFileTime)
+            {
+                chordFileTime = mt;
+                kmchord::Timeline t;
+                if (mt != 0 && kmchord::read (t)) chordTl = std::make_shared<const kmchord::Timeline> (std::move (t));
+                else chordTl.reset();
+                std::atomic_store (&chordTlAudio, chordTl);
+            }
+        }
+    }
    #if JucePlugin_Enable_ARA
     if (++araLogTick % 25 == 1)
     {
@@ -771,23 +857,6 @@ void KMVocalPushProcessor::updateAra()
     kmara::Request req;
     const int em = engineMode ((int) get (pid::hMode));
     const bool harmOn = get (pid::harmonyOn) > 0.5f;
-    // Akkord-Folge vom Chord Detector (Datei) – höchstens 2x pro Sekunde nachsehen
-    {
-        const auto now = Time::getMillisecondCounter();
-        if (now - chordPollMs > 500)
-        {
-            chordPollMs = now;
-            const auto lf = kmchord::linkFile();
-            const auto mt = lf.existsAsFile() ? lf.getLastModificationTime().toMilliseconds() : 0;
-            if (mt != chordFileTime)
-            {
-                chordFileTime = mt;
-                kmchord::Timeline t;
-                if (mt != 0 && kmchord::read (t)) chordTl = std::make_shared<const kmchord::Timeline> (std::move (t));
-                else chordTl.reset();
-            }
-        }
-    }
     const bool beatViaAra = em == km::harmony::modeBeat && chordTl != nullptr && ! chordTl->empty();
     araBeatReady = beatViaAra;
     if (harmOn) araHarmEverOn = true;
