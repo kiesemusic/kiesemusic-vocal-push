@@ -914,7 +914,21 @@ void KMVocalPushProcessor::scanHarmonyFolder()
         byName[n.toLowerCase()] = f;
         (isFemaleVoiceName (n) ? fem : mal).add (n);
     }
-    fem.sortNatural(); mal.sortNatural();
+    // Reihenfolge: nummerierte Stimmen zuerst (Female 1, 2, 3 …), danach benannte (z. B. Female Child) alphabetisch
+    auto voiceOrder = [] (StringArray& a)
+    {
+        std::vector<String> v (a.begin(), a.end());
+        auto num = [] (const String& s) { int i = s.length(); while (i > 0 && CharacterFunctions::isDigit (s[i - 1])) --i; return i < s.length() ? s.substring (i).getIntValue() : -1; };
+        std::stable_sort (v.begin(), v.end(), [&] (const String& x, const String& y)
+        {
+            const int nx = num (x), ny = num (y);
+            if ((nx >= 0) != (ny >= 0)) return nx >= 0;
+            if (nx >= 0 && nx != ny) return nx < ny;
+            return x.compareNatural (y) < 0;
+        });
+        a.clearQuick(); for (auto& s : v) a.add (s);
+    };
+    voiceOrder (fem); voiceOrder (mal);
     // Feste Reihen: oben (Plätze 0..4) alle Frauenstimmen, unten (5..9) alle Männerstimmen.
     // Bisherige Zuordnung bleibt, solange die Stimme in der richtigen Reihe sitzt (Einstellungen gültig).
     StringArray all; std::vector<File> filesBySlot ((size_t) km::harmony::kSlots);

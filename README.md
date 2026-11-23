@@ -120,3 +120,5 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
   Vocal Push berechnet BEAT damit jetzt auch über ARA im Hintergrund (kein Echtzeit-Druck). HARMONY startet ausgeschaltet
   (schnelleres Laden); im ARA-Modus wird erst gerechnet, wenn HARMONY einmal eingeschaltet wurde. Windows-Build nur noch VST3.
   Test: `tests/chord_offline_test.cpp` (Akkord-Erkennung offline + Harmonien folgen den Akkorden).
+- v14.1: Stimmen mit Namen statt Nummer werden unterstützt (z. B. female_child -> "Female Child", male_stadium -> "Male Stadium");
+  Reihenfolge: nummerierte Stimmen zuerst, danach benannte.
