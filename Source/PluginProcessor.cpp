@@ -42,7 +42,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
     harmony.loadContent = [this]() -> std::shared_ptr<km::ContentModel>
     {
         File cf; { const ScopedLock sl (harmonyLock); cf = contentFile; }
-        if (! cf.existsAsFile()) { const ScopedLock sl (harmonyLock); harmonyErr = "contentvec.onnx nicht gefunden"; return nullptr; }
+        if (! cf.existsAsFile()) { const ScopedLock sl (harmonyLock); harmonyErr = kmlang::tr ("contentvec.onnx not found", "contentvec.onnx nicht gefunden"); return nullptr; }
         String err; auto m = kmort::cachedContent (cf, err);
         if (! m) { const ScopedLock sl (harmonyLock); harmonyErr = err.isNotEmpty() ? err : String ("contentvec.onnx fehlt"); }
         else { const ScopedLock sl (harmonyLock); harmonyErr.clear(); }
@@ -175,18 +175,25 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::hDoubler, "Harmony Doubler", 0, 100, 0, pct);
     {   // HARMONIC FX
         bl (pid::hxDlyExt, "ARA Extended Delay", false);
+        auto hfreq = [&] (const String& id, const char* name, float lo, float hi, float def)
+        { L.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (lo, hi, 1.0f, 0.25f), def,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"; }))); };
+        hfreq (pid::hxDlyHp, "Harmonic Delay Low Cut", 20.0f, 2000.0f, 220.0f);
+        hfreq (pid::hxDlyLp, "Harmonic Delay High Cut", 1500.0f, 20000.0f, 7000.0f);
+        hfreq (pid::hxRevHp, "Chord Reverb Low Cut", 20.0f, 2000.0f, 180.0f);
+        hfreq (pid::hxRevLp, "Chord Reverb High Cut", 1500.0f, 20000.0f, 11000.0f);
         bl (pid::hxRevExt, "ARA Extended Reverb", false);
         fl (pid::hxDlyMix, "Harmonic Delay Mix", 0, 100, 35, pct);
         fl (pid::hxDlyFb, "Harmonic Delay Feedback", 0, 90, 50, pct);
         fl (pid::hxDlyDuck, "Harmonic Delay Ducking", 0, 100, 40, pct);
         ch (pid::hxDlyDivL, "Harmonic Delay Rate L", choices::hxDivs, 2);
         ch (pid::hxDlyDivR, "Harmonic Delay Rate R", choices::hxDivs, 1);
-        ch (pid::hxDlyMode, "Harmonic Delay Mode", choices::hxModes, 0);
+        ch (pid::hxDlyMode, "Harmonic Delay Mode", choices::hxModes, 0);   // 0 = RANDOM (Standard), 1 = FEST
         ch (pid::hxDlyRoleL, "Harmonic Delay Voice L", choices::hxRoles, 0);
         ch (pid::hxDlyRoleR, "Harmonic Delay Voice R", choices::hxRoles, 3);
         ch (pid::hxDlyOct, "Harmonic Delay Range", choices::hxOcts, 0);
         bl (pid::hxDlyOrbit, "Harmonic Delay Orbit", false);
-        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxDlyOrbitRate, 1 }, "Harmonic Delay Orbit Speed", NormalisableRange<float> (0.03f, 1.0f, 0.01f, 0.5f), 0.2f,
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxDlyOrbitRate, 1 }, "Harmonic Delay Orbit Speed", NormalisableRange<float> (0.03f, 1.0f, 0.01f, 0.5f), 0.08f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " Hz"; })));
         fl (pid::hxRevMix, "Chord Reverb Mix", 0, 100, 40, pct);
         fl (pid::hxRevSize, "Chord Reverb Size", 0, 100, 60, pct);
@@ -195,7 +202,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         ch (pid::hxRevChar, "Chord Reverb Character", choices::hxChars, 0);
         L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevGlide, 1 }, "Chord Reverb Glide", NormalisableRange<float> (0.05f, 2.0f, 0.01f, 0.5f), 0.35f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
-        bl (pid::hxRevFuture, "Chord Reverb Future", false);
+        ch (pid::hxRevTiming, "Chord Reverb Timing", choices::hxTimings, 0);
+        ch (pid::hxRevType, "Chord Reverb Type", choices::hxRevTypes, 0);
+        ch (pid::hxRevTail, "Chord Reverb Tail", choices::hxRevTails, 0);
         bl (pid::hxRevOrbit, "Chord Reverb Orbit", false);
         L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevOrbitRate, 1 }, "Chord Reverb Orbit Speed", NormalisableRange<float> (0.03f, 1.0f, 0.01f, 0.5f), 0.12f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " Hz"; })));
@@ -562,13 +571,13 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hc.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hc.keyMinor = get (pid::hKeyMinor) > 0.5f;
         hd.on = dlyExt;                      // ARA EXTENDED an = Harmonie-Delay statt normalem Delay
         hd.mix = get (pid::hxDlyMix) / 100.0f; hd.fb = get (pid::hxDlyFb) / 100.0f; hd.duck = get (pid::hxDlyDuck) / 100.0f;
-        hd.divL = (int) get (pid::hxDlyDivL); hd.divR = (int) get (pid::hxDlyDivR); hd.mode = (int) get (pid::hxDlyMode);
+        hd.divL = (int) get (pid::hxDlyDivL); hd.divR = (int) get (pid::hxDlyDivR); hd.mode = (int) get (pid::hxDlyMode) == 0 ? 1 : 0;
         hd.roleL = (int) get (pid::hxDlyRoleL); hd.roleR = (int) get (pid::hxDlyRoleR); hd.octaves = (int) get (pid::hxDlyOct) + 1;
-        hd.orbit = get (pid::hxDlyOrbit) > 0.5f; hd.orbitRate = get (pid::hxDlyOrbitRate);
+        hd.orbit = get (pid::hxDlyOrbit) > 0.5f; hd.orbitRate = get (pid::hxDlyOrbitRate); hd.hp = get (pid::hxDlyHp); hd.lp = get (pid::hxDlyLp);
         hr.on = revExt;
         hr.mix = get (pid::hxRevMix) / 100.0f; hr.size = get (pid::hxRevSize) / 100.0f; hr.duck = get (pid::hxRevDuck) / 100.0f;
         hr.voicing = (int) get (pid::hxRevVoicing); hr.character = (int) get (pid::hxRevChar); hr.glide = get (pid::hxRevGlide);
-        hr.future = get (pid::hxRevFuture) > 0.5f; hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
+        hr.future = (int) get (pid::hxRevTiming) == 1; hr.algo = (int) get (pid::hxRevType); hr.tailGlide = (int) get (pid::hxRevTail) == 0; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
         post.setHarmonicFx (hc, hd, hr);
     }
     {
@@ -920,31 +929,31 @@ void KMVocalPushProcessor::updateAra()
             araGoodHash[(size_t) i] = req.slot[(size_t) i].hash;
             araFallback[(size_t) i] = 0;
         }
-    if (araPendingHash != araSentHash) { st.detail = String::fromUTF8 ("Einstellung geändert – Neuberechnung startet, sobald der Regler losgelassen ist."); }
+    if (araPendingHash != araSentHash) { st.detail = kmlang::tr ("Setting changed – re-rendering starts as soon as you release the control.", "Einstellung geändert – Neuberechnung startet, sobald der Regler losgelassen ist."); }
     if (! harmOn)
     {
         st.phase = kmara::Status::noVoices;
-        st.activity = String::fromUTF8 ("HARMONY ist ausgeschaltet");
-        st.detail = String::fromUTF8 ("Oben rechts den HARMONY-Schalter einschalten.");
+        st.activity = kmlang::tr ("HARMONY is switched off", "HARMONY ist ausgeschaltet");
+        st.detail = kmlang::tr ("Switch on the HARMONY button at the top.", "Oben rechts den HARMONY-Schalter einschalten.");
     }
     else if (! modeOk && em == km::harmony::modeBeat)
     {
         st.phase = kmara::Status::notAvailable;
-        st.activity = String::fromUTF8 ("CHORD DETECTOR: Plugin fehlt");
-        st.detail = String::fromUTF8 ("\"Vocal Push Chord Detector\" als ARA-Effekt auf die Akkord-Spur legen – dann wird hier im Hintergrund berechnet.");
+        st.activity = kmlang::tr ("CHORD DETECTOR: plugin missing", "CHORD DETECTOR: Plugin fehlt");
+        st.detail = kmlang::tr ("Put \"Vocal Push Chord Detector\" as an ARA effect on the chord track – then rendering happens here in the background.", "\"Vocal Push Chord Detector\" als ARA-Effekt auf die Akkord-Spur legen – dann wird hier im Hintergrund berechnet.");
     }
     else if (! modeOk)
     {
         st.phase = kmara::Status::notAvailable;
-        st.activity = String::fromUTF8 ("MIDI läuft live (nicht im Hintergrund)");
-        st.detail = String::fromUTF8 ("Im Hintergrund berechnet werden TONART und CHORD DETECTOR. MIDI braucht das Live-Signal.");
+        st.activity = kmlang::tr ("MIDI runs live (not in the background)", "MIDI läuft live (nicht im Hintergrund)");
+        st.detail = kmlang::tr ("KEY and CHORD DETECTOR are rendered in the background. MIDI needs the live signal.", "Im Hintergrund berechnet werden TONART und CHORD DETECTOR. MIDI braucht das Live-Signal.");
     }
     if (beatViaAra)
     {   // AKKORD-Anzeige: Akkord an der Abspielposition
         const int c = phs >= 0.0 ? chordTl->at (phs) : -1;
         harmony.status.chordRoot = c >= 0 ? c / 2 : -1; harmony.status.chordMinor = c >= 0 && (c & 1) != 0;
         harmony.status.mode = km::harmony::modeBeat;
-        if (chordTl->state == 1 && st.detail.isEmpty()) st.detail = String::fromUTF8 ("Chord Detector analysiert noch …");
+        if (chordTl->state == 1 && st.detail.isEmpty()) st.detail = kmlang::tr ("Chord Detector is still analysing …", "Chord Detector analysiert noch …");
     }
     const ScopedLock sl (araLock);
     araStatus = st;
@@ -1034,10 +1043,11 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     const ScopedLock sl (harmonyLock);
     slotNames = all; slotFiles = filesBySlot; contentFile = cv;
     slotMask = m;
-    if (! dir.isDirectory()) harmonyErr = String::fromUTF8 ("Kein Stimmen-Ordner gefunden – bitte links auf \"STIMMEN-ORDNER\" klicken");
-    else if (fem.isEmpty() && mal.isEmpty()) harmonyErr = String::fromUTF8 ("Im Ordner liegen keine Stimmen (.onnx-Dateien wie female1.onnx)");
-    else if (! cv.existsAsFile()) harmonyErr = "contentvec.onnx fehlt im Ordner";
-    else if (harmonyErr.startsWith ("Kein") || harmonyErr.startsWith ("Im Ordner") || harmonyErr.startsWith ("contentvec")) harmonyErr.clear();
+    if (! dir.isDirectory()) harmonyErr = kmlang::tr ("No voices folder found – please click \"VOICES FOLDER\" on the left", "Kein Stimmen-Ordner gefunden – bitte links auf \"STIMMEN-ORDNER\" klicken");
+    else if (fem.isEmpty() && mal.isEmpty()) harmonyErr = kmlang::tr ("There are no voices in the folder (.onnx files like female1.onnx)", "Im Ordner liegen keine Stimmen (.onnx-Dateien wie female1.onnx)");
+    else if (! cv.existsAsFile()) harmonyErr = kmlang::tr ("contentvec.onnx is missing in the folder", "contentvec.onnx fehlt im Ordner");
+    else if (harmonyErrFromScan) harmonyErr.clear();
+    harmonyErrFromScan = ! dir.isDirectory() || (fem.isEmpty() && mal.isEmpty()) || ! cv.existsAsFile();
 }
 
 // Der gewählte Stimmen-Ordner wird dauerhaft gemerkt (für alle Projekte, nicht nur im Projekt)

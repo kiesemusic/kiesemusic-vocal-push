@@ -9,6 +9,7 @@
 #include "KMSpace.h"
 #include "KMCreative.h"
 #include "KMChords.h"
+#include "KMChordVerb.h"
 #include <array>
 #include <vector>
 #include <complex>
@@ -18,7 +19,7 @@
 namespace km::hfx
 {
 constexpr int kMaxRepeats = 6;
-constexpr int kMaxRevVoices = 3;
+constexpr int kMaxRevVoices = 6;
 
 struct Seg { double s = 0, e = 0; int chord = -1; };
 struct Context
@@ -29,8 +30,10 @@ struct Context
     double bpm = 120;
 };
 enum Role { rThirdUp = 0, rThirdDown, rFifthUp, rFifthDown, rOctUp, rOctDown, rRoot, rCount };
-struct DelayParams { bool on = false; float mix = 0.35f, fb = 0.5f, duck = 0.4f, orbitRate = 0.2f; int divL = 2, divR = 1, mode = 0, roleL = rThirdUp, roleR = rFifthDown, octaves = 1; bool orbit = false; };
-struct ReverbParams { bool on = false; float mix = 0.4f, size = 0.6f, glide = 0.35f, duck = 0.3f, orbitRate = 0.12f; int voicing = 0, character = 0; bool future = false, orbit = false; };
+struct DelayParams { bool on = false; float mix = 0.35f, fb = 0.5f, duck = 0.4f, orbitRate = 0.08f, hp = 220.0f, lp = 7000.0f; int divL = 2, divR = 1, mode = 1, roleL = rThirdUp, roleR = rFifthDown, octaves = 1; bool orbit = false; };
+// voicing: 0 Dreiklang, 1 großer Akkord (Chor über ~2 Oktaven); algo: 0 Warm Hall, 1 Silk Plate, 2 Cathedral
+struct ReverbParams { bool on = false; float mix = 0.4f, size = 0.6f, glide = 0.35f, duck = 0.3f, orbitRate = 0.12f, hp = 180.0f, lp = 11000.0f;
+                      int voicing = 0, character = 0, algo = 0; bool future = false, orbit = false, tailGlide = true; };
 struct Meters
 {
     int chord = -1, nextChord = -1; double nextChange = -1, songTime = 0; bool fromAra = false, live = false;
@@ -68,114 +71,6 @@ inline int roleNote (int lead, int role, int chord, int tonic, bool minor)
     for (int d = 2; d <= 9; ++d) { const int n = up ? lead + d : lead - d; if (ok (n)) return n; }
     return up ? lead + (third ? 4 : 7) : lead - (third ? 3 : 5);
 }
-
-//------------------------------------------------------------------------------
-// kleiner FFT (radix 2) für den formant-erhaltenden Tonhöhen-Shifter
-class FFT
-{
-public:
-    void prepare (int n) { N = n; tw.resize ((size_t) n / 2); for (int i = 0; i < n / 2; ++i) tw[(size_t) i] = std::polar (1.0, -2.0 * kPi * i / n); }
-    void run (std::vector<std::complex<double>>& a, bool inv) const
-    {
-        const int n = N;
-        for (int i = 1, j = 0; i < n; ++i) { int bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) std::swap (a[(size_t) i], a[(size_t) j]); }
-        for (int len = 2; len <= n; len <<= 1)
-        {
-            const int step = n / len;
-            for (int i = 0; i < n; i += len)
-                for (int k = 0; k < len / 2; ++k)
-                {
-                    auto w = tw[(size_t) (k * step)]; if (inv) w = std::conj (w);
-                    const auto u = a[(size_t) (i + k)], v = a[(size_t) (i + k + len / 2)] * w;
-                    a[(size_t) (i + k)] = u + v; a[(size_t) (i + k + len / 2)] = u - v;
-                }
-        }
-        if (inv) for (auto& x : a) x /= (double) n;
-    }
-    int N = 0;
-private:
-    std::vector<std::complex<double>> tw;
-};
-
-// Phase-Vocoder-Shifter mit Formant-Hüllkurve (für Hall-Fahnen); feste Latenz = F
-class PvShifter
-{
-public:
-    static constexpr int F = 2048, H = 512;
-    void prepare (const FFT* f) { fft = f; in.assign (F, 0.0); outAcc.assign (F + H, 0.0); outBuf.assign (H, 0.0); win.resize (F);
-                                  for (int i = 0; i < F; ++i) win[(size_t) i] = 0.5 - 0.5 * std::cos (2 * kPi * i / F);
-                                  buf.resize (F); prevPh.assign (F / 2 + 1, 0.0); acc.assign (F / 2 + 1, 0.0); mag.resize (F / 2 + 1); fine.resize (F / 2 + 1);
-                                  inst.resize (F / 2 + 1); env.resize (F / 2 + 1); reset(); }
-    void reset() { std::fill (in.begin(), in.end(), 0.0); std::fill (outAcc.begin(), outAcc.end(), 0.0); std::fill (outBuf.begin(), outBuf.end(), 0.0);
-                   std::fill (prevPh.begin(), prevPh.end(), 0.0); std::fill (acc.begin(), acc.end(), 0.0); pos = 0; eIn = eOut = 1e-9; }
-    // nur mitschreiben (keine Berechnung) – hält den Puffer aktuell, solange nicht verschoben wird
-    inline void pushOnly (double x)
-    {
-        in[(size_t) ((wp + pos) % F)] = x; outBuf[(size_t) pos] = 0.0;
-        if (++pos >= H) { pos = 0; wp = (wp + H) % F; std::fill (outAcc.begin(), outAcc.end(), 0.0); }
-    }
-    inline double process (double x, double semis)
-    {
-        in[(size_t) ((wp + pos) % F)] = x;   // Ringpuffer
-        const double y = outBuf[(size_t) pos];
-        if (++pos >= H) { pos = 0; wp = (wp + H) % F; frame (semis); }
-        return y;
-    }
-private:
-    void frame (double semis)
-    {
-        const int K = F / 2 + 1;
-        double ei = 0;
-        for (int i = 0; i < F; ++i) { const double v = in[(size_t) ((wp + i) % F)]; ei += v * v; buf[(size_t) i] = v * win[(size_t) i]; }
-        fft->run (buf, false);
-        const double r = std::pow (2.0, semis / 12.0);
-        for (int k = 0; k < K; ++k)
-        {
-            mag[(size_t) k] = std::abs (buf[(size_t) k]) + 1e-12;
-            const double ph = std::arg (buf[(size_t) k]);
-            const double om = 2 * kPi * k * H / F;
-            double d = ph - prevPh[(size_t) k] - om; prevPh[(size_t) k] = ph;
-            d -= 2 * kPi * std::floor ((d + kPi) / (2 * kPi));
-            inst[(size_t) k] = om + d;
-        }
-        // Formant-Hüllkurve: geglättetes Log-Spektrum (gleitender Mittelwert über ~ 300 Hz)
-        const int sw = 6;
-        double run = 0; int cnt = 0;
-        for (int k = 0; k < K; ++k) mag[(size_t) k] = std::log (mag[(size_t) k]);
-        for (int k = 0; k < K; ++k)
-        {
-            run = 0; cnt = 0;
-            for (int j = std::max (0, k - sw); j <= std::min (K - 1, k + sw); ++j) { run += mag[(size_t) j]; ++cnt; }
-            env[(size_t) k] = run / cnt;
-        }
-        for (int k = 0; k < K; ++k) fine[(size_t) k] = std::exp (mag[(size_t) k] - env[(size_t) k]);
-        for (int k = 0; k < K; ++k)
-        {
-            const double src = k / r; const int i0 = (int) src; const double fr = src - i0;
-            double fn = 0, in2 = 0;
-            if (i0 + 1 < K) { fn = fine[(size_t) i0] * (1 - fr) + fine[(size_t) i0 + 1] * fr; in2 = (inst[(size_t) i0] * (1 - fr) + inst[(size_t) i0 + 1] * fr) * r; }
-            acc[(size_t) k] += in2;
-            buf[(size_t) k] = std::polar (fn * std::exp (env[(size_t) k]), acc[(size_t) k]);
-        }
-        for (int k = 1; k < F / 2; ++k) buf[(size_t) (F - k)] = std::conj (buf[(size_t) k]);
-        fft->run (buf, true);
-        double eo = 0;
-        for (int i = 0; i < F; ++i) { const double v = buf[(size_t) i].real() * win[(size_t) i]; outAcc[(size_t) i] += v; }
-        for (int i = 0; i < H; ++i) eo += outAcc[(size_t) i] * outAcc[(size_t) i];
-        // Energie erhalten (sonst wird es beim Gleiten leiser)
-        eIn += 0.3 * (ei / F * H - eIn); eOut += 0.3 * (eo / (1.5 * 1.5) - eOut);
-        const double g = std::clamp (std::sqrt (std::max (eIn, 1e-14) / std::max (eOut, 1e-14)), 0.3, 3.0);
-        gS += 0.4 * (g - gS);
-        const double norm = 1.0 / 1.5;   // Summe der quadrierten Hann-Fenster bei 4-facher Überlappung
-        for (int i = 0; i < H; ++i) outBuf[(size_t) i] = outAcc[(size_t) i] * norm * gS;
-        std::move (outAcc.begin() + H, outAcc.end(), outAcc.begin());
-        std::fill (outAcc.end() - H, outAcc.end(), 0.0);
-    }
-    const FFT* fft = nullptr;
-    std::vector<double> in, outAcc, outBuf, win, prevPh, acc, mag, fine, inst, env;
-    std::vector<std::complex<double>> buf;
-    int pos = 0, wp = 0; double eIn = 1e-9, eOut = 1e-9, gS = 1.0;
-};
 
 //------------------------------------------------------------------------------
 // ORBIT: Platzierung im Kreis (Laufzeit + Kopfschatten zwischen den Ohren, hinten dunkler/leiser)
@@ -257,14 +152,12 @@ public:
         tracker.prepare (fs); trackL = tracker.lookaheadSamples();
         pStep = 64; pitchN = (int) (9.0 * fs / pStep) + 4; pitch.assign ((size_t) pitchN, 0.0f);
         for (auto& v : dv) { v.rd.fsN = fs; v.orbit.prepare (fs); }
-        for (int s = 0; s < 2; ++s) { dHp[s].highPass (fs, 220.0); dLp[s].lowPass (fs, 7000.0); }
-        fft.prepare (PvShifter::F);
+        setFilters (dHp, dLp, 220.0, 7000.0, dFilt); setFilters (rHp, rLp, 180.0, 11000.0, rFilt);
         for (auto& rv : rvoice)
         {
             rv.rd.fsN = fs; rv.orbit.prepare (fs);
-            for (auto& in : rv.inst) { in.verb.prepare (fs); for (auto& p : in.pv) p.prepare (&fft); in.bypass[0].prepare (PvShifter::F + 8); in.bypass[1].prepare (PvShifter::F + 8); }
+            for (auto& in : rv.inst) { in.hall.prepare (fs); in.plate.prepare (fs); in.sh[0].prepare (fs); in.sh[1].prepare (fs); }
         }
-        rHp.highPass (fs, 250.0); rLp.lowPass (fs, 9000.0);
         scRing.assign ((size_t) (0.6 * fs), 0.0f);
         duckA = timeCoef (8.0, fs); duckR = timeCoef (250.0, fs);
         reset();
@@ -273,13 +166,14 @@ public:
     {
         hist.reset(); tracker.reset(); std::fill (pitch.begin(), pitch.end(), 0.0f);
         for (auto& v : dv) { v.rd.reset(); v.orbit.reset(); }
-        for (auto& rv : rvoice) { rv.rd.reset(); rv.orbit.reset(); for (auto& in : rv.inst) { in.verb.reset(); for (auto& p : in.pv) p.reset(); in.bypass[0].reset(); in.bypass[1].reset(); in.mix = 0; } }
-        liveDec.reset(); liveChord = -1; scPos = 0; scCnt = 0; env = 0; voicing.fill (-1); haveVoicing = false; curInst = 0; leadAvg = 62; lastLead = -1;
+        for (auto& rv : rvoice) { rv.rd.reset(); rv.orbit.reset(); for (auto& in : rv.inst) { in.hall.reset(); in.plate.reset(); in.sh[0].reset(); in.sh[1].reset(); in.own.fill (0); } }
+        for (int s = 0; s < 2; ++s) { dHp[s].reset(); dLp[s].reset(); rHp[s].reset(); rLp[s].reset(); }
+        liveDec.reset(); liveChord = -1; scPos = 0; scCnt = 0; env = 0; voicing.fill (0); haveVoicing = false; voicingN = 0; voicingChord = -2; nextChord = -2; feedChord = -3; curInst = 0; leadAvg = 62; lastLead = -1;
         clock = 0;
     }
     int latencySamples() const { return 0; }   // Effekte (Delay/Hall) brauchen keine Ausrichtung
 
-    void setBlock (const Context& c, const DelayParams& d, const ReverbParams& r) { ctx = c; dp = d; rp = r; blockStart = hist.now(); }
+    void setBlock (const Context& c, const DelayParams& d, const ReverbParams& r) { ctx = c; dp = d; rp = r; blockStart = hist.now(); setFilters (dHp, dLp, dp.hp, dp.lp, dFilt); setFilters (rHp, rLp, rp.hp, rp.lp, rFilt); }
     const Meters& meters() const { return met; }
 
     // lead: trockene Hauptstimme (mono), sc: Sidechain (mono, 0 wenn keiner); Ausgabe wird zu outL/outR addiert
@@ -410,142 +304,185 @@ private:
     }
 
     //------------------------------------------------------------------ CHORD REVERB
-    struct RInst { FdnReverb verb; std::array<PvShifter, 2> pv; std::array<DelayLine, 2> bypass; std::array<int, kMaxRevVoices> own {}; double mix = 0; bool feeding = false; double shiftMix = 0; };
+    // Hall-Instanz pro Stimme (A/B im Wechsel): eigener Hall + weicher Tonhöhen-Versatz für die Fahne
+    struct RInst { cverb::LushHall hall; cverb::SilkPlate plate; std::array<cverb::GrainShifter, 2> sh; std::array<int, kMaxRevVoices> own {}; };
     struct RVoice { PsolaReader rd; OrbitPlacer orbit; std::array<RInst, 2> inst; };
+    using Voicing = std::array<int, kMaxRevVoices>;
 
-    // Stimmführung: neue Lage aus der alten (kleinste Gesamtbewegung, vollständiger Dreiklang)
-    std::array<int, kMaxRevVoices> lead3 (int chord, const std::array<int, kMaxRevVoices>& prev, bool havePrev, int center) const
+    int revVoiceCount() const { return rp.voicing == 1 ? 6 : 3; }
+    static int pcOf (int n) { return ((n % 12) + 12) % 12; }
+    static int nearestPc (int pc, int ref, int range = 7) { int best = ref, bd = 99; for (int m = ref - range; m <= ref + range; ++m) if (pcOf (m) == pc && std::abs (m - ref) < bd) { bd = std::abs (m - ref); best = m; } return best; }
+    // Stimmführung: neue Lage aus der alten (kleinste Gesamtbewegung, vollständiger Akkord)
+    Voicing leadVoices (int chord, const Voicing& prev, bool havePrev, int center) const
     {
         const auto pcs = chordPcs (chord);
-        std::array<int, kMaxRevVoices> out {};
+        Voicing out {}; out.fill (0);
+        if (rp.voicing == 1)
+        {   // großer Akkord: Grundton tief, Quinte, Grundton, Terz, Quinte, Grundton hoch (rund 2 Oktaven, wie ein Chor)
+            if (! havePrev || rp.character == 1)
+            {
+                const int root = center - pcOf (center - pcs[0]);
+                const int third = pcOf (pcs[1] - pcs[0]), fifth = pcOf (pcs[2] - pcs[0]);
+                out = { root - 12, root - 12 + fifth, root, root + third, root + fifth, root + 12 };
+                return out;
+            }
+            for (int j = 0; j < 6; ++j) { int best = prev[(size_t) j], bd = 99; for (int pc : pcs) { const int n = nearestPc (pc, prev[(size_t) j], 6); if (std::abs (n - prev[(size_t) j]) < bd) { bd = std::abs (n - prev[(size_t) j]); best = n; } } out[(size_t) j] = best; }
+            // jeder Akkordton muss vorkommen (sonst klingt es leer): fehlenden Ton der nächstgelegenen Stimme geben
+            for (int pc : pcs)
+            {
+                bool has = false; for (int j = 0; j < 6; ++j) if (pcOf (out[(size_t) j]) == pc) has = true;
+                if (has) continue;
+                int bj = -1, bd = 99;
+                for (int j = 0; j < 6; ++j)
+                {
+                    int cnt = 0; for (int k = 0; k < 6; ++k) if (pcOf (out[(size_t) k]) == pcOf (out[(size_t) j])) ++cnt;
+                    if (cnt < 2) continue;
+                    const int n = nearestPc (pc, out[(size_t) j], 6);
+                    if (std::abs (n - out[(size_t) j]) < bd) { bd = std::abs (n - out[(size_t) j]); bj = j; }
+                }
+                if (bj >= 0) out[(size_t) bj] = nearestPc (pc, out[(size_t) bj], 6);
+            }
+            std::sort (out.begin(), out.begin() + 6);
+            return out;
+        }
         if (rp.character == 1)
         {   // EPIC: weite Lage – Grundton tief, Quinte, Terz eine Oktave höher
-            const int base = center - 12 - ((((center - 12 - pcs[0]) % 12) + 12) % 12);
-            out = { base, base + 7, base + 12 + (((pcs[1] - pcs[0]) % 12) + 12) % 12 }; return out;
+            const int base = center - 12 - pcOf (center - 12 - pcs[0]);
+            out[0] = base; out[1] = base + 7; out[2] = base + 12 + pcOf (pcs[1] - pcs[0]); return out;
         }
-        auto nearest = [&] (int pc, int ref) { int best = ref, bd = 99; for (int m = ref - 7; m <= ref + 7; ++m) if (((m % 12) + 12) % 12 == pc && std::abs (m - ref) < bd) { bd = std::abs (m - ref); best = m; } return best; };
-        if (! havePrev) { for (int j = 0; j < 3; ++j) out[(size_t) j] = nearest (pcs[(size_t) j], center + (j - 1) * 4); std::sort (out.begin(), out.end()); return out; }
+        if (! havePrev) { for (int j = 0; j < 3; ++j) out[(size_t) j] = nearestPc (pcs[(size_t) j], center + (j - 1) * 4); std::sort (out.begin(), out.begin() + 3); return out; }
         static const int perms[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
         int bc = 1 << 30;
         for (auto& pm : perms)
         {
             std::array<int, 3> o {}; int cost = 0;
-            for (int j = 0; j < 3; ++j) { o[(size_t) j] = nearest (pcs[(size_t) pm[j]], prev[(size_t) j]); cost += std::abs (o[(size_t) j] - prev[(size_t) j]); }
-            if (cost < bc) { bc = cost; out = { o[0], o[1], o[2] }; }
+            for (int j = 0; j < 3; ++j) { o[(size_t) j] = nearestPc (pcs[(size_t) pm[j]], prev[(size_t) j]); cost += std::abs (o[(size_t) j] - prev[(size_t) j]); }
+            if (cost < bc) { bc = cost; out[0] = o[0]; out[1] = o[1]; out[2] = o[2]; }
         }
         return out;
     }
-    int revVoiceCount() const { return rp.voicing == 0 ? 3 : 1; }
-    // Ziel-Noten zur Zeit ts (mit Glide, der beim neuen Akkord ankommt)
-    void revTargets (double ts, std::array<double, kMaxRevVoices>& tgt, std::array<int, kMaxRevVoices>& step)
+    double glideSecs() const { return std::max (0.05, (double) rp.glide) * (rp.character == 2 ? 2.5 : 1.0); }
+    double leadIn() const { return rp.future ? 0.5 * 60.0 / std::max (40.0, ctx.bpm) : 0.0; }
+    // Ziel-Noten zur Zeit ts (Glide kommt beim neuen Akkord an)
+    void revTargets (double ts, int nv, std::array<double, kMaxRevVoices>& tgt, Voicing& step, bool& gliding)
     {
         int cur = chordAt (ts);
         if (cur < 0) cur = ctx.keyTonic * 2 + (ctx.keyMinor ? 1 : 0);      // ohne Akkord-Info: Grundakkord der Tonart
-        if (cur != voicingChord)
+        if (cur != voicingChord || nv != voicingN)
         {
-            const auto nv = cur >= 0 ? lead3 (cur, voicing, haveVoicing, (int) std::lround (leadAvg)) : voicing;
-            if (cur >= 0) { voicing = nv; haveVoicing = true; } voicingChord = cur;
+            const bool keep = haveVoicing && nv == voicingN;
+            voicing = leadVoices (cur, voicing, keep, (int) std::lround (leadAvg));
+            haveVoicing = true; voicingChord = cur; voicingN = nv;
         }
-        for (int j = 0; j < 3; ++j) { tgt[(size_t) j] = voicing[(size_t) j]; step[(size_t) j] = voicing[(size_t) j]; }
+        gliding = false;
+        for (int j = 0; j < nv; ++j) { tgt[(size_t) j] = voicing[(size_t) j]; step[(size_t) j] = voicing[(size_t) j]; }
         double tc; int nc;
-        const double glide = std::max (0.05, (double) rp.glide) * (rp.character == 2 ? 2.5 : 1.0);
-        if (haveVoicing && nextChange (ts, tc, nc) && nc >= 0)
+        if (nextChange (ts, tc, nc) && nc >= 0)
         {
-            const double start = tc - glide - (rp.future ? 0.5 * 60.0 / std::max (40.0, ctx.bpm) : 0.0);
+            const double start = tc - glideSecs() - leadIn();
             if (ts >= start)
             {
-                if (nextChord != nc || std::abs (nextAt - tc) > 1e-3) { nextVoicing = lead3 (nc, voicing, true, (int) std::lround (leadAvg)); nextChord = nc; nextAt = tc; }
-                const double a = std::clamp ((ts - start) / std::max (1e-3, tc - start), 0.0, 1.0), g = 0.5 - 0.5 * std::cos (kPi * a);
-                for (int j = 0; j < 3; ++j) tgt[(size_t) j] = voicing[(size_t) j] + (nextVoicing[(size_t) j] - voicing[(size_t) j]) * g;
+                if (nextChord != nc || std::abs (nextAt - tc) > 1e-3) { nextVoicing = leadVoices (nc, voicing, true, (int) std::lround (leadAvg)); nextChord = nc; nextAt = tc; }
+                const double end = tc - leadIn();
+                const double a = std::clamp ((ts - start) / std::max (1e-3, end - start), 0.0, 1.0), g = 0.5 - 0.5 * std::cos (kPi * a);
+                for (int j = 0; j < nv; ++j) tgt[(size_t) j] = voicing[(size_t) j] + (nextVoicing[(size_t) j] - voicing[(size_t) j]) * g;
+                gliding = true;
             }
         }
     }
     void processReverb (long long t, double tsec, double& rl, double& rr)
     {
         const int nv = revVoiceCount();
-        const double Dh = trackL + 0.012 * fs;              // Harmonizer liest knapp hinter dem Pitch-Tracker
-        const double rc = (double) t - Dh;
-        const float m = midiAt (rc);
+        // Hall soll nicht nachhängen: Stimme fast ohne Verzug lesen, Tonhöhe der letzten sicheren Analyse halten
+        const double rc = (double) t - 0.017 * fs;          // (PSOLA-Körner reichen bis eine Periode in die Zukunft)
+        auto held = [this] (double p) { return (double) midiAt (std::min (p, (double) (hist.now() - trackL - 1))); };
+        const float m = (float) held (rc);
         if (m > 0) { leadAvg += 0.00002 * (m - leadAvg); lastLead = (int) std::lround (m); }
-        std::array<double, kMaxRevVoices> tgt {}; std::array<int, kMaxRevVoices> step {};
+        std::array<double, kMaxRevVoices> tgt {}; Voicing step {}; bool gliding = false;
+        revTargets (tsec, nv, tgt, step, gliding);
         int chordNow = chordAt (tsec);
         if (chordNow < 0) chordNow = ctx.keyTonic * 2 + (ctx.keyMinor ? 1 : 0);
-        if (nv == 3) revTargets (tsec, tgt, step);
-        else
-        {   // eine Stimme: Terz drüber zur Melodie
-            const int ln = lastLead > 0 ? lastLead : 62;
-            const int h = roleNote (ln, rThirdUp, chordNow, ctx.keyTonic, ctx.keyMinor);
-            tgt[0] = h; step[0] = h;
-            double tc; int nc;
-            const double glide = std::max (0.05, (double) rp.glide) * (rp.character == 2 ? 2.5 : 1.0);
-            if (nextChange (tsec, tc, nc) && nc >= 0)
+        // Instanz-Wechsel: der neue Abschnitt bekommt einen frischen Hall
+        //   tailGlide: Wechsel beim Akkord, die alte Fahne gleitet mit und bleibt im neuen Akkord
+        //   sonst:     Wechsel beim Glide-Start, die alte Fahne klingt zügig aus, der neue Akkord blüht auf
+        const int switchKey = rp.tailGlide ? chordNow : (gliding ? nextChord : chordNow);
+        if (switchKey != feedChord)
+        {
+            feedChord = switchKey; curInst = 1 - curInst;
+            for (int j = 0; j < kMaxRevVoices; ++j)
             {
-                const double start = tc - glide - (rp.future ? 0.5 * 60.0 / std::max (40.0, ctx.bpm) : 0.0);
-                if (tsec >= start)
-                {
-                    const double a = std::clamp ((tsec - start) / std::max (1e-3, tc - start), 0.0, 1.0), g = 0.5 - 0.5 * std::cos (kPi * a);
-                    tgt[0] = h + (roleNote (ln, rThirdUp, nc, ctx.keyTonic, ctx.keyMinor) - h) * g;
-                }
+                auto& v = rvoice[(size_t) j];
+                v.inst[(size_t) curInst].own[(size_t) j] = step[(size_t) j];
+                v.inst[(size_t) curInst].hall.setRelease (1.0); v.inst[(size_t) curInst].plate.setRelease (1.0);
+                if (! rp.tailGlide) { v.inst[(size_t) (1 - curInst)].hall.setRelease (0.22); v.inst[(size_t) (1 - curInst)].plate.setRelease (0.22); }
             }
         }
-        // Instanz-Wechsel beim Akkordwechsel: der neue Abschnitt bekommt einen frischen Hall, der alte folgt den Akkorden
-        if (chordNow != feedChord)
-        {
-            feedChord = chordNow; curInst = 1 - curInst;
-            for (int j = 0; j < nv; ++j) { auto& in = rvoice[(size_t) j].inst[(size_t) curInst]; in.own[(size_t) j] = step[(size_t) j]; }
-        }
-        const double rt = 1.2 + 4.0 * rp.size;
+        const int algo = std::clamp (rp.algo, 0, 2);
+        const double sz = rp.size;
+        const double rt = algo == 2 ? 3.0 + 4.5 * sz : algo == 1 ? 1.2 + 2.8 * sz : 1.5 + 3.5 * sz;
+        const double hf = algo == 2 ? 0.38 : algo == 1 ? 0.62 : 0.45;
+        static const double detune[6] = { -0.06, 0.05, -0.035, 0.07, -0.05, 0.03 };
+        static const double offMs[6] = { 0.0, 13.0, 6.0, 21.0, 9.0, 17.0 };
+        const bool choir = nv == 6;
         double sumL = 0, sumR = 0;
         for (int j = 0; j < nv; ++j)
         {
             auto& v = rvoice[(size_t) j];
+            // Stimme singen (PSOLA, Klangfarbe bleibt); ohne Fahnen-Glide gleitet die Stimme selbst
+            const double note = rp.tailGlide ? (double) step[(size_t) j] : tgt[(size_t) j];
+            const double rcj = rc - (choir ? offMs[j] * 0.001 * fs : 0.0);
+            const double mj = held (rcj);
             double x = 0;
-            if (m > 0) x = v.rd.process (hist, t, rc, [this] (double p) { return (double) midiAt (p); }, step[(size_t) j] - std::lround (m), false);
-            else v.rd.process (hist, t, rc, [this] (double p) { return (double) midiAt (p); }, 0.0, false);
-            x = rLp.process (rHp.process (x, 0), 0) * (nv == 3 ? 0.6 : 1.0);
+            const double det = choir ? detune[j] : 0.0;
+            if (mj > 0) x = v.rd.process (hist, t, rcj, held, note - mj + det, ! rp.tailGlide);
+            else v.rd.process (hist, t, rcj, held, 0.0, false);
+            x *= choir ? 0.42 : 0.6;
             double vl = 0, vr = 0;
             for (int ii = 0; ii < 2; ++ii)
             {
                 auto& in = v.inst[(size_t) ii];
                 const bool feed = ii == curInst;
-                if (configuredRt != rt) in.verb.configureCustom (1.0 + 0.5 * rp.size, rt, 6500.0, 18.0, 0.7, 1.0, 0.25);
-                double l = 0, r = 0;
                 const double xin = feed ? x : 0.0;
-                in.verb.process (xin, xin, 2, l, r, 1.0, 0.0);
-                // Ausklang auf den aktuellen Akkord bringen (formant-erhaltend, nur wenn nötig)
-                const double sh = feed && std::abs (tgt[(size_t) j] - in.own[(size_t) j]) < 1e-3 ? 0.0 : tgt[(size_t) j] - in.own[(size_t) j];
-                const bool needPv = std::abs (sh) > 0.01;
-                in.shiftMix += ((needPv ? 1.0 : 0.0) - in.shiftMix) * 0.002;
-                double ol = l, orr = r;
-                if (in.shiftMix > 0.001 || needPv)
-                {
-                    const double pl = in.pv[0].process (l, sh), pr = in.pv[1].process (r, sh);
-                    in.bypass[0].push (l); in.bypass[1].push (r);
-                    const double bl = in.bypass[0].readInt (PvShifter::F), br = in.bypass[1].readInt (PvShifter::F);
-                    ol = bl * (1 - in.shiftMix) + pl * in.shiftMix; orr = br * (1 - in.shiftMix) + pr * in.shiftMix;
+                if (algo == 1) in.plate.configure (sz, rt, hf); else in.hall.configure (algo == 2 ? 0.75 + 0.25 * sz : sz, rt, hf, algo == 2 ? 1.4 : 1.0);
+                if (! feed && (algo == 1 ? in.plate.level : in.hall.level) < 1e-7) continue;   // still: nichts zu rechnen
+                double l = 0, r = 0;
+                if (algo == 1) in.plate.process (xin, xin, l, r); else in.hall.process (xin, xin, l, r);
+                if (rp.tailGlide)
+                {   // Fahne auf den aktuellen Akkord bringen (weicher Versatz, nur wenn nötig)
+                    const double shf = tgt[(size_t) j] - in.own[(size_t) j];
+                    l = in.sh[0].process (l, shf); r = in.sh[1].process (r, shf);
                 }
-                else { in.bypass[0].push (l); in.bypass[1].push (r); ol = in.bypass[0].readInt (PvShifter::F); orr = in.bypass[1].readInt (PvShifter::F); in.pv[0].pushOnly (l); in.pv[1].pushOnly (r); }
-                vl += ol; vr += orr;
+                vl += l; vr += r;
             }
             const double lv = 0.5 * (std::abs (vl) + std::abs (vr));
             met.rLevel[(size_t) j] = (float) (0.999 * met.rLevel[(size_t) j] + 0.001 * lv);
             met.rNote[(size_t) j] = (float) tgt[(size_t) j];
             if (rp.orbit)
             {
-                const double ang = 2 * kPi * rp.orbitRate * tsec + j * 2.094;
+                const double ang = 2 * kPi * rp.orbitRate * tsec + j * 2 * kPi / nv;
                 v.orbit.process (0.5 * (vl + vr), ang, sumL, sumR);
-                sumL += 0.5 * (vl - vr) * 0.5; sumR -= 0.5 * (vl - vr) * 0.5;
+                sumL += 0.25 * (vl - vr); sumR -= 0.25 * (vl - vr);
             }
             else
             {
-                const double pan = nv == 3 ? (j - 1) * 0.5 : 0.0;
+                const double pan = nv > 1 ? (2.0 * j / (nv - 1) - 1.0) * (choir ? 0.7 : 0.5) : 0.0;
                 sumL += vl * (1.0 - std::max (0.0, pan)); sumR += vr * (1.0 + std::min (0.0, pan));
             }
         }
-        configuredRt = rt;
+        for (int j = nv; j < kMaxRevVoices; ++j) met.rLevel[(size_t) j] *= 0.99f;
         met.revVoices = nv;
         met.rAngle = (float) (2 * kPi * rp.orbitRate * tsec);
-        rl += sumL * 2.5; rr += sumR * 2.5;
+        sumL = rLp[0].process (rHp[0].process (sumL, 0), 0); sumR = rLp[1].process (rHp[1].process (sumR, 0), 0);
+        static const double algoGain[3] = { 1.15, 0.6, 1.0 };
+        const double outGain = (choir ? 2.2 : 2.6) * algoGain[algo];
+        rl += sumL * outGain; rr += sumR * outGain;
+    }
+    // Hoch-/Tiefpass nur neu berechnen, wenn sich die Frequenz ändert
+    void setFilters (Biquad* hp, Biquad* lp, double h, double l, std::array<double, 2>& cache)
+    {
+        if (std::abs (cache[0] - h) < 0.5 && std::abs (cache[1] - l) < 0.5) return;
+        cache = { h, l };
+        for (int s = 0; s < 2; ++s) { hp[s].highPass (fs, std::clamp (h, 20.0, 2000.0)); lp[s].lowPass (fs, std::clamp (l, 1500.0, 20000.0)); }
     }
 
     void updateMeters (long long, double tsec)
@@ -563,14 +500,13 @@ private:
     History hist; PitchTracker tracker; int trackL = 0;
     std::vector<float> pitch; int pStep = 64, pitchN = 1;
     std::array<DVoice, 2 * kMaxRepeats> dv;
-    Biquad dHp[2], dLp[2], rHp, rLp;
-    FFT fft;
+    Biquad dHp[2], dLp[2], rHp[2], rLp[2]; std::array<double, 2> dFilt { -1, -1 }, rFilt { -1, -1 };
     std::array<RVoice, kMaxRevVoices> rvoice;
-    std::array<int, kMaxRevVoices> voicing { 59, 64, 67 }, nextVoicing { 59, 64, 67 };
-    bool haveVoicing = false; int voicingChord = -2, nextChord = -2, feedChord = -3, curInst = 0; double nextAt = -1;
+    Voicing voicing { 59, 64, 67, 0, 0, 0 }, nextVoicing { 59, 64, 67, 0, 0, 0 };
+    bool haveVoicing = false; int voicingN = 0; int voicingChord = -2, nextChord = -2, feedChord = -3, curInst = 0; double nextAt = -1;
     double leadAvg = 62; int lastLead = -1;
     std::vector<float> scRing; int scPos = 0, scCnt = 0, liveQuiet = 0; chords::Decider liveDec; int liveChord = -1;
-    double env = 0, duckA = 0, duckR = 0, dFade = 0, rFade = 0, configuredRt = -1;
+    double env = 0, duckA = 0, duckR = 0, dFade = 0, rFade = 0;
     int dActive = 0, rActive = 0;
 };
 } // namespace km::hfx

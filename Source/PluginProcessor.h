@@ -11,7 +11,8 @@ namespace pid
         hxDlyExt = "hxDlyExt", hxRevExt = "hxRevExt", hxDlyMix = "hxDlyMix", hxDlyFb = "hxDlyFb", hxDlyDuck = "hxDlyDuck", hxDlyDivL = "hxDlyDivL", hxDlyDivR = "hxDlyDivR",
         hxDlyMode = "hxDlyMode", hxDlyRoleL = "hxDlyRoleL", hxDlyRoleR = "hxDlyRoleR", hxDlyOct = "hxDlyOct", hxDlyOrbit = "hxDlyOrbit", hxDlyOrbitRate = "hxDlyOrbitRate",
         hxRevMix = "hxRevMix", hxRevSize = "hxRevSize", hxRevDuck = "hxRevDuck", hxRevVoicing = "hxRevVoicing", hxRevChar = "hxRevChar", hxRevGlide = "hxRevGlide",
-        hxRevFuture = "hxRevFuture", hxRevOrbit = "hxRevOrbit", hxRevOrbitRate = "hxRevOrbitRate", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
+        hxRevFuture = "hxRevFuture", hxRevOrbit = "hxRevOrbit", hxRevOrbitRate = "hxRevOrbitRate", hxRevType = "hxRevType", hxRevTiming = "hxRevTiming", hxRevTail = "hxRevTail",
+        hxDlyHp = "hxDlyHp", hxDlyLp = "hxDlyLp", hxRevHp = "hxRevHp", hxRevLp = "hxRevLp", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
         lift = "lift", tame = "tame", deess = "deess", deharsh = "deharsh", dereverb = "dereverb",
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
@@ -56,11 +57,14 @@ namespace choices
     inline const juce::StringArray hModes { "TONART", "CHORD DETECTOR", "MIDI" };
     inline const juce::StringArray compTypes { "PUSH", "OPTO", "VELVET" };
     inline const juce::StringArray hxDivs { "1/2", "1/4.", "1/4", "1/4T", "1/8.", "1/8", "1/8T", "1/16" };
-    inline const juce::StringArray hxModes { "FEST", "RANDOM" };
+    inline const juce::StringArray hxModes { "RANDOM", "FEST" };
     inline const juce::StringArray hxRoles { "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -", "GRUNDTON" };
     inline const juce::StringArray hxOcts { "1 OKTAVE", "2 OKTAVEN" };
-    inline const juce::StringArray hxVoicings { "DREIKLANG", "TERZ +" };
-    inline const juce::StringArray hxChars { "SMOOTH", "EPIC", "FLOATING" };
+    inline const juce::StringArray hxVoicings { "DREIKLANG", "GROSSER AKKORD" };
+    inline const juce::StringArray hxChars { "ENG", "WEIT" };
+    inline const juce::StringArray hxTimings { "AUF DEN AKKORD", "VORAUS" };
+    inline const juce::StringArray hxRevTypes { "WARM HALL", "SILK PLATE", "CATHEDRAL" };
+    inline const juce::StringArray hxRevTails { "GLEITET MIT", "BLENDET AUS" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };
@@ -253,7 +257,7 @@ private:
     std::vector<juce::File> slotFiles;
     juce::File contentFile;
     std::atomic<uint32_t> slotMask { 0 }, femaleMask { 0 };
-    juce::String harmonyErr;
+    juce::String harmonyErr; bool harmonyErrFromScan = false;
     juce::AudioBuffer<float> harmonyBuf;
     std::atomic<int> harmonyLatency { 0 };
 

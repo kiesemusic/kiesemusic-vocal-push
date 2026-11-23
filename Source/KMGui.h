@@ -2,6 +2,7 @@
 // Performance: keine Weichzeichner-Schatten in Komponenten, statische Flächen werden gecacht.
 #pragma once
 #include <JuceHeader.h>
+#include "KMLang.h"
 
 namespace kmui
 {

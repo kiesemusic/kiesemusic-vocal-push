@@ -645,21 +645,21 @@ Status Document::makeStatus (const Request& req, const std::vector<juce::ARAPlay
     if (! req.anyOn())
     {
         st.phase = Status::noVoices;
-        st.activity = juce::String::fromUTF8 ("Keine Stimme eingeschaltet");
-        st.detail = juce::String::fromUTF8 ("Unten auf den Namen einer Stimme klicken – dann wird sie im Hintergrund berechnet.");
+        st.activity = kmlang::tr ("No voice switched on", "Keine Stimme eingeschaltet");
+        st.detail = kmlang::tr ("Click the name of a voice below – it will then be rendered in the background.", "Unten auf den Namen einer Stimme klicken – dann wird sie im Hintergrund berechnet.");
     }
     else if (st.regions.empty())
     {
         st.phase = Status::noAudio;
-        st.activity = juce::String::fromUTF8 ("Keine Aufnahme auf dieser Spur");
-        st.detail = juce::String::fromUTF8 ("Das Plugin berechnet die Gesangs-Items der Spur, auf der es als ARA-Effekt liegt.");
+        st.activity = kmlang::tr ("No recording on this track", "Keine Aufnahme auf dieser Spur");
+        st.detail = kmlang::tr ("The plugin renders the vocal items of the track it sits on as an ARA effect.", "Das Plugin berechnet die Gesangs-Items der Spur, auf der es als ARA-Effekt liegt.");
     }
     else if (readingIdx >= 0)
     {
         auto& sd = *sources[(size_t) readingIdx];
         st.phase = Status::readingAudio;
-        st.activity = juce::String::fromUTF8 ("Lese Aufnahme: ") + sd.name + "  " + juce::String (juce::roundToInt (sd.loadProgress.load() * 100.0f)) + " %";
-        st.detail = juce::String::fromUTF8 ("Die Gesangsspur wird aus dem Projekt in das Plugin geladen.");
+        st.activity = kmlang::tr ("Reading recording: ", "Lese Aufnahme: ") + sd.name + "  " + juce::String (juce::roundToInt (sd.loadProgress.load() * 100.0f)) + " %";
+        st.detail = kmlang::tr ("The vocal track is being loaded from the project into the plugin.", "Die Gesangsspur wird aus dem Projekt in das Plugin geladen.");
     }
     else if (cur.sd != nullptr)
     {
@@ -667,41 +667,41 @@ Status Document::makeStatus (const Request& req, const std::vector<juce::ARAPlay
         if (cur.phase == Status::loadingModels)
         {
             st.phase = Status::loadingModels;
-            st.activity = juce::String::fromUTF8 ("Lade KI-Stimmen: ") + cur.what + juce::String::fromUTF8 (" …");
-            st.detail = juce::String::fromUTF8 ("Beim ersten Mal dauert das einige Sekunden.");
+            st.activity = kmlang::tr ("Loading AI voices: ", "Lade KI-Stimmen: ") + cur.what + juce::String::fromUTF8 (" …");
+            st.detail = kmlang::tr ("The first time takes a few seconds.", "Beim ersten Mal dauert das einige Sekunden.");
         }
         else
         {
             st.phase = Status::computing;
-            st.activity = "Berechne " + cur.what + "  " + juce::String (juce::roundToInt (cur.progress * 100.0f)) + " %";
-            st.detail = (srcName.isNotEmpty() ? "Aufnahme: " + srcName + "   ·   " : juce::String())
-                      + (st.etaSeconds > 0 ? "noch ca. " + timeText (st.etaSeconds) + "   ·   " : juce::String())
-                      + juce::String::fromUTF8 ("Fertige Teile sind sofort hörbar.");
+            st.activity = kmlang::tr ("Rendering ", "Berechne ") + cur.what + "  " + juce::String (juce::roundToInt (cur.progress * 100.0f)) + " %";
+            st.detail = (srcName.isNotEmpty() ? kmlang::tr ("Recording: ", "Aufnahme: ") + srcName + "   ·   " : juce::String())
+                      + (st.etaSeconds > 0 ? kmlang::tr ("approx. ", "noch ca. ") + timeText (st.etaSeconds) + "   ·   " : juce::String())
+                      + kmlang::tr ("Finished parts are audible right away.", "Fertige Teile sind sofort hörbar.");
         }
     }
     else if (st.overall >= 0.999f)
     {
         st.phase = Status::ready;
-        st.activity = juce::String::fromUTF8 ("✓ Alles berechnet – Harmonien bereit");
-        st.detail = juce::String::fromUTF8 ("Lautstärke, Stereoposition, Solo und HUMANIZE wirken sofort. Tonart, Intervall, Oktave oder FEELING = neu berechnen.");
+        st.activity = kmlang::tr ("✓ All rendered – harmonies ready", "✓ Alles berechnet – Harmonien bereit");
+        st.detail = kmlang::tr ("Level, stereo position, solo and HUMANIZE work instantly. Key, interval, octave or FEELING = re-render.", "Lautstärke, Stereoposition, Solo und HUMANIZE wirken sofort. Tonart, Intervall, Oktave oder FEELING = neu berechnen.");
     }
     else if (err.isNotEmpty())
     {
         st.phase = Status::error;
-        st.activity = juce::String::fromUTF8 ("Fehler beim Berechnen");
+        st.activity = kmlang::tr ("Rendering error", "Fehler beim Berechnen");
         st.detail = err;
     }
     else if (waitingIdx >= 0)
     {
         st.phase = Status::readingAudio;
-        st.activity = juce::String::fromUTF8 ("Warte auf die Aufnahme vom Projekt …");
-        st.detail = sources[(size_t) waitingIdx]->state.load() == 3 ? juce::String::fromUTF8 ("Lesen fehlgeschlagen – wird beim nächsten Freigeben erneut versucht.")
-                                                                    : juce::String::fromUTF8 ("Die DAW gibt die Aufnahme gleich frei.");
+        st.activity = kmlang::tr ("Waiting for the recording from the project …", "Warte auf die Aufnahme vom Projekt …");
+        st.detail = sources[(size_t) waitingIdx]->state.load() == 3 ? kmlang::tr ("Reading failed – will retry the next time the DAW releases it.", "Lesen fehlgeschlagen – wird beim nächsten Freigeben erneut versucht.")
+                                                                    : kmlang::tr ("The DAW will release the recording in a moment.", "Die DAW gibt die Aufnahme gleich frei.");
     }
     else
     {
         st.phase = Status::idle;
-        st.activity = juce::String::fromUTF8 ("Startet gleich …");
+        st.activity = kmlang::tr ("Starting in a moment …", "Startet gleich …");
         st.detail = {};
     }
     return st;

@@ -6,6 +6,7 @@
 #include <JuceHeader.h>
 #include "dsp/KMHarmony.h"
 #include "KMChordLink.h"
+#include "KMLang.h"
 
 namespace kmara
 {

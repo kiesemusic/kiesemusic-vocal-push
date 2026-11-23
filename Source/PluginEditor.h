@@ -353,22 +353,25 @@ private:
     void drawChords (juce::Graphics&, juce::Rectangle<float>);
     void drawDelay (juce::Graphics&, juce::Rectangle<float>);
     void drawReverb (juce::Graphics&, juce::Rectangle<float>);
+    void drawVoicingIcon (juce::Graphics&, juce::Rectangle<float>);
     KMVocalPushProcessor& proc;
     kmui::BackgroundCache cache;
-    juce::Rectangle<int> chordCard, dlyCard, revCard;
+    juce::Rectangle<int> chordCard, dlyCard, revCard, dlyFiltBox, revFiltBox;
+    juce::Rectangle<float> laneL, laneR;                 // Lanes im Delay-Bildschirm (für die Knöpfe darin)
     kmui::PowerButton dlyPower, revPower;
-    kmui::VisualScreen chordScreen { "" }, dlyScreen { "" }, revScreen { "" };
+    kmui::VisualScreen chordScreen { "" }, dlyScreen { "" }, revScreen { "" }, voicingIcon { "" };
     juce::ComboBox dlyDivL, dlyDivR, dlyRoleL, dlyRoleR;
     std::unique_ptr<juce::ComboBoxParameterAttachment> attDivL, attDivR, attRoleL, attRoleR;
-    kmui::Segments dlyMode, dlyOct, revVoicing, revChar;
-    kmui::Toggle dlyOrbit, revOrbit, revFuture;
+    kmui::Segments dlyMode, dlyOct, revType, revVoicing, revChar, revTiming, revTail;
+    kmui::Toggle dlyOrbit, revOrbit;
+    FreqRange dlyFilter, revFilter;
     kmui::MiniSlider dlyMix, dlyFb, dlyDuck, dlyOrbitRate, revMix, revSize, revGlide, revDuck, revOrbitRate;
     km::hfx::Meters m;
     std::shared_ptr<const kmchord::Timeline> tl;
     static constexpr int kHist = 300;
     std::array<std::array<float, kHist>, km::hfx::kMaxRevVoices> revHist {};
     std::array<float, kHist> leadHist {};
-    int histPos = 0; float ph = 0;
+    int histPos = 0; float ph = 0, leadRef = 62.0f;
 };
 
 // Geheime Funktion: erscheint mittig über dem Plugin, Hintergrund unscharf (erst Sicherheitsabfrage, dann das Gadget)
@@ -460,13 +463,17 @@ private:
         juce::Array<juce::File> userFiles;
         std::unique_ptr<juce::FileChooser> chooser;
         juce::TooltipWindow tooltips { this, 700 };
+        juce::TextButton langEn { "EN" }, langDe { "DE" };     // Sprache (unten in der Fußzeile)
+        std::function<void()> onLanguageChanged;
+        int currentPage = 0;
         float phase = 0;
     };
 
     void timerCallback() override;
 
+    void rebuildContent();
     kmui::LookAndFeel lnf;
-    Content content;
+    std::unique_ptr<Content> content;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KMVocalPushEditor)
 };

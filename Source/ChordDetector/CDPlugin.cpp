@@ -3,6 +3,7 @@
 // große Plugin weiter (BEAT-Modus über ARA). Der Ton der Akkord-Spur bleibt unverändert.
 #include <JuceHeader.h>
 #include "CDAra.h"
+#include "../KMLang.h"
 
 namespace
 {
@@ -142,12 +143,12 @@ public:
 
         // Status
         juce::String status; juce::Colour sc = cDim;
-        if (! proc.bound()) { status = juce::String::fromUTF8 ("Nicht über ARA geladen – in Reaper als ARA-Effekt auf die Akkord-Spur legen (FX-Liste: \"ARA\")."); sc = cOrange; }
-        else if (tl.state == 0) status = juce::String::fromUTF8 ("Warte auf Audio der Akkord-Spur …");
-        else if (tl.state == 1) { status = juce::String::fromUTF8 ("Analysiere Akkorde … ") + juce::String (juce::roundToInt (tl.progress * 100.0f)) + " %"; sc = cGold; }
-        else { status = juce::String::fromUTF8 ("Bereit ✓  ") + juce::String ((int) tl.segs.size()) + " Abschnitte"
-                        + (tl.trackName.isNotEmpty() ? juce::String::fromUTF8 ("  ·  Spur: ") + tl.trackName : juce::String())
-                        + juce::String::fromUTF8 ("  ·  wird an Vocal Push weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
+        if (! proc.bound()) { status = kmlang::tr ("Not loaded via ARA – in Reaper, insert it as an ARA effect on the chord track (FX list: \"ARA\").", "Nicht über ARA geladen – in Reaper als ARA-Effekt auf die Akkord-Spur legen (FX-Liste: \"ARA\")."); sc = cOrange; }
+        else if (tl.state == 0) status = kmlang::tr ("Waiting for audio from the chord track …", "Warte auf Audio der Akkord-Spur …");
+        else if (tl.state == 1) { status = kmlang::tr ("Analysing chords … ", "Analysiere Akkorde … ") + juce::String (juce::roundToInt (tl.progress * 100.0f)) + " %"; sc = cGold; }
+        else { status = kmlang::tr ("Ready ✓  ", "Bereit ✓  ") + juce::String ((int) tl.segs.size()) + kmlang::tr (" sections", " Abschnitte")
+                        + (tl.trackName.isNotEmpty() ? kmlang::tr ("  ·  track: ", "  ·  Spur: ") + tl.trackName : juce::String())
+                        + kmlang::tr ("  ·  sent to Vocal Push (CHORD DETECTOR mode)", "  ·  wird an Vocal Push weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
         g.setColour (sc); g.setFont (juce::FontOptions (11.5f));
         g.drawFittedText (status, r.removeFromTop (30), juce::Justification::centredLeft, 2);
 
@@ -158,7 +159,7 @@ public:
         g.setColour (now >= 0 ? cGold : cDim); g.setFont (juce::FontOptions (44.0f, juce::Font::bold));
         g.drawText (kmchord::chordName (now), mid.removeFromLeft (170), juce::Justification::centred);
         g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
-        g.drawFittedText (juce::String::fromUTF8 ("Aktueller Akkord an der Abspielposition.\nIm großen Plugin unter HARMONY den Modus BEAT wählen."),
+        g.drawFittedText (kmlang::tr ("Current chord at the playback position.\nIn the main plugin choose HARMONY mode CHORD DETECTOR.", "Aktueller Akkord an der Abspielposition.\nIm großen Plugin unter HARMONY den Modus BEAT wählen."),
                           mid.reduced (10, 6), juce::Justification::centredLeft, 3);
         r.removeFromTop (10);
 
@@ -182,9 +183,9 @@ public:
             }
             if (ph >= t0 && ph <= t1) { g.setColour (juce::Colours::white); g.fillRect (xOf (ph) - 1.0f, bar.getY(), 2.0f, bar.getHeight()); }
         }
-        else { g.setColour (cDim); g.setFont (juce::FontOptions (11.0f)); g.drawText ("(noch keine Akkorde)", bar, juce::Justification::centred); }
+        else { g.setColour (cDim); g.setFont (juce::FontOptions (11.0f)); g.drawText (kmlang::tr ("(no chords yet)", "(noch keine Akkorde)"), bar, juce::Justification::centred); }
         g.setColour (cDim); g.setFont (juce::FontOptions (10.0f));
-        g.drawText (juce::String::fromUTF8 ("Akkord anklicken, um ihn zu korrigieren  ·  ● = von Hand geändert"), r.removeFromTop (16), juce::Justification::centredLeft);
+        g.drawText (kmlang::tr ("Click a chord to correct it  ·  ● = changed by hand", "Akkord anklicken, um ihn zu korrigieren  ·  ● = von Hand geändert"), r.removeFromTop (16), juce::Justification::centredLeft);
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -198,11 +199,11 @@ public:
         const auto seg = *hit;
         juce::PopupMenu m, dur, moll;
         for (int r = 0; r < 12; ++r) { dur.addItem (100 + r * 2, kmchord::chordName (r * 2), true, seg.chord == r * 2); moll.addItem (100 + r * 2 + 1, kmchord::chordName (r * 2 + 1), true, seg.chord == r * 2 + 1); }
-        m.addSectionHeader (juce::String::fromUTF8 ("Akkord ") + kmchord::chordName (seg.chord) + juce::String::fromUTF8 (" ändern"));
-        m.addSubMenu ("Dur", dur); m.addSubMenu ("Moll", moll);
-        m.addItem (2, "Kein Akkord");
+        m.addSectionHeader (kmlang::tr ("Change chord ", "Akkord ") + kmchord::chordName (seg.chord) + kmlang::tr ("", " ändern"));
+        m.addSubMenu (kmlang::tr ("Major", "Dur"), dur); m.addSubMenu (kmlang::tr ("Minor", "Moll"), moll);
+        m.addItem (2, kmlang::tr ("No chord", "Kein Akkord"));
         m.addSeparator();
-        m.addItem (1, "Automatisch (wie erkannt)", seg.manual);
+        m.addItem (1, kmlang::tr ("Automatic (as detected)", "Automatisch (wie erkannt)"), seg.manual);
         juce::Component::SafePointer<CDEditor> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 1, 1)), [safe, seg] (int res)
         {
