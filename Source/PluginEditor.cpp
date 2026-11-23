@@ -2483,7 +2483,7 @@ void HarmonicFxPage::resized()
         auto in = revCard.reduced (14).withTrimmedTop (34);
         revScreen.setBounds (in.removeFromTop (screenH)); in.removeFromTop (28);
         auto row = in.removeFromTop (26);
-        revType.setBounds (row.removeFromLeft (340)); row.removeFromLeft (14); revVoicing.setBounds (row);
+        revType.setBounds (row.removeFromLeft (250)); row.removeFromLeft (14); revVoicing.setBounds (row);
         in.removeFromTop (24);
         row = in.removeFromTop (26);
         revChar.setBounds (row.removeFromLeft (150)); row.removeFromLeft (6); voicingIcon.setBounds (row.removeFromLeft (46)); row.removeFromLeft (14);

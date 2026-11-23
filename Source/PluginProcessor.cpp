@@ -577,7 +577,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hr.on = revExt;
         hr.mix = get (pid::hxRevMix) / 100.0f; hr.size = get (pid::hxRevSize) / 100.0f; hr.duck = get (pid::hxRevDuck) / 100.0f;
         hr.voicing = (int) get (pid::hxRevVoicing); hr.character = (int) get (pid::hxRevChar); hr.glide = get (pid::hxRevGlide);
-        hr.future = (int) get (pid::hxRevTiming) == 1; hr.algo = (int) get (pid::hxRevType); hr.tailGlide = (int) get (pid::hxRevTail) == 0; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
+        hr.future = (int) get (pid::hxRevTiming) == 1; hr.algo = (int) get (pid::hxRevType) == 1 ? 2 : 0;   // WARM HALL / CATHEDRAL hr.tailGlide = (int) get (pid::hxRevTail) == 0; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
         post.setHarmonicFx (hc, hd, hr);
     }
     {

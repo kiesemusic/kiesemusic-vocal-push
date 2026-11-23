@@ -27,7 +27,7 @@ Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 53 ms verz�
 
 ## v17 (Test)
 - Sprache EN/DE unten in der Fußzeile umschaltbar (Standard EN, wird pro Rechner gemerkt; der Chord Detector übernimmt sie nach Neustart der DAW).
-- CHORD REVERB komplett neu: ohne Verzug, neue warme Hall-Algorithmen (WARM HALL, SILK PLATE, CATHEDRAL), großer Akkord (6 Stimmen), Ausklang gleitet mit oder blendet aus, LAGE ENG/WEIT, TIMING AUF DEN AKKORD/VORAUS, Filter.
+- CHORD REVERB komplett neu: ohne Verzug, neue warme Hall-Algorithmen (WARM HALL, CATHEDRAL), großer Akkord (6 Stimmen), Ausklang gleitet mit oder blendet aus, LAGE ENG/WEIT, TIMING AUF DEN AKKORD/VORAUS, Filter.
 - HARMONIC DELAY: Tropfen zeigen die Tonhöhe, Notenwert/Stimme direkt in den L/R-Lanes, RANDOM zuerst (Standard), Filter, ORBIT 0,08 Hz.
 
 ## Und dann wäre da noch …

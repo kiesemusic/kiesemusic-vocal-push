@@ -63,7 +63,7 @@ namespace choices
     inline const juce::StringArray hxVoicings { "DREIKLANG", "GROSSER AKKORD" };
     inline const juce::StringArray hxChars { "ENG", "WEIT" };
     inline const juce::StringArray hxTimings { "AUF DEN AKKORD", "VORAUS" };
-    inline const juce::StringArray hxRevTypes { "WARM HALL", "SILK PLATE", "CATHEDRAL" };
+    inline const juce::StringArray hxRevTypes { "WARM HALL", "CATHEDRAL" };
     inline const juce::StringArray hxRevTails { "GLEITET MIT", "BLENDET AUS" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
