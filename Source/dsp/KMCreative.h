@@ -200,6 +200,7 @@ public:
         double delayModMs = 0.0, delayModRate = 0.0;   // langsam wandernder Zeitversatz (Chor-Lockerheit)
     };
 
+    void setPitch (double ratio, double rho) { cfg.ratio = ratio; cfg.rho = rho; }
     void prepare (double sampleRate, const Cfg& c)
     {
         fs = sampleRate; cfg = c; rnd = Noise (c.seed * 2654435761u + 7u);
@@ -308,6 +309,7 @@ public:
         double hp = 200, lp = 5000, gain = 1.0;
         bool useRoom = false; double roomSize = 1, roomRt = 1, roomDamp = 5000, roomPre = 10, roomWet = 0.3, dry = 1.0;
     };
+    void setVoicePitch (int i, double ratio, double rho) { if (i >= 0 && i < (int) voices.size()) voices[(size_t) i]->setPitch (ratio, rho); }
     void prepare (double sampleRate, const Setup& s)
     {
         fs = sampleRate; setup = s; voices.clear();
@@ -769,6 +771,7 @@ struct CreativeParams
     int reverseDiv = 1, gateDiv = 2;
     double glideLen = 4.0, glideDepth = 7.0, glideStart = 0.25, glideTempo = 0.6;   // Sekunden, Halbtöne, Anteile
     double glideLC = 180.0, glideHC = 12000.0, octLC = 50.0, octHC = 6000.0;        // Low/High Cut der Effekte
+    double monsterL = 3.0, monsterR = 6.0;           // MONSTER GANG: Halbtöne tiefer, links / rechts
     bool octaveWide = true, enabled = true;
     double choirLimitHz = 440.0;                 // ab dieser Tonhöhe der Hauptstimme singt der Kinderchor eine Oktave tiefer
     bool pitchOn = false, pitchDub = false; int pitchTime = 2; double pitchDepth = 5.0, pitchLevel = 0.7;
@@ -954,6 +957,15 @@ public:
             acc (cfChoir, a * gain (lv[cfChoir]), b * gain (lv[cfChoir]));
         }
         if (on (cfStadium)) { stadium.process (hist, tracker, base, a, b); acc (cfStadium, a * gain (lv[cfStadium]), b * gain (lv[cfStadium])); }
+        if (on (cfMonster))
+        {
+            if (prm.monsterL != curMonL || prm.monsterR != curMonR)
+            {   // tiefer = auch etwas dunklere Klangfarbe (Formant), damit es natürlich bleibt
+                curMonL = prm.monsterL; curMonR = prm.monsterR;
+                monster.setVoicePitch (0, std::pow (2.0, -curMonL / 12.0), 1.0 - 0.0133 * curMonL);
+                monster.setVoicePitch (1, std::pow (2.0, -curMonR / 12.0), 1.0 - 0.0133 * curMonR);
+            }
+        }
         if (on (cfMonster)) { monster.process (hist, tracker, base, a, b); acc (cfMonster, a * gain (lv[cfMonster]), b * gain (lv[cfMonster])); }
         if (on (cfVinyl))   { vinyl.process (dMono, a, b);                 acc (cfVinyl, a * gain (lv[cfVinyl]), b * gain (lv[cfVinyl])); }
         if (on (cfGlide))   { glide.setCuts (prm.glideLC, prm.glideHC); glide.process (dMono, GlideVerb::shapeFrom (prm.glideLen, prm.glideDepth, prm.glideStart, prm.glideTempo), a, b); acc (cfGlide, a * gain (lv[cfGlide]), b * gain (lv[cfGlide])); }
@@ -994,6 +1006,7 @@ private:
     PitchTracker tracker;
     std::array<DelayLine, 2> look;
     VoiceLayer octMono, octWide, doubles, choirHi, choirLo, stadium, monster;
+    double curMonL = 3.0, curMonR = 6.0;
     RhythmicGate gate; GlideVerb glide; ReverseFx reverse; VinylGhost vinyl; PitchDrift pitch;
     Biquad octHP, octLP, octPk;
     double curOctLC = 50, curOctHC = 6000;

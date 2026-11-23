@@ -162,6 +162,7 @@ private:
     };
     std::array<Card, km::cfCount> cards;
     kmui::Segments revDiv, gateDiv, octMode;
+    kmui::MiniSlider monsterL, monsterR;                             // MONSTER GANG
     kmui::MiniSlider glideLen, glideDepth, glideStart, glideTempo;    // GLIDE REVERB
     FreqRange glideCut, octCut;                                       // Low/High Cut in der Grafik
     ChoirRoll choirRoll;                         // öffnet sich erst per Knopf (Popup)
@@ -277,7 +278,9 @@ private:
     void renderStatic (juce::Graphics&);
     void chooseFolder();
     void select (int slot);
+    void showChordHelp();
     KMVocalPushProcessor& proc;
+    juce::TextButton helpBtn { "?" };
     kmui::BackgroundCache cache;
     juce::Rectangle<int> leftCard, stageCard, tilesCard;
     juce::TextButton folderBtn, gpuBtn { "GPU" }, cpuBtn { "CPU" };
@@ -298,7 +301,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::StringArray names;
     juce::String folderText, errText, backend { "-" };
-    int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0, midiHeld = 0; float scDb = -100.0f; bool keyKnown = false; bool keyMinor = false, chordMinor = false, overload = false, active = false, loading = false;
+    int mode = 0, keyTonic = 0, chordRoot = -1, loaded = 0, midiHeld = 0; float scDb = -100.0f; bool detectorOk = false; bool keyKnown = false; bool keyMinor = false, chordMinor = false, overload = false, active = false, loading = false;
     float cpu = 0;
     int slowTick = 0, rescanCount = 0, logCount = 0;
 };
@@ -333,6 +336,25 @@ private:
     kmui::HFader amount;
 };
 
+// Geheime Funktion: erscheint mittig über dem Plugin, Hintergrund unscharf (erst Sicherheitsabfrage, dann das Gadget)
+class SecretOverlay : public juce::Component
+{
+public:
+    SecretOverlay (juce::Component& host, KMVocalPushProcessor& p, std::function<void()> onClose);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+private:
+    void showGadget();
+    KMVocalPushProcessor& proc;
+    std::function<void()> closeFn;
+    juce::Image blurred;
+    juce::Rectangle<int> card;
+    bool gadget = false;
+    juce::TextButton yes { "JA" }, no { "NEIN" };
+    std::unique_ptr<DontPushPanel> panel;
+};
+
 // Geheimer Zugang: Faust neben "VOCAL PUSH" – 3x klicken, Sicherheitsabfrage, dann das Gadget
 class FistButton : public juce::Component
 {
@@ -347,6 +369,7 @@ public:
 private:
     bool active() const;
     void openGadget();
+    std::unique_ptr<SecretOverlay> overlay;
     float press = 0;
     KMVocalPushProcessor& proc;
     bool hover = false; float ph = 0;

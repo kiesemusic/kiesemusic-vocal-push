@@ -18,6 +18,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
       apvts (*this, nullptr, "KMVocalPush", createLayout())
 {
     apvts.state.setProperty ("darkMode", true, nullptr);
+    apvts.state.setProperty ("slotRow", 6, nullptr);   // 6 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
    #if KM_HAS_BURPS
     burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
    #endif
@@ -187,6 +188,11 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::cGlideDepth, 1 }, "Glide Reverb Depth", NormalisableRange<float> (0.0f, 12.0f, 1.0f), 7.0f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v < 0.5f ? String ("0 ST") : "-" + String (roundToInt (v)) + " ST"; })));
         fl (pid::cGlideStart, "Glide Reverb Start (of length)", 0, 100, 25, pct);
+        auto stS = [] (float v, int) { return String (roundToInt (v)) + " ST"; };
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::cMonsterL, 1 }, "Monster Gang Left Pitch", NormalisableRange<float> (-12.0f, -1.0f, 1.0f), -3.0f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction (stS)));
+        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::cMonsterR, 1 }, "Monster Gang Right Pitch", NormalisableRange<float> (-12.0f, -1.0f, 1.0f), -6.0f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction (stS)));
         fl (pid::cGlideTempo, "Glide Reverb Glide Time (of rest)", 0, 100, 60, pct);
         auto hzS = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"; };
         auto freq = [&] (const String& id, const char* name, float lo, float hi, float def)
@@ -272,6 +278,7 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     oversampler->initProcessing ((size_t) samplesPerBlock);
     core.prepare (sampleRate * 2.0);
     harmonyCore.prepare (sampleRate); harmonyDbl.prepare (sampleRate);
+    for (auto& d : araDbl) d.prepare (sampleRate);
     harmonyVerb.prepare (sampleRate);
     harmonyVerb.configureCustom (1.45, 3.4, 6200, 30, 0.72, 1.2, 0.4);
     harmonyCoreBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
@@ -316,7 +323,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         kmara::Mix mix;
         mix.harmonies = wantHarm;
         mix.humanize = get (pid::hHumanize) / 100.0f;
-        mix.readers = araHum.data(); mix.xfade = araXf.data(); mix.noteNow = araNoteNow.data();
+        mix.readers = araHum.data(); mix.xfade = araXf.data(); mix.noteNow = araNoteNow.data(); mix.doublers = araDbl.data();
+        for (int i = 0; i < km::harmony::kSlots; ++i) mix.wide[(size_t) i] = slotWide[(size_t) i].load();
         const float master = masterGain (get (pid::hMaster) / 100.0f);
         bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -389,6 +397,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.creative.reverseDiv = (int) get (pid::cRevDiv);
     p.creative.gateDiv = (int) get (pid::cGateDiv);
     p.creative.glideLen = get (pid::cGlideLen); p.creative.glideDepth = get (pid::cGlideDepth);
+    p.creative.monsterL = -get (pid::cMonsterL); p.creative.monsterR = -get (pid::cMonsterR);
     p.creative.glideStart = get (pid::cGlideStart) / 100.0f; p.creative.glideTempo = get (pid::cGlideTempo) / 100.0f;
     p.creative.glideLC = get (pid::cGlideLC); p.creative.glideHC = get (pid::cGlideHC); p.creative.octLC = get (pid::cOctLC); p.creative.octHC = get (pid::cOctHC); p.creative.bpm = bpm; p.creative.ppq = ppq;
     p.creative.enabled = get (pid::creativeOn) > 0.5f;
@@ -423,6 +432,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         for (int i = 0; i < km::harmony::kSlots; ++i)
         {
             auto& sl = hp.slot[(size_t) i];
+            sl.wide = slotWide[(size_t) i].load();
             sl.on = ((mask >> i) & 1u) != 0 && get (pid::hOn (i)) > 0.5f;
             sl.level = (! anySolo || get (pid::hSolo (i)) > 0.5f) ? get (pid::hLvl (i)) / 100.0f : 0.0f; sl.pan = get (pid::hPan (i)) / 100.0f;
             sl.octave = (int) get (pid::hOct (i)) - 1; sl.interval = (int) get (pid::hInt (i)); sl.midiNote = (int) get (pid::hMidi (i)); sl.noteMask = (int) get (pid::hMask (i));
@@ -665,11 +675,8 @@ bool KMVocalPushProcessor::loadUserPreset (const File& file)
         {
             const bool dark = isDarkMode();
             // ältere Projekte kennen die ON-Schalter der Creative-Effekte noch nicht: Effekte mit Pegel > 0 einschalten
-            const bool oldCreative = xml->getChildByAttribute ("id", pid::creative[0] + "On") == nullptr;
             apvts.replaceState (ValueTree::fromXml (*xml));
-            if (oldCreative)
-                for (int i = 0; i < km::cfCount; ++i)
-                    if (auto* pp = apvts.getParameter (pid::creative[i] + "On")) pp->setValueNotifyingHost (get (pid::creative[i]) > 0.0f ? 1.0f : 0.0f);
+            migrateState (*xml);
             scanHarmonyFolder();   // gespeicherte Stimmen-Plätze übernehmen
             setDarkMode (dark);                      // Darstellung bleibt wie gewählt
             return true;
@@ -854,14 +861,14 @@ void KMVocalPushProcessor::updateAra()
     else if (! modeOk && em == km::harmony::modeBeat)
     {
         st.phase = kmara::Status::notAvailable;
-        st.activity = String::fromUTF8 ("BEAT: \"Vocal Push Chord Detector\" fehlt");
-        st.detail = String::fromUTF8 ("Den Chord Detector als ARA-Effekt auf die Akkord-Spur legen – dann wird BEAT hier im Hintergrund berechnet.");
+        st.activity = String::fromUTF8 ("CHORD DETECTOR: Plugin fehlt");
+        st.detail = String::fromUTF8 ("\"Vocal Push Chord Detector\" als ARA-Effekt auf die Akkord-Spur legen – dann wird hier im Hintergrund berechnet.");
     }
     else if (! modeOk)
     {
         st.phase = kmara::Status::notAvailable;
         st.activity = String::fromUTF8 ("MIDI läuft live (nicht im Hintergrund)");
-        st.detail = String::fromUTF8 ("Im Hintergrund berechnet werden TONART und BEAT (mit Chord Detector). MIDI braucht das Live-Signal.");
+        st.detail = String::fromUTF8 ("Im Hintergrund berechnet werden TONART und CHORD DETECTOR. MIDI braucht das Live-Signal.");
     }
     if (beatViaAra)
     {   // AKKORD-Anzeige: Akkord an der Abspielposition
@@ -951,6 +958,8 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     for (int i = 0; i < km::harmony::kSlots; ++i)
         if (all[i].isNotEmpty()) { filesBySlot[(size_t) i] = byName[all[i].toLowerCase()]; if (isFemaleVoiceName (all[i])) fm |= 1u << i; }
     femaleMask = fm;
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+        slotWide[(size_t) i] = all[i].containsIgnoreCase ("stadium") || all[i].containsIgnoreCase ("stadion");
     if (dir.isDirectory() && (fem.size() + mal.size()) > 0) apvts.state.setProperty ("harmonySlots", all.joinIntoString ("|"), nullptr);
     uint32_t m = 0; for (int i = 0; i < all.size(); ++i) if (all[i].isNotEmpty()) m |= 1u << i;
     const ScopedLock sl (harmonyLock);
@@ -1011,12 +1020,36 @@ void KMVocalPushProcessor::getStateInformation (MemoryBlock& destData)
     if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, destData);
 }
 
+// ältere Projekte/Presets an neue Versionen anpassen
+void KMVocalPushProcessor::migrateState (const XmlElement& xml)
+{
+    auto setP = [this] (const String& id, float plain) { if (auto* pp = apvts.getParameter (id)) pp->setValueNotifyingHost (pp->convertTo0to1 (plain)); };
+    // ON-Schalter der Creative-Effekte gab es früher nicht: Effekte mit Pegel > 0 einschalten
+    if (xml.getChildByAttribute ("id", pid::creative[0] + "On") == nullptr)
+        for (int i = 0; i < km::cfCount; ++i) setP (pid::creative[i] + "On", get (pid::creative[i]) > 0.0f ? 1.0f : 0.0f);
+    // früher 5 Stimmen pro Reihe, jetzt 6: Männer-Plätze 5..9 rücken auf 6..10 (Einstellungen bleiben erhalten)
+    if ((int) apvts.state.getProperty ("slotRow", 5) != 6)
+    {
+        const std::function<String (int)> ids[] = { pid::hOn, pid::hLvl, pid::hPan, pid::hOct, pid::hInt, pid::hMidi, pid::hSolo, pid::hMask };
+        if (xml.getChildByAttribute ("id", pid::hOn (5)) != nullptr)
+            for (auto& f : ids)
+            {
+                for (int i = 9; i >= 5; --i) setP (f (i + 1), get (f (i)));
+                if (auto* pp = apvts.getParameter (f (5))) pp->setValueNotifyingHost (pp->getDefaultValue());
+            }
+        StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
+        if (prev.size() >= 5) { prev.insert (5, String()); apvts.state.setProperty ("harmonySlots", prev.joinIntoString ("|"), nullptr); }
+        apvts.state.setProperty ("slotRow", 6, nullptr);
+    }
+}
+
 void KMVocalPushProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
         {
             apvts.replaceState (ValueTree::fromXml (*xml));
+            migrateState (*xml);
             scanHarmonyFolder();   // gespeicherte Stimmen-Plätze übernehmen
             const String hf = apvts.state.getProperty ("harmonyFolder", String()).toString();
             // Ordner aus dem Projekt nur übernehmen, wenn es ihn auf diesem Rechner gibt – sonst bleibt der gemerkte

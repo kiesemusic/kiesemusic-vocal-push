@@ -55,6 +55,13 @@ namespace kmcd
         juce::ReadWriteLock modelLock;
         kmchord::Timeline timeline() { const juce::ScopedLock sl (tlLock); return current; }
 
+        // manuelle Korrekturen (Projektzeit): chord = root*2+moll, -1 = kein Akkord
+        struct Override { double t = 0; int chord = -1; };
+        void setOverride (double t0, double t1, int chord);          // ersetzt alle Korrekturen in [t0, t1) durch eine
+        void clearOverrides (double t0, double t1);
+        juce::MemoryBlock saveOverrides();
+        void loadOverrides (const void* data, size_t size);
+
     protected:
         void willBeginEditing (juce::ARADocument*) override { modelLock.enterWrite(); }
         void didEndEditing (juce::ARADocument*) override    { modelLock.exitWrite(); dirty = true; notify(); }
@@ -62,8 +69,8 @@ namespace kmcd
         void didEnableAudioSourceSamplesAccess (juce::ARAAudioSource* src, bool enable) override;
         void doUpdateAudioSourceContent (juce::ARAAudioSource* src, juce::ARAContentUpdateScopes scope) override;
         juce::ARAPlaybackRenderer* doCreatePlaybackRenderer() noexcept override { return new Renderer (getDocumentController(), *this); }
-        bool doRestoreObjectsFromStream (juce::ARAInputStream&, const juce::ARARestoreObjectsFilter*) noexcept override { return true; }
-        bool doStoreObjectsToStream (juce::ARAOutputStream&, const juce::ARAStoreObjectsFilter*) noexcept override { return true; }
+        bool doRestoreObjectsFromStream (juce::ARAInputStream&, const juce::ARARestoreObjectsFilter*) noexcept override;
+        bool doStoreObjectsToStream (juce::ARAOutputStream&, const juce::ARAStoreObjectsFilter*) noexcept override;
 
     private:
         void run() override;
@@ -80,6 +87,8 @@ namespace kmcd
         uint64_t lastWritten = 0;
         int lastState = -1;
         juce::int64 stampCounter = 0;
+        juce::CriticalSection ovLock;
+        std::vector<Override> overrides;
     };
 }
 #endif

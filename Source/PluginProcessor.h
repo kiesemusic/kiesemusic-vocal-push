@@ -16,7 +16,7 @@ namespace pid
         cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cStadium = "cStadium", cMonster = "cMonster",
         cVinyl = "cVinyl", cGate = "cGate", cGlide = "cGlide", cRevDelay = "cRevDelay",
         cRevDiv = "cRevDiv", cGateDiv = "cGateDiv",
-        cGlideLen = "cGlideLen", cGlideDepth = "cGlideDepth", cGlideStart = "cGlideStart", cGlideTempo = "cGlideTempo",
+        cGlideLen = "cGlideLen", cMonsterL = "cMonsterL", cMonsterR = "cMonsterR", cGlideDepth = "cGlideDepth", cGlideStart = "cGlideStart", cGlideTempo = "cGlideTempo",
         cGlideLC = "cGlideLC", cGlideHC = "cGlideHC", cOctLC = "cOctLC", cOctHC = "cOctHC",
         breath = "breath", depop = "depop",
         cOctMode = "cOctMode", cChoirNote = "cChoirNote",
@@ -49,7 +49,7 @@ namespace choices
     inline const juce::StringArray gateDiv { "1/4", "1/8", "1/16", "1/32" };
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
-    inline const juce::StringArray hModes { "TONART", "BEAT", "MIDI" };
+    inline const juce::StringArray hModes { "TONART", "CHORD DETECTOR", "MIDI" };
     inline const juce::StringArray compTypes { "PUSH", "OPTO", "VELVET" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
@@ -150,6 +150,8 @@ public:
     static int keyTonic (int note, int acc) { static const int st[7] = { 9, 11, 0, 2, 4, 5, 7 }; return ((st[juce::jlimit (0, 6, note)] + (acc == 1 ? 1 : acc == 2 ? -1 : 0)) % 12 + 12) % 12; }
     static bool isFemaleVoiceName (const juce::String& n);
     static juce::String cleanVoiceName (const juce::String& raw);
+    void migrateState (const juce::XmlElement& xml);
+    bool chordDetectorLinked() const { return chordTl != nullptr && ! chordTl->empty(); }   // Message-Thread
     static juce::Array<juce::File> harmonyFolderCandidates();
     void rescanHarmony();
     void setHarmonyUseGpu (bool gpu);
@@ -242,7 +244,9 @@ private:
     std::atomic<int> harmonyLatency { 0 };
 
     km::CoreChain core;
-    km::Doubler harmonyDbl;            // eigener Doubler für die Harmonien (gleicher Klang wie in der Kette)
+    km::Doubler harmonyDbl;
+    std::array<km::Doubler, km::harmony::kSlots> araDbl;              // ARA: breiter Doubler pro Stimme (Stadionchor)
+    std::array<std::atomic<bool>, km::harmony::kSlots> slotWide {};   // Stimme ist ein Stadionchor -> immer breit            // eigener Doubler für die Harmonien (gleicher Klang wie in der Kette)
     km::CoreChain harmonyCore;          // gleiche Kette (Kompressor usw.) für die Harmonien
     km::ChainMeters harmonyMeters;
     juce::AudioBuffer<float> harmonyCoreBuf;

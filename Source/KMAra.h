@@ -124,6 +124,8 @@ namespace kmara
         km::HumanizeReader* readers = nullptr;            // pro Stimme (gehört der Plugin-Instanz)
         float* xfade = nullptr;                           // pro Stimme: 0 = alte Berechnung, 1 = neue
         int* noteNow = nullptr;                           // pro Stimme: gerade gesungener Ton (für die Tastatur), -1 = keiner
+        std::array<bool, km::harmony::kSlots> wide {};    // Stimme immer mit breitem Doubler (Stadionchor)
+        km::Doubler* doublers = nullptr;                  // pro Stimme (gehört der Plugin-Instanz)
     };
 
     class Renderer : public juce::ARAPlaybackRenderer

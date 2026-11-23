@@ -27,8 +27,20 @@ public:
     void setCurrentProgram (int) override {}
     const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
-    void getStateInformation (juce::MemoryBlock&) override {}
-    void setStateInformation (const void*, int) override {}
+    // manuelle Akkord-Korrekturen zusätzlich im Plugin-Zustand sichern (falls der Host das ARA-Archiv nicht speichert)
+    void getStateInformation (juce::MemoryBlock& mb) override { if (auto* d = document()) mb = d->saveOverrides(); else mb = pendingState; }
+    void setStateInformation (const void* data, int size) override
+    {
+        pendingState = juce::MemoryBlock (data, (size_t) juce::jmax (0, size));
+        if (auto* d = document()) d->loadOverrides (data, (size_t) juce::jmax (0, size));
+    }
+   #if JucePlugin_Enable_ARA
+    void didBindToARA() noexcept override
+    {
+        if (pendingState.getSize() > 8)
+            if (auto* d = document()) d->loadOverrides (pendingState.getData(), pendingState.getSize());
+    }
+   #endif
     bool isBusesLayoutSupported (const BusesLayout& l) const override
     {
         const auto o = l.getMainOutputChannelSet();
@@ -71,12 +83,22 @@ public:
         return false;
        #endif
     }
+   #if JucePlugin_Enable_ARA
+    kmcd::Document* document() const
+    {
+        if (! isBoundToARA()) return nullptr;
+        if (auto* dc = getDocumentController())
+            return juce::ARADocumentControllerSpecialisation::getSpecialisedDocumentController<kmcd::Document> (dc);
+        return nullptr;
+    }
+   #else
+    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} };
+    NoDoc* document() const { return nullptr; }
+   #endif
     kmchord::Timeline timeline()
     {
        #if JucePlugin_Enable_ARA
-        if (auto* dc = getDocumentController())
-            if (auto* d = juce::ARADocumentControllerSpecialisation::getSpecialisedDocumentController<kmcd::Document> (dc))
-                return d->timeline();
+        if (auto* d = document()) return d->timeline();
        #endif
         return {};
     }
@@ -86,6 +108,7 @@ public:
     bool hasEditor() const override { return true; }
 private:
     double sr = 48000;
+    juce::MemoryBlock pendingState;
 };
 
 //==============================================================================
@@ -103,7 +126,7 @@ public:
         #endif
         , proc (p)
     {
-        setSize (560, 230);
+        setSize (560, 250);
         startTimerHz (15);
     }
 
@@ -139,8 +162,9 @@ public:
                           mid.reduced (10, 6), juce::Justification::centredLeft, 3);
         r.removeFromTop (10);
 
-        // Zeitleiste (ganzer Song)
+        // Zeitleiste (ganzer Song) – Klick auf einen Akkord = korrigieren
         auto bar = r.removeFromTop (44).toFloat();
+        barArea = bar;
         g.setColour (cPanel); g.fillRoundedRectangle (bar, 6.0f);
         if (! tl.segs.empty())
         {
@@ -150,14 +174,45 @@ public:
             {
                 const float x0 = xOf (s.start), x1 = xOf (s.end);
                 const bool cur = ph >= s.start && ph < s.end;
-                const juce::Colour c = juce::Colour::fromHSV ((float) ((s.chord / 2) % 12) / 12.0f, 0.35f, (s.chord & 1) ? 0.55f : 0.75f, 1.0f);
+                const juce::Colour c = s.chord < 0 ? juce::Colour (0xff4a4d55) : juce::Colour::fromHSV ((float) ((s.chord / 2) % 12) / 12.0f, 0.35f, (s.chord & 1) ? 0.55f : 0.75f, 1.0f);
                 g.setColour (c.withAlpha (cur ? 1.0f : 0.7f)); g.fillRect (juce::Rectangle<float> (x0 + 0.5f, bar.getY() + 4, juce::jmax (1.0f, x1 - x0 - 1.0f), bar.getHeight() - 8));
                 if (x1 - x0 > 22.0f) { g.setColour (juce::Colours::black.withAlpha (0.8f)); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
                                        g.drawText (kmchord::chordName (s.chord), juce::Rectangle<float> (x0, bar.getY(), x1 - x0, bar.getHeight()), juce::Justification::centred); }
+                if (s.manual) { g.setColour (juce::Colours::white); g.fillEllipse (x0 + 3.0f, bar.getY() + 6.0f, 5.0f, 5.0f); }   // von Hand korrigiert
             }
             if (ph >= t0 && ph <= t1) { g.setColour (juce::Colours::white); g.fillRect (xOf (ph) - 1.0f, bar.getY(), 2.0f, bar.getHeight()); }
         }
         else { g.setColour (cDim); g.setFont (juce::FontOptions (11.0f)); g.drawText ("(noch keine Akkorde)", bar, juce::Justification::centred); }
+        g.setColour (cDim); g.setFont (juce::FontOptions (10.0f));
+        g.drawText (juce::String::fromUTF8 ("Akkord anklicken, um ihn zu korrigieren  ·  ● = von Hand geändert"), r.removeFromTop (16), juce::Justification::centredLeft);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (tl.segs.empty() || ! barArea.contains (e.position)) return;
+        const double t0 = tl.segs.front().start, t1 = juce::jmax (t0 + 1.0, tl.segs.back().end);
+        const double t = t0 + (e.position.x - barArea.getX()) / barArea.getWidth() * (t1 - t0);
+        const kmchord::Segment* hit = nullptr;
+        for (auto& s : tl.segs) if (t >= s.start && t < s.end) { hit = &s; break; }
+        if (hit == nullptr) return;
+        const auto seg = *hit;
+        juce::PopupMenu m, dur, moll;
+        for (int r = 0; r < 12; ++r) { dur.addItem (100 + r * 2, kmchord::chordName (r * 2), true, seg.chord == r * 2); moll.addItem (100 + r * 2 + 1, kmchord::chordName (r * 2 + 1), true, seg.chord == r * 2 + 1); }
+        m.addSectionHeader (juce::String::fromUTF8 ("Akkord ") + kmchord::chordName (seg.chord) + juce::String::fromUTF8 (" ändern"));
+        m.addSubMenu ("Dur", dur); m.addSubMenu ("Moll", moll);
+        m.addItem (2, "Kein Akkord");
+        m.addSeparator();
+        m.addItem (1, "Automatisch (wie erkannt)", seg.manual);
+        juce::Component::SafePointer<CDEditor> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 1, 1)), [safe, seg] (int res)
+        {
+            if (safe == nullptr || res == 0) return;
+            auto* d = safe->proc.document();
+            if (d == nullptr) return;
+            if (res == 1) d->clearOverrides (seg.start, seg.end);
+            else if (res == 2) d->setOverride (seg.start, seg.end, -1);
+            else if (res >= 100) d->setOverride (seg.start, seg.end, res - 100);
+        });
     }
 
 private:
@@ -169,6 +224,7 @@ private:
     }
     CDProcessor& proc;
     kmchord::Timeline tl;
+    juce::Rectangle<float> barArea;
     double ph = -1;
 };
 

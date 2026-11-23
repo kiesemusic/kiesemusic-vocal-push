@@ -7,7 +7,7 @@
 
 namespace kmchord
 {
-    struct Segment { double start = 0, end = 0; int chord = -1; };     // chord = root*2 + moll
+    struct Segment { double start = 0, end = 0; int chord = -1; bool manual = false; };   // chord = root*2 + moll · manual: vom Nutzer korrigiert (nicht gespeichert)
 
     struct Timeline
     {

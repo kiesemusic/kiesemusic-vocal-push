@@ -9,6 +9,7 @@
 // Die eigentliche KI-Berechnung steckt hinter ContentModel/VoiceModel (ONNX-Anbindung in KMOrt.*).
 #include "KMCreative.h"
 #include "KMChords.h"
+#include "KMColor.h"
 #include <thread>
 #include <chrono>
 #include <mutex>
@@ -36,7 +37,7 @@ struct VoiceModel
 
 namespace harmony
 {
-    constexpr int kSlots = 10;
+    constexpr int kSlots = 12;      // 2 Reihen à 6 (oben Frauen, unten Männer)
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
     constexpr int C = 60, K = 16, R = 8, X = 4, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
     constexpr int A = 52;                                            // Vorausschau der Tonhöhen-Planung (Glides + Verzierungen erkennen)
@@ -221,7 +222,7 @@ private:
 class HarmonyEngine
 {
 public:
-    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; int midiNote = 0; int noteMask = 0xFFF; };   // midiNote: 0 = automatisch, 1..6 = n-te Note von unten · noteMask: erlaubte Töne (Bit 0 = C … Bit 11 = H), nur im Modus TONART
+    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; int midiNote = 0; int noteMask = 0xFFF; bool wide = false; };   // wide: immer mit breitem Doubler (Stadionchor)   // midiNote: 0 = automatisch, 1..6 = n-te Note von unten · noteMask: erlaubte Töne (Bit 0 = C … Bit 11 = H), nur im Modus TONART
     struct Params
     {
         bool enabled = false;
@@ -271,6 +272,7 @@ public:
         writePos = 0; chunkDone = 0; nextChunk = -1; trackPos = 0; active = false;
         for (auto& s : slotRt) s = SlotRt();
         for (int i = 0; i < harmony::kSlots; ++i) slotRt[(size_t) i].hum.reset (7001u + (uint32_t) i);
+        for (auto& d : wideDbl) d.prepare (fs);
         noteRing.assign (frameN, -1000); changeRing.assign (frameN, 0); chordRing.assign (frameN, -1);
         chDecider.reset();
         envDelayed = 0; heldN = 0;
@@ -400,7 +402,9 @@ public:
                 if (slotOut != nullptr) { slotOut[s][i] = sp.on ? v : 0.0f; continue; }
                 const double ang = (rt.pan * 0.5 + 0.5) * kPi * 0.5;
                 const double g = rt.lvl * p.master;
-                sl += v * g * std::cos (ang) * 1.4142; sr += v * g * std::sin (ang) * 1.4142;
+                double vl = v * g * std::cos (ang) * 1.4142, vr = v * g * std::sin (ang) * 1.4142;
+                if (sp.wide) wideDbl[(size_t) s].process (vl, vr, 2, 1.0);       // Stadionchor: immer richtig breit
+                sl += vl; sr += vr;
             }
             hl[i] = (float) sl; hr[i] = (float) sr;
         }
@@ -964,6 +968,7 @@ private:
     PitchTracker tracker;
     std::shared_ptr<ContentModel> content;   // bleibt über prepare() hinweg geladen
     harmony::KeyDetector key;
+    std::array<Doubler, harmony::kSlots> wideDbl;
     std::vector<int16_t> chordRing;                       // erkannter Akkord pro Bild (root*2+moll, -1 = keiner)
     chords::Decider chDecider;
     const std::vector<int16_t>* extChords = nullptr;      // Akkorde von außen (Bild-Index absolut), nur offline

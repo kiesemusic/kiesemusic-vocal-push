@@ -37,7 +37,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v14.1 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v15.0 (Harmony + ARA)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -396,11 +396,11 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
                                                        &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &revSize, &revMix, &revDuck })
         addAndMakeVisible (c);
 
-    compSel.setTooltip (String::fromUTF8 ("Kompressor-Typ: PUSH = laut & dicht (Up + Down) · OPTO = weich & glatt (optisch) · VELVET = regelt nach Wahrnehmung: Silben gleichmäßig vorne, S-Laute und Atmer werden nicht angehoben, Höhen-Resonanzen und Low End werden mitkorrigiert. Der PUSH-Regler steuert bei allen die Stärke."));
+    compSel.setTooltip (String::fromUTF8 ("Kompressor-Typ:  PUSH = laut · dicht · nach vorne   ·   OPTO = weich · glatt · musikalisch   ·   VELVET = seidig · präsent · edel.  Der PUSH-Regler steuert die Stärke."));
     lift.setTooltip ("Macht leise Silben lauter");               tame.setTooltip ("Macht laute Silben leiser");
     breath.setTooltip (String::fromUTF8 ("Atmer automatisch leiser (links) oder betonen (rechts)"));
     depop.setTooltip (String::fromUTF8 ("Glättet P/B-Plosive und Mundklicks automatisch"));
-    deharsh.setTooltip ("Senkt nur stechende Resonanzen ab");    dereverb.setTooltip ("Nimmt Raumklang aus der Aufnahme");
+    deharsh.setTooltip ("Nimmt stechende, harte Stellen raus");    dereverb.setTooltip ("Nimmt Raumklang aus der Aufnahme");
     tone.setTooltip ("WARM - SMOOTH - NEUTRAL - PRESENCE - AIR"); body.setTooltip ("+ Fuelle  /  - Boxiness und Droehnen entfernen");
     dlyDuck.setTooltip ("Drueckt das Delay runter, solange gesungen wird"); revDuck.setTooltip ("Drueckt den Hall runter, solange gesungen wird");
     dlyWidth.setTooltip ("Stereobreite des Delays (50 % = normal)");
@@ -587,7 +587,7 @@ void ChainPage::renderStatic (Graphics& g)
 
     g.setColour (th().dim); g.setFont (font (9.0f, false));
     const int ct = (int) param (proc, pid::compType);
-    g.drawText (ct == 2 ? String::fromUTF8 ("WAHRNEHMUNG  |  SILBEN · RESONANZEN · LOW END") : ct == 1 ? String::fromUTF8 ("OPTISCH  |  WEICH & PROGRAMMABHÄNGIG") : String ("UPWARD + DOWNWARD  |  LOOKAHEAD"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
+    g.drawText (ct == 2 ? String::fromUTF8 ("SEIDIG  ·  PRÄSENT  ·  EDEL") : ct == 1 ? String::fromUTF8 ("WEICH  ·  GLATT  ·  MUSIKALISCH") : String::fromUTF8 ("LAUT  ·  DICHT  ·  NACH VORNE"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
 }
 
 void ChainPage::paint (Graphics& g)
@@ -727,6 +727,7 @@ void ChainPage::tick (float)
 CreativePage::CreativePage (KMVocalPushProcessor& p)
     : proc (p), revDiv (p.apvts, pid::cRevDiv, choices::revDiv), gateDiv (p.apvts, pid::cGateDiv, choices::gateDiv),
       octMode (p.apvts, pid::cOctMode, choices::octMode),
+      monsterL (p.apvts, pid::cMonsterL, "LINKS"), monsterR (p.apvts, pid::cMonsterR, "RECHTS"),
       glideLen (p.apvts, pid::cGlideLen, String::fromUTF8 ("HALL-LÄNGE")), glideDepth (p.apvts, pid::cGlideDepth, "GLIDE-TIEFE"),
       glideStart (p.apvts, pid::cGlideStart, "GLIDE-START"), glideTempo (p.apvts, pid::cGlideTempo, "GLIDE-DAUER"),
       glideCut (p.apvts, pid::cGlideLC, pid::cGlideHC), octCut (p.apvts, pid::cOctLC, pid::cOctHC),
@@ -739,14 +740,14 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
                                          "VINYL GHOST", "RHYTHMIC GATE", "GLIDE REVERB", "REVERSE HALL" };
     const String texts[km::cfCount] = {
         String::fromUTF8 ("Warme, leicht angeraute Unteroktave. MONO = mittig, WIDE = sehr breit."),
-        String::fromUTF8 ("Drei echte zweite Takes mit eigenem Timing und Timbre."),
-        String::fromUTF8 ("Zehn Kinderstimmen +12. Ab der Grenzlinie singt der Chor unisono."),
-        String::fromUTF8 ("Ein ganzes Stadion singt mit, dezent auch eine Oktave höher."),
-        String::fromUTF8 ("Links -3, rechts -6 Halbtöne: eine bedrohliche Gang."),
-        String::fromUTF8 ("Alte Schallplatten-Kopie, minimal später, breit."),
+        String::fromUTF8 ("Wie echte zweite Takes – dicht, breit, lebendig."),
+        String::fromUTF8 ("Ein heller Kinderchor singt mit. Ab der Grenzlinie singt er unisono."),
+        String::fromUTF8 ("Ein ganzes Stadion singt mit."),
+        String::fromUTF8 ("Bedrohliche Gang – Tiefe links und rechts einstellbar."),
+        String::fromUTF8 ("Alte Schallplatten-Kopie, breit und staubig."),
         String::fromUTF8 ("Rhythmisches Gate. Bei 100 % nur noch gegatete Stimme."),
         String(),
-        String::fromUTF8 ("Rückwärts-Hall vor jeder Silbe, ohne Atmer (Latenz).") };
+        String::fromUTF8 ("Rückwärts-Hall vor jeder Silbe (Latenz).") };
 
     for (int i = 0; i < km::cfCount; ++i)
     {
@@ -760,7 +761,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         c.power->setTooltip (String::fromUTF8 ("Effekt ein/aus (gut zum Automatisieren in der DAW)"));
         addAndMakeVisible (*c.screen); addAndMakeVisible (*c.fader); addAndMakeVisible (*c.solo); addAndMakeVisible (*c.power);
     }
-    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &glideLen, &glideDepth, &glideStart, &glideTempo, &glideCut, &octCut, &octMode, &choirOpen, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
+    for (auto* c : std::initializer_list<Component*> { &revDiv, &gateDiv, &monsterL, &monsterR, &glideLen, &glideDepth, &glideStart, &glideTempo, &glideCut, &octCut, &octMode, &choirOpen, &pitchScreen, &pitchOn, &pitchMode, &pitchTime, &pitchDepth, &pitchLevel })
         addAndMakeVisible (c);
     // Start und Dauer hängen von der Länge ab -> Anzeige in Sekunden, die sich mitbewegt
     auto glideShape = [this] { return km::GlideVerb::shapeFrom (param (proc, pid::cGlideLen), param (proc, pid::cGlideDepth),
@@ -769,6 +770,8 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
     glideTempo.valueText = [glideShape] (double) { return String (glideShape().tempo, 1) + " s"; };
     for (auto* m : { &glideLen, &glideDepth, &glideStart, &glideTempo })
         m->onChange = [this] { glideStart.repaint(); glideTempo.repaint(); cards[km::cfGlide].screen->repaint(); };
+    monsterL.setTooltip (String::fromUTF8 ("Wie tief die linke Stimme klingt (-1 bis -12 Halbtöne)"));
+    monsterR.setTooltip (String::fromUTF8 ("Wie tief die rechte Stimme klingt (-1 bis -12 Halbtöne)"));
     glideLen.setTooltip (String::fromUTF8 ("Wie lange der Hall klingt"));
     glideDepth.setTooltip (String::fromUTF8 ("Wie tief der Hall nach unten gleitet (0 bis 12 Halbtöne)"));
     glideStart.setTooltip (String::fromUTF8 ("Wie lange der Hall noch in Originaltonhöhe bleibt (Anteil der Hall-Länge)"));
@@ -1003,6 +1006,11 @@ void CreativePage::resized()
         const int rh = jmin (40, col.getHeight() / 4);
         for (auto* m : { &glideLen, &glideDepth, &glideStart, &glideTempo }) { m->setBounds (col.removeFromTop (rh).withTrimmedBottom (6)); }
     }
+    {   // MONSTER GANG: Tiefe links / rechts
+        const auto& b = cards[km::cfMonster].bounds;
+        auto col = Rectangle<int> (b.getX() + 98, b.getBottom() - 92, b.getWidth() - 108, 84);
+        monsterL.setBounds (col.removeFromTop (42).withTrimmedBottom (6)); monsterR.setBounds (col.withTrimmedBottom (6));
+    }
     octMode.setBounds (extra (cards[km::cfOctave].bounds));
     choirOpen.setBounds (extra (cards[km::cfChoir].bounds));
 
@@ -1035,6 +1043,7 @@ void CreativePage::tick (float phase)
         if (i == km::cfOctave) { dimTo (octMode); dimTo (octCut); }
         if (i == km::cfGlide) { dimTo (glideLen); dimTo (glideDepth); dimTo (glideStart); dimTo (glideTempo); dimTo (glideCut); }
         if (i == km::cfChoir) dimTo (choirOpen);
+        if (i == km::cfMonster) { dimTo (monsterL); dimTo (monsterR); }
         if (std::abs (sc.getAlpha() - a) > 0.01f) sc.setAlpha (a);
         sc.repaint();
     }
@@ -1126,16 +1135,74 @@ void FistButton::mouseDown (const MouseEvent&)
     clicks[0] = clicks[1]; clicks[1] = clicks[2]; clicks[2] = now;
     if (clicks[2] - clicks[0] > 1.2) return;
     clicks = { -10.0, -10.0, -10.0 };
-    SafePointer<FistButton> safe (this);
-    AlertWindow::showAsync (MessageBoxOptions().withIconType (MessageBoxIconType::QuestionIcon).withTitle ("KieseMusic Vocal Push")
-                                .withMessage (String::fromUTF8 ("Bist du dir sicher, dass du das willst?"))
-                                .withButton ("JA").withButton ("NEIN").withAssociatedComponent (this),
-                            [safe] (int result) { if (result == 1 && safe != nullptr) safe->openGadget(); });
+    openGadget();
 }
 void FistButton::openGadget()
 {
+    if (overlay != nullptr) return;
     auto* top = getTopLevelComponent();
-    CallOutBox::launchAsynchronously (std::make_unique<DontPushPanel> (proc), top->getLocalArea (this, getLocalBounds()), top);
+    if (top == nullptr) return;
+    SafePointer<FistButton> safe (this);
+    overlay = std::make_unique<SecretOverlay> (*top, proc, [safe]
+    {
+        MessageManager::callAsync ([safe] { if (safe != nullptr) safe->overlay.reset(); });
+    });
+    top->addAndMakeVisible (*overlay);
+    overlay->toFront (true);
+}
+
+//==============================================================================
+SecretOverlay::SecretOverlay (Component& host, KMVocalPushProcessor& p, std::function<void()> onClose)
+    : proc (p), closeFn (std::move (onClose))
+{
+    setBounds (host.getLocalBounds());
+    // unscharfer Hintergrund: Bild des Plugins klein rechnen und weich wieder hochskalieren
+    auto snap = host.createComponentSnapshot (host.getLocalBounds(), true, 1.0f);
+    const int w = jmax (8, snap.getWidth() / 10), h = jmax (8, snap.getHeight() / 10);
+    juce::Image small (Image::ARGB, w, h, true);
+    { Graphics sg (small); sg.setImageResamplingQuality (Graphics::highResamplingQuality); sg.drawImage (snap, 0, 0, w, h, 0, 0, snap.getWidth(), snap.getHeight()); }
+    juce::Image mid (Image::ARGB, w * 3, h * 3, true);
+    { Graphics mg (mid); mg.setImageResamplingQuality (Graphics::highResamplingQuality); mg.drawImage (small, 0, 0, w * 3, h * 3, 0, 0, w, h); }
+    blurred = mid;
+    for (auto* b : { &yes, &no }) addAndMakeVisible (*b);
+    yes.onClick = [this] { showGadget(); };
+    no.onClick = [this] { if (closeFn) closeFn(); };
+    resized();
+}
+void SecretOverlay::showGadget()
+{
+    gadget = true;
+    yes.setVisible (false); no.setVisible (false);
+    panel = std::make_unique<DontPushPanel> (proc);
+    addAndMakeVisible (*panel);
+    resized(); repaint();
+}
+void SecretOverlay::resized()
+{
+    const int cw = gadget ? 300 : 340, ch = gadget ? 250 : 150;
+    card = Rectangle<int> (cw, ch).withCentre (getLocalBounds().getCentre());
+    if (panel != nullptr) panel->setBounds (card.withSizeKeepingCentre (260, 210));
+    auto br = card.reduced (24).removeFromBottom (32);
+    no.setBounds (br.removeFromRight (110)); br.removeFromRight (12); yes.setBounds (br.removeFromRight (110));
+}
+void SecretOverlay::paint (Graphics& g)
+{
+    g.setImageResamplingQuality (Graphics::highResamplingQuality);
+    g.drawImage (blurred, getLocalBounds().toFloat());
+    g.fillAll (Colours::black.withAlpha (0.45f));
+    g.setColour (Colour (0xf0181a20)); g.fillRoundedRectangle (card.toFloat(), 12.0f);
+    g.setColour (Colour (0xffff3b2a).withAlpha (0.6f)); g.drawRoundedRectangle (card.toFloat().reduced (0.5f), 12.0f, 1.2f);
+    if (! gadget)
+    {
+        g.setColour (Colours::white); g.setFont (font (14.0f));
+        g.drawText ("KieseMusic Vocal Push", card.withHeight (44).translated (0, 12), Justification::centred);
+        g.setColour (Colours::white.withAlpha (0.8f)); g.setFont (font (12.0f, false));
+        g.drawText (String::fromUTF8 ("Bist du dir sicher, dass du das willst?"), card.withHeight (30).translated (0, 52), Justification::centred);
+    }
+}
+void SecretOverlay::mouseDown (const MouseEvent& e)
+{
+    if (! card.contains (e.getPosition()) && closeFn) closeFn();     // Klick daneben = schließen
 }
 
 //==============================================================================
@@ -1374,18 +1441,20 @@ static void setParamGesture (KMVocalPushProcessor& p, const String& id, float va
 // Jede Stimme hat ihre eigene, gedeckte Grundfarbe (oben Frauen, unten Männer) – Kachel, Name und Figur
 static Colour voiceColour (int slot)
 {
-    static const uint32 pal[10] = {
-        0xffe0b45a,   // Female 1 – Gold
-        0xffd98c8c,   // Female 2 – Altrosa
-        0xffb59ad8,   // Female 3 – Lavendel
-        0xffe6a072,   // Female 4 – Apricot
-        0xffd2c48a,   // Female 5 – Sand
-        0xffe08a3c,   // Male 1 – Orange
-        0xff6fb4c8,   // Male 2 – Petrol
-        0xff8fbb7c,   // Male 3 – Salbei
-        0xff8297d8,   // Male 4 – Schieferblau
-        0xffa3abb8 }; // Male 5 – Grau-Blau
-    return Colour (pal[jlimit (0, 9, slot)]);
+    static const uint32 pal[12] = {
+        0xffe0b45a,   // Frauen-Reihe: Gold
+        0xffd98c8c,   //   Altrosa
+        0xffb59ad8,   //   Lavendel
+        0xffe6a072,   //   Apricot
+        0xffd2c48a,   //   Sand
+        0xff8fcbb4,   //   Mint
+        0xffe08a3c,   // Männer-Reihe: Orange
+        0xff6fb4c8,   //   Petrol
+        0xff8fbb7c,   //   Salbei
+        0xff8297d8,   //   Schieferblau
+        0xffa3abb8,   //   Grau-Blau
+        0xffc49a6c }; //   Bronze
+    return Colour (pal[jlimit (0, 11, slot)]);
 }
 
 static String displayName (const String& n)
@@ -1515,27 +1584,76 @@ void HarmonyStage::paint (Graphics& g)
         const Colour body = i == selected ? c.brighter (0.45f) : c;
         g.setColour (Colours::black.withAlpha (0.5f));
         g.fillEllipse (f.x - 18 * sc, f.y + 3 * sc, 36 * sc, 8 * sc);
-        Path b;
-        if (fem)
-        {   // Kleid
-            b.startNewSubPath (f.x - 9 * sc, f.y - 58 * sc + bob); b.lineTo (f.x + 9 * sc, f.y - 58 * sc + bob);
-            b.lineTo (f.x + 20 * sc, f.y); b.lineTo (f.x - 20 * sc, f.y); b.closeSubPath();
-        }
-        else
+        // Figurentyp aus dem Namen: Kind, Stadionchor, Kiese (Cap + Tattoos), sonst Frau / Mann
+        const String lo = names[i].toLowerCase();
+        const int kind = (lo.contains ("child") || lo.contains ("kind")) ? 1 : (lo.contains ("stadium") || lo.contains ("stadion")) ? 2 : lo.contains ("kiese") ? 3 : 0;
+        // eine Person zeichnen (gleicher Stil für alle): x = Mitte, y = Boden, s = Größe
+        auto person = [&] (float x, float y, float s, bool female, Colour bc, bool cap, bool tattoo, bool child)
         {
-            b.addRoundedRectangle (f.x - 13 * sc, f.y - 60 * sc + bob, 26 * sc, 40 * sc, 6 * sc);
-            b.addRoundedRectangle (f.x - 11 * sc, f.y - 24 * sc + bob, 9 * sc, 24 * sc - bob, 3 * sc);
-            b.addRoundedRectangle (f.x + 2 * sc, f.y - 24 * sc + bob, 9 * sc, 24 * sc - bob, 3 * sc);
+            Path b;
+            if (female)
+            {   // Kleid
+                b.startNewSubPath (x - 9 * s, y - 58 * s + bob); b.lineTo (x + 9 * s, y - 58 * s + bob);
+                b.lineTo (x + 20 * s, y); b.lineTo (x - 20 * s, y); b.closeSubPath();
+            }
+            else
+            {
+                b.addRoundedRectangle (x - 13 * s, y - 60 * s + bob, 26 * s, 40 * s, 6 * s);
+                b.addRoundedRectangle (x - 11 * s, y - 24 * s + bob, 9 * s, 24 * s - bob, 3 * s);
+                b.addRoundedRectangle (x + 2 * s, y - 24 * s + bob, 9 * s, 24 * s - bob, 3 * s);
+            }
+            g.setGradientFill (ColourGradient (bc, x, y - 60 * s, bc.darker (0.6f), x, y, false));
+            g.fillPath (b);
+            if (tattoo)
+            {   // Arme mit Tattoos
+                for (int side : { -1, 1 })
+                {
+                    const float ax = x + side * 17 * s;
+                    Rectangle<float> arm (ax - 4 * s, y - 57 * s + bob, 8 * s, 30 * s);
+                    g.setColour (bc.brighter (0.15f)); g.fillRoundedRectangle (arm, 3.5f * s);
+                    g.setColour (bc.darker (0.85f).withAlpha (0.9f));
+                    Path tt;
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float ty = arm.getY() + (7 + 7 * k) * s;
+                        tt.startNewSubPath (arm.getX() + 1.2f * s, ty); tt.quadraticTo (ax, ty + (k % 2 ? -3.0f : 3.0f) * s, arm.getRight() - 1.2f * s, ty);
+                    }
+                    g.strokePath (tt, PathStrokeType (1.1f * s));
+                    g.fillEllipse (ax - 1.6f * s, arm.getY() + 3 * s, 3.2f * s, 3.2f * s);
+                }
+            }
+            g.setColour (bc);
+            g.fillEllipse (x - 10 * s, y - 82 * s + bob, 20 * s, 20 * s);
+            if (female)
+            {
+                g.setColour (bc.darker (0.5f)); g.fillEllipse (x - 12 * s, y - 84 * s + bob, 24 * s, 12 * s);
+                if (child)
+                {   // Zopf seitlich
+                    g.fillEllipse (x + 8 * s, y - 80 * s + bob, 8 * s, 8 * s);
+                    g.fillEllipse (x + 12 * s, y - 74 * s + bob, 6 * s, 9 * s);
+                }
+            }
+            if (cap)
+            {   // Cap mit Schirm nach vorne
+                g.setColour (bc.darker (0.75f));
+                Path cp; cp.addPieSegment (x - 11 * s, y - 85 * s + bob, 22 * s, 18 * s, -MathConstants<float>::halfPi, MathConstants<float>::halfPi, 0.0f);
+                g.fillPath (cp);
+                g.fillRoundedRectangle (x - 2 * s, y - 77.5f * s + bob, 15 * s, 3.2f * s, 1.5f * s);
+            }
+        };
+        if (kind == 2)
+        {   // Stadionchor: drei Männer dicht beieinander (zwei leicht dahinter)
+            person (f.x - 13 * sc, f.y - 4 * sc, sc * 0.86f, false, body.darker (0.35f), false, false, false);
+            person (f.x + 13 * sc, f.y - 4 * sc, sc * 0.86f, false, body.darker (0.35f), false, false, false);
+            person (f.x, f.y, sc, false, body, false, false, false);
         }
-        g.setGradientFill (ColourGradient (body, f.x, f.y - 60 * sc, body.darker (0.6f), f.x, f.y, false));
-        g.fillPath (b);
-        g.setColour (body);
-        g.fillEllipse (f.x - 10 * sc, f.y - 82 * sc + bob, 20 * sc, 20 * sc);
-        if (fem) { g.setColour (body.darker (0.5f)); g.fillEllipse (f.x - 12 * sc, f.y - 84 * sc + bob, 24 * sc, 12 * sc); }
+        else if (kind == 1) person (f.x, f.y, sc * 0.72f, true, body, false, false, true);
+        else person (f.x, f.y, sc, fem, body, kind == 3, kind == 3, false);
         // Mikrofon
         g.setColour (Colour (0xff9aa0ad));
-        g.drawLine (f.x + 16 * sc, f.y, f.x + 16 * sc, f.y - 64 * sc, 1.6f);
-        g.fillEllipse (f.x + 11 * sc, f.y - 72 * sc, 10 * sc, 10 * sc);
+        const float micH = kind == 1 ? 50.0f : 64.0f, micX = kind == 2 ? 26.0f : 16.0f;
+        g.drawLine (f.x + micX * sc, f.y, f.x + micX * sc, f.y - micH * sc, 1.6f);
+        g.fillEllipse (f.x + (micX - 5) * sc, f.y - (micH + 8) * sc, 10 * sc, 10 * sc);
         // Name
         g.setColour (i == selected ? Colours::white : c.brighter (0.2f)); g.setFont (font (10.0f));
         g.drawText (displayName (names[i]), Rectangle<float> (f.x - 50, f.y + 14 * sc, 100, 13), Justification::centred);
@@ -1606,7 +1724,7 @@ VoiceTile::VoiceTile (KMVocalPushProcessor& p, int s)
     midiNote.setTooltip (String::fromUTF8 ("Welche MIDI-Note diese Stimme singt: NOTE 1 = tiefste gehaltene Note, NOTE 2 = zweittiefste … AUTO = automatisch verteilt"));
     midiNote.setJustificationType (Justification::centred);
     octave.setTooltip ("Oktave der Stimme (ohne Sidechain und bei MIDI)");
-    interval.setTooltip (String::fromUTF8 ("Intervall zur Leadstimme – nur mit Beat im Sidechain (passend zur erkannten Tonart)"));
+    interval.setTooltip (String::fromUTF8 ("Intervall zur Leadstimme (TONART und CHORD DETECTOR)"));
     interval.setJustificationType (Justification::centred);
 }
 
@@ -1698,8 +1816,10 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
       feeling (p.apvts, pid::hFeeling, "FEELING"), humanize (p.apvts, pid::hHumanize, "HUMANIZE"), reverbPlus (p.apvts, pid::hReverbPlus, "REVERB+"), doubler (p.apvts, pid::hDoubler, "DOUBLER"), stage (p),
       leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn), noteKeys (p)
 {
-    modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nTONART: du wählst die Tonart, jede Stimme singt passende Töne (Tastatur pro Stimme)\nBEAT (AUDIO): Song/Akkorde in den Sidechain – die Harmonien bleiben im gerade gespielten Akkord und wechseln mit\nMIDI: gespielte MIDI-Noten werden den Stimmen zugeordnet"));
-    for (auto* c : std::initializer_list<Component*> { &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
+    modeSel.setTooltip (String::fromUTF8 ("HARMONIE-MODUS\nTONART: Tonart selbst wählen\nCHORD DETECTOR: Harmonien folgen den Akkorden deines Songs (empfohlen – siehe ?)\nMIDI: Stimmen singen deine MIDI-Noten"));
+    helpBtn.setTooltip ("Quick guide: CHORD DETECTOR");
+    helpBtn.onClick = [this] { showChordHelp(); };
+    for (auto* c : std::initializer_list<Component*> { &helpBtn, &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (String::fromUTF8 ("STIMMEN-ORDNER"));
     gpuBtn.setTooltip (String::fromUTF8 ("Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));
     cpuBtn.setTooltip (String::fromUTF8 ("Mit dem Prozessor rechnen (besser bei schwacher eingebauter Laptop-Grafik). Wird für diesen Rechner gemerkt."));
@@ -1708,10 +1828,10 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     addAndMakeVisible (gpuBtn); addAndMakeVisible (cpuBtn);
     folderBtn.onClick = [this] { chooseFolder(); };
     master.setTooltip (String::fromUTF8 ("Gesamtlautstärke aller Harmonie-Stimmen"));
-    feeling.setTooltip (String::fromUTF8 ("FEELING: wie weich die Harmonien zwischen den Tönen gleiten – links präzise, Mitte natürlich, rechts sehr gefühlvoll. Ändern = Stimmen werden neu berechnet (die bisherige Version spielt so lange weiter)."));
-    doubler.setTooltip (String::fromUTF8 ("DOUBLER: eigener Doubler nur für den Chor (gleicher Klang wie der Doubler in der Vocal Chain, der jetzt nur noch auf der Hauptstimme liegt)."));
+    feeling.setTooltip (String::fromUTF8 ("FEELING: wie weich und gefühlvoll die Harmonien singen – links präzise, rechts sehr gefühlvoll."));
+    doubler.setTooltip (String::fromUTF8 ("DOUBLER: macht den Chor dichter und breiter (nur auf den Harmonien)."));
     reverbPlus.setTooltip (String::fromUTF8 ("REVERB+: großer Extra-Hall nur auf den Chor (nicht auf die Hauptstimme) – hier einblenden."));
-    humanize.setTooltip (String::fromUTF8 ("HUMANIZE: macht den Chor menschlich unperfekt – jede Stimme mal leicht zu hoch/zu tief und mal etwas zu früh/zu spät, immer wieder wechselnd und bei jeder Stimme anders. 0 = exakt. Wirkt sofort, ohne Neuberechnung."));
+    humanize.setTooltip (String::fromUTF8 ("HUMANIZE: macht den Chor menschlich unperfekt – 0 = exakt. Wirkt sofort."));
     for (int i = 0; i < km::harmony::kSlots; ++i)
     {
         auto* t = tiles.add (new VoiceTile (p, i));
@@ -1750,13 +1870,14 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
             g.setColour (cb); g.setFont (font (11.0f)); g.drawText (b, row, Justification::centredRight);
         };
         if (mode == km::harmony::modeKey) r.removeFromTop (74 + 82);      // Platz für Tonart-Knöpfe und Tastatur
-        const char* modes[4] = { "OKTAVE", "BEAT (AUDIO)", "MIDI", "TONART" };
+        const char* modes[4] = { "OKTAVE", "CHORD DETECTOR", "MIDI", "TONART" };
         line ("MODUS", modes[jlimit (0, 3, mode)], col::gold);
         const Colour okC (0xff7ee08a), badC (0xffff6a50);
         if (mode == km::harmony::modeBeat)
         {
             const bool sig = scDb > -60.0f;
-            line ("SIDECHAIN", sig ? String::fromUTF8 ("Signal ✓  ") + String (roundToInt (scDb)) + " dB" : String ("kein Signal!"), sig ? okC : badC);
+            if (detectorOk) line ("CHORD DETECTOR", String::fromUTF8 ("verbunden ✓"), okC);
+            else line ("SIDECHAIN", sig ? String::fromUTF8 ("Signal ✓  ") + String (roundToInt (scDb)) + " dB" : String ("kein Signal – siehe ?"), sig ? okC : badC);
             static const char* minorNames[12] = { "c", "cis", "d", "es", "e", "f", "fis", "g", "gis", "a", "b", "h" };
             const int maj = keyMinor ? (keyTonic + 3) % 12 : keyTonic, mnr = (maj + 9) % 12;
             line ("TONART", keyKnown ? String (kNoteNames[maj]) + "-Dur / " + minorNames[mnr] + "-Moll" : String::fromUTF8 ("wird erkannt …"));
@@ -1795,7 +1916,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         else
         {
             g.setColour (col::sDim); g.setFont (font (9.0f, false));
-            const String help = mode == km::harmony::modeBeat ? String::fromUTF8 ("Beat-Spur an den Sidechain-Eingang des Plugins schicken. Pro Stimme unten Terz/Quinte/Oktave wählen.")
+            const String help = mode == km::harmony::modeBeat ? String::fromUTF8 ("Akkorde kommen vom \"Vocal Push Chord Detector\" (ARA) oder per Sidechain. Pro Stimme unten Terz/Quinte wählen. Anleitung: ?")
                               : mode == km::harmony::modeMidi ? String::fromUTF8 ("MIDI-Spur an das Plugin schicken. Pro Stimme unten wählen, welche Note sie singt (NOTE 1 = tiefste).")
                               : mode == km::harmony::modeKey ? String::fromUTF8 ("Tonart oben wählen. Pro Stimme unten Terz/Quinte/Oktave – passend zur Tonart.")
                               : String::fromUTF8 ("Jede Stimme singt die Lead – pro Stimme unten die Oktave wählen.");
@@ -1857,6 +1978,24 @@ void HarmonyPage::renderStatic (Graphics& g)
     g.drawFittedText (folderText, Rectangle<int> (leftCard.getX() + 14, folderBtn.getBottom() + 4, leftCard.getWidth() - 28, 26), Justification::centredLeft, 2, 0.8f);
     g.setColour (t.dim); g.setFont (font (9.0f));
     g.drawText ("HARMONIE-MODUS", leftCard.getX() + 14, modeSel.getY() - 15, 200, 12, Justification::centredLeft);
+    {   // unter "CHORD DETECTOR": Empfehlung
+        const int w3 = modeSel.getWidth() / 3;
+        g.setColour (col::gold.withAlpha (0.85f)); g.setFont (font (8.5f, false));
+        g.drawText ("(Recommended)", modeSel.getX() + w3, modeSel.getBottom() + 2, w3, 12, Justification::centred);
+    }
+}
+
+void HarmonyPage::showChordHelp()
+{
+    const String txt = String::fromUTF8 (
+        "Let the harmonies follow the chords of your song automatically.\n\n"
+        "1.  Put \"Vocal Push Chord Detector\" on a track that plays the chords (piano, guitar, pad – or a simple chord guide track without drums). In Reaper insert it as an ARA effect.\n\n"
+        "2.  Wait until it shows \"Ready\" and the chord timeline. If a chord is wrong, click it and pick the right one.\n\n"
+        "3.  On your lead vocal, load KieseMusic Vocal Push via ARA, switch HARMONY on and choose CHORD DETECTOR.\n\n"
+        "4.  Turn on voices and pick an interval for each (3rd / 5th above or below). Every chord change is followed automatically – the harmonies are rendered in the background.\n\n"
+        "Tip: Without ARA you can send the chord track to the plugin's sidechain input instead (needs much more CPU).");
+    AlertWindow::showAsync (MessageBoxOptions().withIconType (MessageBoxIconType::InfoIcon).withTitle ("CHORD DETECTOR  -  Quick Guide")
+                                .withMessage (txt).withButton ("OK").withAssociatedComponent (this), nullptr);
 }
 
 void HarmonyPage::paint (Graphics& g) { cache.draw (g, *this, [this] (Graphics& ig) { renderStatic (ig); }); }
@@ -1873,7 +2012,8 @@ void HarmonyPage::resized()
     cpuBtn.setBounds (gpuBtn.getRight() + 4, folderBtn.getY(), 50, 28);
     modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
     // Info-Box (mit den Tonart-Knöpfen) oben, Fader unten
-    modeScreen.setBounds (leftCard.getX() + 12, modeSel.getBottom() + 10, leftCard.getWidth() - 24, 290);
+    helpBtn.setBounds (leftCard.getRight() - 14 - 20, modeSel.getY() - 22, 20, 20);
+    modeScreen.setBounds (leftCard.getX() + 12, modeSel.getBottom() + 20, leftCard.getWidth() - 24, 282);
     {
         auto in = modeScreen.getBounds().reduced (10, 0).withTrimmedTop (10);
         auto row1 = in.removeFromTop (28);
@@ -1900,9 +2040,9 @@ void HarmonyPage::resized()
         sa.removeFromBottom (6);
         stage.setBounds (sa);
     }
-    // Kacheln: 2 Reihen à 5 Stimmen
+    // Kacheln: 2 Reihen à 6 Stimmen
     auto area = tilesCard.reduced (12).withTrimmedTop (34);
-    const int cols = 5, rowGap = 10;
+    const int cols = km::harmony::kSlots / 2, rowGap = 10;
     const int rowH = (area.getHeight() - rowGap) / 2;
     const int tw = area.getWidth() / cols;
     for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -1929,7 +2069,7 @@ void HarmonyPage::tick (float phase)
     if (! isVisible()) return;
     mode = st.mode.load(); keyTonic = st.keyTonic.load(); keyMinor = st.keyMinor.load();
     chordRoot = st.chordRoot.load(); chordMinor = st.chordMinor.load(); loaded = st.loadedVoices.load();
-    midiHeld = st.midiHeld.load(); scDb = st.scDb.load(); keyKnown = st.keyKnown.load();
+    midiHeld = st.midiHeld.load(); scDb = st.scDb.load(); keyKnown = st.keyKnown.load(); detectorOk = proc.chordDetectorLinked();
     mode = KMVocalPushProcessor::engineMode ((int) param (proc, pid::hMode));   // Anzeige folgt sofort der Auswahl
     gpuBtn.setToggleState (proc.harmonyUseGpu(), dontSendNotification); cpuBtn.setToggleState (! proc.harmonyUseGpu(), dontSendNotification);
     keyNote = (int) param (proc, pid::hKeyNote); keyAcc = (int) param (proc, pid::hKeyAcc); keyMinorSel = param (proc, pid::hKeyMinor) > 0.5f;

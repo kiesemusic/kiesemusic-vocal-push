@@ -595,7 +595,7 @@ public:
             if (on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getRight(), r.getBottom(), false)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
             else    { g.setColour (t.well); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); g.setColour (t.wellBorder); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f); }
             g.setColour (on ? Colours::black : t.text); g.setFont (font (10.5f));
-            g.drawText (names[i], r, Justification::centred);
+            g.drawFittedText (names[i], r.toNearestInt(), Justification::centred, 1, 0.62f);
         }
     }
     void mouseUp (const MouseEvent& e) override

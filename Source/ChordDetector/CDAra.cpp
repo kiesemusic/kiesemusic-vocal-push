@@ -184,6 +184,23 @@ void Document::rebuildTimeline()
     for (size_t i = 1; i < tl.segs.size(); ++i)                    // Überlappungen kappen
         if (tl.segs[i].start < tl.segs[i - 1].end) tl.segs[i - 1].end = tl.segs[i].start;
     tl.segs.erase (std::remove_if (tl.segs.begin(), tl.segs.end(), [] (const kmchord::Segment& s) { return s.end - s.start < 0.005; }), tl.segs.end());
+    {   // manuelle Korrekturen des Nutzers anwenden
+        const juce::ScopedLock sl (ovLock);
+        for (auto& o : overrides)
+            for (auto& sg : tl.segs)
+                if (o.t >= sg.start && o.t < sg.end) { sg.chord = o.chord; sg.manual = true; break; }
+    }
+    tl.segs.erase (std::remove_if (tl.segs.begin(), tl.segs.end(), [] (const kmchord::Segment& s) { return s.chord < 0 && ! s.manual; }), tl.segs.end());
+    {   // gleiche Akkorde direkt hintereinander zusammenfassen
+        std::vector<kmchord::Segment> merged;
+        for (auto& sg : tl.segs)
+        {
+            if (! merged.empty() && merged.back().chord == sg.chord && sg.start - merged.back().end < 0.02)
+                { merged.back().end = sg.end; merged.back().manual = merged.back().manual || sg.manual; }
+            else merged.push_back (sg);
+        }
+        tl.segs = std::move (merged);
+    }
     const uint64_t h = tl.contentHash();
     if (h != lastWritten || tl.state != lastState || tl.state == 1)
     {
@@ -195,6 +212,63 @@ void Document::rebuildTimeline()
     else tl.stamp = current.stamp;
     const juce::ScopedLock sl (tlLock);
     current = tl;
+}
+
+void Document::setOverride (double t0, double t1, int chord)
+{
+    {
+        const juce::ScopedLock sl (ovLock);
+        overrides.erase (std::remove_if (overrides.begin(), overrides.end(), [&] (const Override& o) { return o.t >= t0 && o.t < t1; }), overrides.end());
+        overrides.push_back ({ 0.5 * (t0 + t1), chord });
+    }
+    dirty = true; notify();
+}
+
+void Document::clearOverrides (double t0, double t1)
+{
+    {
+        const juce::ScopedLock sl (ovLock);
+        overrides.erase (std::remove_if (overrides.begin(), overrides.end(), [&] (const Override& o) { return o.t >= t0 && o.t < t1; }), overrides.end());
+    }
+    dirty = true; notify();
+}
+
+juce::MemoryBlock Document::saveOverrides()
+{
+    juce::MemoryOutputStream mo;
+    const juce::ScopedLock sl (ovLock);
+    mo.writeInt (0x4B4D4F56);   // "KMOV"
+    mo.writeInt ((int) overrides.size());
+    for (auto& o : overrides) { mo.writeDouble (o.t); mo.writeInt (o.chord); }
+    return mo.getMemoryBlock();
+}
+
+void Document::loadOverrides (const void* data, size_t size)
+{
+    juce::MemoryInputStream in (data, size, false);
+    if (size < 8 || in.readInt() != 0x4B4D4F56) return;
+    const int n = in.readInt();
+    if (n < 0 || n > 100000) return;
+    std::vector<Override> v ((size_t) n);
+    for (auto& o : v) { o.t = in.readDouble(); o.chord = in.readInt(); }
+    { const juce::ScopedLock sl (ovLock); overrides = std::move (v); }
+    dirty = true; notify();
+}
+
+bool Document::doStoreObjectsToStream (juce::ARAOutputStream& out, const juce::ARAStoreObjectsFilter*) noexcept
+{
+    const auto mb = saveOverrides();
+    const juce::int64 n = (juce::int64) mb.getSize();
+    return out.write (&n, sizeof (n)) && out.write (mb.getData(), mb.getSize());
+}
+
+bool Document::doRestoreObjectsFromStream (juce::ARAInputStream& in, const juce::ARARestoreObjectsFilter*) noexcept
+{
+    juce::int64 n = 0;
+    if (in.read (&n, (int) sizeof (n)) != (int) sizeof (n) || n <= 0 || n > (1 << 22)) return true;
+    juce::MemoryBlock mb ((size_t) n);
+    if (in.read (mb.getData(), (int) n) == (int) n) loadOverrides (mb.getData(), mb.getSize());
+    return true;
 }
 
 void Document::run()

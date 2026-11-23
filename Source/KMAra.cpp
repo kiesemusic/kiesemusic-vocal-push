@@ -232,7 +232,13 @@ bool Document::renderHarmony (const std::vector<juce::ARAPlaybackRegion*>* regio
             xw += (target - xw) * 0.002f;
             v = vNew * xw + vOld * (1.0f - xw);
             hum.lastValue = v;
-            l += v * gl; r += v * gr;
+            if (mix.wide[(size_t) s] && mix.doublers != nullptr)
+            {   // Stadionchor: immer mit breitem Doubler
+                double dl = v * gl, dr = v * gr;
+                mix.doublers[s].process (dl, dr, 2, 1.0);
+                l += (float) dl; r += (float) dr;
+            }
+            else { l += v * gl; r += v * gr; }
         }
         hl[k] = l; hr[k] = r;
     }

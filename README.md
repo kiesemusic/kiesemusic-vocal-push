@@ -122,3 +122,7 @@ Dritte Seite **HARMONY**: echte KI-Stimmen (RVC v2, ONNX) singen zur Leadstimme.
   Test: `tests/chord_offline_test.cpp` (Akkord-Erkennung offline + Harmonien folgen den Akkorden).
 - v14.1: Stimmen mit Namen statt Nummer werden unterstützt (z. B. female_child -> "Female Child", male_stadium -> "Male Stadium");
   Reihenfolge: nummerierte Stimmen zuerst, danach benannte.
+- v15.0: 6 Stimmen pro Reihe (ältere Projekte werden übernommen), MONSTER GANG mit Tiefe links/rechts (-1 … -12 HT),
+  Modus BEAT heißt jetzt CHORD DETECTOR (Recommended, ?-Anleitung auf Englisch), eigene Bühnenfiguren für Kind,
+  Stadionchor (3 Personen) und Kiese (Cap + Tattoos), Stadionchor immer mit breitem Doubler, Tooltips ohne Technik-Details,
+  geheime Funktion mittig mit unscharfem Hintergrund, Chord Detector: Akkorde per Klick korrigierbar (wird gespeichert).
