@@ -1449,7 +1449,7 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
     setLookAndFeel (&lnf);
     addAndMakeVisible (*content);
     content->setSize (W, H);
-    content->onLanguageChanged = [this] { MessageManager::callAsync ([sp = Component::SafePointer<KMVocalPushEditor> (this)] { if (sp != nullptr) sp->rebuildContent(); }); };
+    content->onLanguageChanged = [sp = Component::SafePointer<KMVocalPushEditor> (this)] { MessageManager::callAsync ([sp] { if (sp != nullptr) sp->rebuildContent(); }); };
     setResizable (true, true);
     setResizeLimits (W / 2, H / 2, W * 3 / 2, H * 3 / 2);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / H);
@@ -1476,7 +1476,7 @@ void KMVocalPushEditor::rebuildContent()
     content = std::make_unique<Content> (p, lnf);
     addAndMakeVisible (*content);
     content->setSize (W, H);
-    content->onLanguageChanged = [this] { MessageManager::callAsync ([sp = Component::SafePointer<KMVocalPushEditor> (this)] { if (sp != nullptr) sp->rebuildContent(); }); };
+    content->onLanguageChanged = [sp = Component::SafePointer<KMVocalPushEditor> (this)] { MessageManager::callAsync ([sp] { if (sp != nullptr) sp->rebuildContent(); }); };
     content->showPage (page);
     resized();
 }
