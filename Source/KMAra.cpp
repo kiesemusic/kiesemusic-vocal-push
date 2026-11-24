@@ -1,4 +1,5 @@
 #include "KMAra.h"
+#include <mutex>
 #include "KMOrt.h"
 
 namespace kmara
@@ -27,7 +28,7 @@ void Request::computeHashes()
         auto& j = slot[(size_t) s];
         if (! j.on) { j.hash = 0; continue; }
         juce::String k;
-        k << "KMH5|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
+        k << "KMH6|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
           << "|" << contentFile.getFullPathName() << "|" << juce::String ((juce::int64) contentFile.getSize())
           << "|m" << mode;
         if (mode == modeKey) k << "|k" << keyTonic << (keyMinor ? "m" : "M") << "|i" << j.interval << "|nm" << (j.noteMask & 0xFFF);
@@ -48,7 +49,19 @@ namespace kmara
 // Festplatten-Zwischenspeicher: einmal Berechnetes bleibt erhalten (auch nach Neustart / beim Zurückdrehen von Einstellungen)
 static juce::File cacheDir()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("KieseMusic").getChildFile ("HarmonyCache");
+    auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("KieseMusic").getChildFile ("HarmonyCache");
+    // einmalig aufräumen, wenn sich die Berechnung geändert hat (v17.3: nur noch CPU – alte, evtl. stumme GPU-Ergebnisse löschen)
+    static std::once_flag once;
+    std::call_once (once, [d]
+    {
+        auto marker = d.getChildFile ("version.txt");
+        if (marker.loadFileAsString().trim() != "6")
+        {
+            for (auto& f : d.findChildFiles (juce::File::findFiles, false, "*.kmh")) f.deleteFile();
+            d.createDirectory(); marker.replaceWithText ("6");
+        }
+    });
+    return d;
 }
 static juce::File cacheFile (const SourceData& sd, uint64_t hash)
 {
@@ -57,6 +70,9 @@ static juce::File cacheFile (const SourceData& sd, uint64_t hash)
 }
 static bool writeCache (const SourceData& sd, const VoiceCache& c)
 {
+    // komplett stumme Ergebnisse nie dauerhaft speichern (sonst bliebe ein Fehler für immer "fertig")
+    float peak = 0.0f; for (float v : c.data) peak = std::max (peak, std::abs (v));
+    if (peak < 1.0e-5f) return false;
     auto f = cacheFile (sd, c.hash);
     f.getParentDirectory().createDirectory();
     auto tmp = f.withFileExtension ("tmp");
