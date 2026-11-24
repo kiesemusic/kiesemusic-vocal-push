@@ -159,7 +159,7 @@ public:
         g.setColour (now >= 0 ? cGold : cDim); g.setFont (juce::FontOptions (44.0f, juce::Font::bold));
         g.drawText (kmchord::chordName (now), mid.removeFromLeft (170), juce::Justification::centred);
         g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
-        g.drawFittedText (kmlang::tr ("Current chord at the playback position.\nIn the main plugin choose HARMONY mode CHORD DETECTOR.", "Aktueller Akkord an der Abspielposition.\nIm großen Plugin unter HARMONY den Modus BEAT wählen."),
+        g.drawFittedText (kmlang::tr ("Current chord at the playback position.\nIn the main plugin choose HARMONY mode CHORD DETECTOR.", "Aktueller Akkord an der Abspielposition.\nIm großen Plugin unter HARMONIE den Modus CHORD DETECTOR wählen."),
                           mid.reduced (10, 6), juce::Justification::centredLeft, 3);
         r.removeFromTop (10);
 

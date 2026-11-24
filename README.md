@@ -25,6 +25,10 @@ Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 53 ms verz�
 - **CHORD REVERB**: der Hall singt den Akkord (Dreiklang oder Terz über der Melodie) und gleitet rechtzeitig in den nächsten Akkord – SMOOTH / EPIC / FLOATING, FUTURE, ORBIT.
 - Einschalten über die Power-Knöpfe oder "ARA EXTENDED" in Delay/Hall der Vocal Chain. Akkorde am besten vom "Vocal Push Chord Detector".
 
+## v17.1
+- CHORD REVERB aufgeräumt: Ausklang gleitet immer mit, Hoch-/Tiefpass als Schieber direkt in der Ton-Grafik (auch beim Delay).
+- Deutsche Oberfläche komplett eingedeutscht (inkl. Stimmennamen), Sonderstimmen rechts mit Trennlinie, Mädchen-Figur mit Zöpfen und Teddy.
+
 ## v17 (Test)
 - Sprache EN/DE unten in der Fußzeile umschaltbar (Standard EN, wird pro Rechner gemerkt; der Chord Detector übernimmt sie nach Neustart der DAW).
 - CHORD REVERB komplett neu: ohne Verzug, neue warme Hall-Algorithmen (WARM HALL, CATHEDRAL), großer Akkord (6 Stimmen), Ausklang gleitet mit oder blendet aus, LAGE ENG/WEIT, TIMING AUF DEN AKKORD/VORAUS, Filter.

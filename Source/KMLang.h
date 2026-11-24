@@ -34,16 +34,23 @@ inline void set (bool german)
 // Text in beiden Sprachen: tr ("English", "Deutsch")
 inline juce::String tr (const char* en, const char* deText) { return juce::String::fromUTF8 (de() ? deText : en); }
 
-// Auswahl-Listen (Parameter sind deutsch benannt) für die Anzeige übersetzen
+// Auswahl-Listen für die Anzeige übersetzen (Tabelle Englisch ↔ Deutsch, in beide Richtungen)
 inline juce::String item (const juce::String& s)
 {
-    if (de()) return s;
     static const char* map[][2] = {
-        { "TONART", "KEY" }, { "FEST", "FIXED" }, { "TERZ +", "3RD UP" }, { "TERZ -", "3RD DOWN" }, { "QUINTE +", "5TH UP" }, { "QUINTE -", "5TH DOWN" },
-        { "OKTAVE +", "OCT UP" }, { "OKTAVE -", "OCT DOWN" }, { "GRUNDTON", "ROOT" }, { "1 OKTAVE", "1 OCTAVE" }, { "2 OKTAVEN", "2 OCTAVES" },
-        { "DREIKLANG", "TRIAD" }, { "GROSSER AKKORD", "BIG CHORD" }, { "UNISONO", "UNISON" }, { "ENG", "CLOSE" }, { "WEIT", "WIDE" },
-        { "AUF DEN AKKORD", "ON CHORD" }, { "VORAUS", "AHEAD" }, { "GLEITET MIT", "GLIDES ALONG" }, { "BLENDET AUS", "FADES OUT" }, { "1 TAKT", "1 BAR" }, { "2 TAKTE", "2 BARS" } };
-    for (auto& m : map) if (s == juce::String::fromUTF8 (m[0])) return m[1];
+        { "KEY", "TONART" }, { "FIXED", "FEST" }, { "3RD UP", "TERZ +" }, { "3RD DOWN", "TERZ -" }, { "5TH UP", "QUINTE +" }, { "5TH DOWN", "QUINTE -" },
+        { "OCT UP", "OKTAVE +" }, { "OCT DOWN", "OKTAVE -" }, { "ROOT", "GRUNDTON" }, { "1 OCTAVE", "1 OKTAVE" }, { "2 OCTAVES", "2 OKTAVEN" },
+        { "TRIAD", "DREIKLANG" }, { "BIG CHORD", "GROSSER AKKORD" }, { "UNISON", "UNISONO" }, { "RANDOM", "ZUFALL" },
+        { "1 BAR", "1 TAKT" }, { "2 BARS", "2 TAKTE" },
+        { "PUSH", "DRUCK" }, { "OPTO", "OPTO" }, { "VELVET", "SAMT" },
+        { "POP EDGE", "POP-KANTE" }, { "TAPE", "BAND" }, { "TUBE", "RÖHRE" }, { "CONSOLE", "MISCHPULT" }, { "CRUNCH", "ZERRE" },
+        { "PHONE", "TELEFON" }, { "RADIO", "RADIO" }, { "DISTANT VOID", "FERNE LEERE" }, { "COMMS", "FUNK" },
+        { "STEREO", "STEREO" }, { "PING-PONG", "PING-PONG" }, { "WIDE", "BREIT" }, { "DUB", "DUB" }, { "SLAPBACK", "KURZECHO" },
+        { "HALL", "SAAL" }, { "PLATE", "PLATTE" }, { "ROOM", "RAUM" }, { "CHAMBER", "KAMMER" }, { "CATHEDRAL", "KATHEDRALE" },
+        { "WARM HALL", "WARMER SAAL" }, { "MAIN", "HAUPT" }, { "MONO", "MONO" } };
+    const bool d = de();
+    for (auto& m : map)
+        if (s == juce::String::fromUTF8 (m[0]) || s == juce::String::fromUTF8 (m[1])) return juce::String::fromUTF8 (m[d ? 1 : 0]);
     return s;
 }
 inline juce::StringArray items (const juce::StringArray& a) { juce::StringArray r; for (auto& s : a) r.add (item (s)); return r; }

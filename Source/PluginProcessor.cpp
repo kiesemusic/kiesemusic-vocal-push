@@ -199,12 +199,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         fl (pid::hxRevSize, "Chord Reverb Size", 0, 100, 60, pct);
         fl (pid::hxRevDuck, "Chord Reverb Ducking", 0, 100, 30, pct);
         ch (pid::hxRevVoicing, "Chord Reverb Voicing", choices::hxVoicings, 0);
-        ch (pid::hxRevChar, "Chord Reverb Character", choices::hxChars, 0);
         L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevGlide, 1 }, "Chord Reverb Glide", NormalisableRange<float> (0.05f, 2.0f, 0.01f, 0.5f), 0.35f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
-        ch (pid::hxRevTiming, "Chord Reverb Timing", choices::hxTimings, 0);
         ch (pid::hxRevType, "Chord Reverb Type", choices::hxRevTypes, 0);
-        ch (pid::hxRevTail, "Chord Reverb Tail", choices::hxRevTails, 0);
         bl (pid::hxRevOrbit, "Chord Reverb Orbit", false);
         L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevOrbitRate, 1 }, "Chord Reverb Orbit Speed", NormalisableRange<float> (0.03f, 1.0f, 0.01f, 0.5f), 0.12f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " Hz"; })));
@@ -576,8 +573,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hd.orbit = get (pid::hxDlyOrbit) > 0.5f; hd.orbitRate = get (pid::hxDlyOrbitRate); hd.hp = get (pid::hxDlyHp); hd.lp = get (pid::hxDlyLp);
         hr.on = revExt;
         hr.mix = get (pid::hxRevMix) / 100.0f; hr.size = get (pid::hxRevSize) / 100.0f; hr.duck = get (pid::hxRevDuck) / 100.0f;
-        hr.voicing = (int) get (pid::hxRevVoicing); hr.character = (int) get (pid::hxRevChar); hr.glide = get (pid::hxRevGlide);
-        hr.future = (int) get (pid::hxRevTiming) == 1; hr.algo = (int) get (pid::hxRevType) == 1 ? 2 : 0;   // WARM HALL / CATHEDRAL hr.tailGlide = (int) get (pid::hxRevTail) == 0; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
+        hr.voicing = (int) get (pid::hxRevVoicing); hr.character = 0; hr.glide = get (pid::hxRevGlide);
+        hr.future = false; hr.algo = (int) get (pid::hxRevType) == 1 ? 2 : 0;   // WARM HALL / CATHEDRAL hr.tailGlide = true; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
         post.setHarmonicFx (hc, hd, hr);
     }
     {
@@ -933,8 +930,8 @@ void KMVocalPushProcessor::updateAra()
     if (! harmOn)
     {
         st.phase = kmara::Status::noVoices;
-        st.activity = kmlang::tr ("HARMONY is switched off", "HARMONY ist ausgeschaltet");
-        st.detail = kmlang::tr ("Switch on the HARMONY button at the top.", "Oben rechts den HARMONY-Schalter einschalten.");
+        st.activity = kmlang::tr ("HARMONY is switched off", "HARMONIE ist ausgeschaltet");
+        st.detail = kmlang::tr ("Switch on the HARMONY button at the top.", "Oben den HARMONIE-Schalter einschalten.");
     }
     else if (! modeOk && em == km::harmony::modeBeat)
     {
@@ -1019,10 +1016,17 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     StringArray all; std::vector<File> filesBySlot ((size_t) km::harmony::kSlots);
     for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
     static constexpr int half = km::harmony::kSlots / 2;
-    auto rowOk = [] (int slot, bool fem) { return fem ? slot < half : slot >= half; };
+    // pro Reihe: Plätze 1–4 für die normalen (nummerierten) Stimmen, die letzten 2 für Sonderstimmen (Mädchen, Kiese, Stadion …)
+    static constexpr int kSpecialFrom = half - 2;
+    auto isSpecial = [] (const String& n) { return n.isNotEmpty() && ! CharacterFunctions::isDigit (n.getLastCharacter()); };
+    auto rowOk = [&] (int slot, bool fem, const String& n)
+    {
+        if (fem ? slot >= half : slot < half) return false;
+        return isSpecial (n) == (slot % half >= kSpecialFrom);
+    };
     StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
     for (int i = 0; i < jmin (prev.size(), km::harmony::kSlots); ++i)
-        if (prev[i].isNotEmpty() && byName.count (prev[i].toLowerCase()) && rowOk (i, isFemaleVoiceName (prev[i]))) all.set (i, prev[i]);
+        if (prev[i].isNotEmpty() && byName.count (prev[i].toLowerCase()) && rowOk (i, isFemaleVoiceName (prev[i]), prev[i])) all.set (i, prev[i]);
     auto place = [&] (const StringArray& names, int from, int to)
     {
         for (auto& n : names)
@@ -1031,7 +1035,10 @@ void KMVocalPushProcessor::scanHarmonyFolder()
             for (int i = from; i < to; ++i) if (all[i].isEmpty()) { all.set (i, n); break; }
         }
     };
-    place (fem, 0, half); place (mal, half, km::harmony::kSlots);
+    auto split = [&] (const StringArray& names, bool special) { StringArray r; for (auto& n : names) if (isSpecial (n) == special) r.add (n); return r; };
+    place (split (fem, false), 0, kSpecialFrom); place (split (fem, true), kSpecialFrom, half);
+    place (split (mal, false), half, half + kSpecialFrom); place (split (mal, true), half + kSpecialFrom, km::harmony::kSlots);
+    place (fem, 0, half); place (mal, half, km::harmony::kSlots);     // falls eine Gruppe mehr Stimmen hat als Plätze
     uint32_t fm = 0;
     for (int i = 0; i < km::harmony::kSlots; ++i)
         if (all[i].isNotEmpty()) { filesBySlot[(size_t) i] = byName[all[i].toLowerCase()]; if (isFemaleVoiceName (all[i])) fm |= 1u << i; }

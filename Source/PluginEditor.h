@@ -285,7 +285,7 @@ private:
     KMVocalPushProcessor& proc;
     juce::TextButton helpBtn { "?" };
     kmui::BackgroundCache cache;
-    juce::Rectangle<int> leftCard, stageCard, tilesCard;
+    juce::Rectangle<int> leftCard, stageCard, tilesCard, specialArea; int specialSepX = 0;
     juce::TextButton folderBtn, gpuBtn { "GPU" }, cpuBtn { "CPU" };
     kmui::Segments modeSel;
     juce::OwnedArray<juce::TextButton> keyBtns;
@@ -353,16 +353,15 @@ private:
     void drawChords (juce::Graphics&, juce::Rectangle<float>);
     void drawDelay (juce::Graphics&, juce::Rectangle<float>);
     void drawReverb (juce::Graphics&, juce::Rectangle<float>);
-    void drawVoicingIcon (juce::Graphics&, juce::Rectangle<float>);
     KMVocalPushProcessor& proc;
     kmui::BackgroundCache cache;
-    juce::Rectangle<int> chordCard, dlyCard, revCard, dlyFiltBox, revFiltBox;
+    juce::Rectangle<int> chordCard, dlyCard, revCard;
     juce::Rectangle<float> laneL, laneR;                 // Lanes im Delay-Bildschirm (für die Knöpfe darin)
     kmui::PowerButton dlyPower, revPower;
-    kmui::VisualScreen chordScreen { "" }, dlyScreen { "" }, revScreen { "" }, voicingIcon { "" };
+    kmui::VisualScreen chordScreen { "" }, dlyScreen { "" }, revScreen { "" };
     juce::ComboBox dlyDivL, dlyDivR, dlyRoleL, dlyRoleR;
     std::unique_ptr<juce::ComboBoxParameterAttachment> attDivL, attDivR, attRoleL, attRoleR;
-    kmui::Segments dlyMode, dlyOct, revType, revVoicing, revChar, revTiming, revTail;
+    kmui::Segments dlyMode, dlyOct, revType, revVoicing;
     kmui::Toggle dlyOrbit, revOrbit;
     FreqRange dlyFilter, revFilter;
     kmui::MiniSlider dlyMix, dlyFb, dlyDuck, dlyOrbitRate, revMix, revSize, revGlide, revDuck, revOrbitRate;

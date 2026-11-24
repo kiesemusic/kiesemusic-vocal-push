@@ -683,7 +683,7 @@ Status Document::makeStatus (const Request& req, const std::vector<juce::ARAPlay
     {
         st.phase = Status::ready;
         st.activity = kmlang::tr ("✓ All rendered – harmonies ready", "✓ Alles berechnet – Harmonien bereit");
-        st.detail = kmlang::tr ("Level, stereo position, solo and HUMANIZE work instantly. Key, interval, octave or FEELING = re-render.", "Lautstärke, Stereoposition, Solo und HUMANIZE wirken sofort. Tonart, Intervall, Oktave oder FEELING = neu berechnen.");
+        st.detail = kmlang::tr ("Level, stereo position, solo and HUMANIZE work instantly. Key, interval, octave or FEELING = re-render.", "Lautstärke, Stereoposition, Solo und MENSCHLICH wirken sofort. Tonart, Intervall, Oktave oder GEFÜHL = neu berechnen.");
     }
     else if (err.isNotEmpty())
     {

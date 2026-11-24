@@ -61,10 +61,7 @@ namespace choices
     inline const juce::StringArray hxRoles { "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -", "GRUNDTON" };
     inline const juce::StringArray hxOcts { "1 OKTAVE", "2 OKTAVEN" };
     inline const juce::StringArray hxVoicings { "DREIKLANG", "GROSSER AKKORD" };
-    inline const juce::StringArray hxChars { "ENG", "WEIT" };
-    inline const juce::StringArray hxTimings { "AUF DEN AKKORD", "VORAUS" };
     inline const juce::StringArray hxRevTypes { "WARM HALL", "CATHEDRAL" };
-    inline const juce::StringArray hxRevTails { "GLEITET MIT", "BLENDET AUS" };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };
