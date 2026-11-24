@@ -42,20 +42,6 @@ jobs:
             else cp $LIBS build/ort/onnxruntime-pkg/lib/libonnxruntime.$V.dylib; fi
             lipo -info build/ort/onnxruntime-pkg/lib/*.dylib || true
           fi
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            # Grafikkarten-Version (DirectML) + DirectML.dll
-            mkdir -p build/dmlpkg build/dmlrt build/ort/dml
-            curl -fL --retry 3 -o build/dml.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/$V"
-            (cd build/dmlpkg && cmake -E tar xf ../dml.nupkg)
-            cp build/dmlpkg/runtimes/win-x64/native/onnxruntime.dll build/ort/dml/onnxruntime.dll
-            for DV in 1.15.4 1.15.2 1.15.1 1.15.0; do
-              curl -fsL --retry 2 -o build/directml.nupkg "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/$DV" && break
-            done
-            (cd build/dmlrt && cmake -E tar xf ../directml.nupkg)
-            find build/dmlrt -iname "DirectML.dll" | head -5
-            cp "$(find build/dmlrt -ipath '*x64-win*' -iname DirectML.dll | head -1)" build/ort/dml/DirectML.dll
-            ls -la build/ort/dml
-          fi
           ls -la build/ort/onnxruntime-pkg/*
 
       - name: Configure
@@ -74,9 +60,8 @@ jobs:
           # keine Standalone-.exe im Download (Chrome stuft unsignierte .exe-Dateien als "schädlich" ein)
           # ONNX Runtime für die Harmony Engine neben das Plugin legen (eigener Name, damit keine fremde Version greift)
           D="out/KieseMusic Vocal Push.vst3/Contents/x86_64-win"
-          cp build/ort/onnxruntime-pkg/lib/onnxruntime.dll "$D/kmonnxruntime_cpu.dll"
-          cp build/ort/dml/onnxruntime.dll "$D/kmonnxruntime.dll"
-          cp build/ort/dml/DirectML.dll "$D/DirectML.dll"
+          # nur noch Prozessor-Version (Grafikkarte entfernt); gleicher Name ersetzt beim Drüberkopieren die alte Datei
+          cp build/ort/onnxruntime-pkg/lib/onnxruntime.dll "$D/kmonnxruntime.dll"
           ls -la "$D"
           echo "--- ARA-Check ---"
           grep -a -c "arafactory" "$D/KieseMusic Vocal Push.vst3" || echo "KEIN ARA im Binary!"

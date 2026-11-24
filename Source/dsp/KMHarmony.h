@@ -37,7 +37,7 @@ struct VoiceModel
 
 namespace harmony
 {
-    constexpr int kSlots = 12;      // 2 Reihen à 6 (oben Frauen, unten Männer)
+    constexpr int kSlots = 14;      // 2 Reihen à 7 (oben Frauen, unten Männer): je 4 normale + 3 Sonderstimmen
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
     constexpr int C = 60, K = 16, R = 8, X = 4, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
     constexpr int A = 52;                                            // Vorausschau der Tonhöhen-Planung (Glides + Verzierungen erkennen)

@@ -25,6 +25,10 @@ Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 53 ms verz�
 - **CHORD REVERB**: der Hall singt den Akkord (Dreiklang oder Terz über der Melodie) und gleitet rechtzeitig in den nächsten Akkord – SMOOTH / EPIC / FLOATING, FUTURE, ORBIT.
 - Einschalten über die Power-Knöpfe oder "ARA EXTENDED" in Delay/Hall der Vocal Chain. Akkorde am besten vom "Vocal Push Chord Detector".
 
+## v17.2
+- Harmony Engine rechnet nur noch auf der CPU (GPU-Option entfernt, kein DirectML mehr im Download).
+- 7 Plätze pro Reihe: 4 normale Stimmen + 3 Sonderstimmen. Neue Sonderstimmen Kinderchor und Little Boy mit eigenen Figuren.
+
 ## v17.1
 - CHORD REVERB aufgeräumt: Ausklang gleitet immer mit, Hoch-/Tiefpass als Schieber direkt in der Ton-Grafik (auch beim Delay).
 - Deutsche Oberfläche komplett eingedeutscht (inkl. Stimmennamen), Sonderstimmen rechts mit Trennlinie, Mädchen-Figur mit Zöpfen und Teddy.

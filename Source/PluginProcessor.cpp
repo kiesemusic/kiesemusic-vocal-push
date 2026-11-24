@@ -18,7 +18,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
       apvts (*this, nullptr, "KMVocalPush", createLayout())
 {
     apvts.state.setProperty ("darkMode", true, nullptr);
-    apvts.state.setProperty ("slotRow", 6, nullptr);   // 6 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
+    apvts.state.setProperty ("slotRow", 7, nullptr);   // 7 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
    #if KM_HAS_BURPS
     burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
    #endif
@@ -59,7 +59,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
         harmonyLog (m ? "Stimme geladen: " + vf.getFullPathName() + " (rechnet mit: " + kmort::backendInfo() + ")" : "FEHLER " + name + ": " + err);
         return m;
     };
-    if (auto xml = parseXML (settingsFile())) kmort::setPreferGpu (xml->getIntAttribute ("harmonyGpu", 1) != 0);
+    kmort::setPreferGpu (false);   // Harmony Engine rechnet immer auf der CPU (Grafikkarte lieferte auf manchen Rechnern Stille)
     rescanHarmony();
     kmara::log (String ("Instanz ") + String::toHexString ((pointer_sized_int) this) + String (" gestartet in ") + PluginHostType().getHostDescription() + " · Format " + getWrapperTypeDescription (wrapperType)
                 + " · ARA eingebaut: " + (kmara::compiledWithAra() ? "ja" : "nein") + " · ARA-Anfragen bisher: " + String (kmara::diag().factory.load()));
@@ -1017,7 +1017,7 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
     static constexpr int half = km::harmony::kSlots / 2;
     // pro Reihe: Plätze 1–4 für die normalen (nummerierten) Stimmen, die letzten 2 für Sonderstimmen (Mädchen, Kiese, Stadion …)
-    static constexpr int kSpecialFrom = half - 2;
+    static constexpr int kSpecialFrom = half - 3;
     auto isSpecial = [] (const String& n) { return n.isNotEmpty() && ! CharacterFunctions::isDigit (n.getLastCharacter()); };
     auto rowOk = [&] (int slot, bool fem, const String& n)
     {
@@ -1044,7 +1044,7 @@ void KMVocalPushProcessor::scanHarmonyFolder()
         if (all[i].isNotEmpty()) { filesBySlot[(size_t) i] = byName[all[i].toLowerCase()]; if (isFemaleVoiceName (all[i])) fm |= 1u << i; }
     femaleMask = fm;
     for (int i = 0; i < km::harmony::kSlots; ++i)
-        slotWide[(size_t) i] = all[i].containsIgnoreCase ("stadium") || all[i].containsIgnoreCase ("stadion");
+        slotWide[(size_t) i] = all[i].containsIgnoreCase ("stadium") || all[i].containsIgnoreCase ("stadion") || all[i].containsIgnoreCase ("choir") || all[i].containsIgnoreCase ("chor");
     if (dir.isDirectory() && (fem.size() + mal.size()) > 0) apvts.state.setProperty ("harmonySlots", all.joinIntoString ("|"), nullptr);
     uint32_t m = 0; for (int i = 0; i < all.size(); ++i) if (all[i].isNotEmpty()) m |= 1u << i;
     const ScopedLock sl (harmonyLock);
@@ -1114,7 +1114,9 @@ void KMVocalPushProcessor::migrateState (const XmlElement& xml)
     if (xml.getChildByAttribute ("id", pid::creative[0] + "On") == nullptr)
         for (int i = 0; i < km::cfCount; ++i) setP (pid::creative[i] + "On", get (pid::creative[i]) > 0.0f ? 1.0f : 0.0f);
     // früher 5 Stimmen pro Reihe, jetzt 6: Männer-Plätze 5..9 rücken auf 6..10 (Einstellungen bleiben erhalten)
-    if ((int) apvts.state.getProperty ("slotRow", 5) != 6)
+    int row = (int) apvts.state.getProperty ("slotRow", 5);
+    const std::function<String (int)> slotIds[] = { pid::hOn, pid::hLvl, pid::hPan, pid::hOct, pid::hInt, pid::hMidi, pid::hSolo, pid::hMask };
+    if (row == 5)
     {
         const std::function<String (int)> ids[] = { pid::hOn, pid::hLvl, pid::hPan, pid::hOct, pid::hInt, pid::hMidi, pid::hSolo, pid::hMask };
         if (xml.getChildByAttribute ("id", pid::hOn (5)) != nullptr)
@@ -1125,7 +1127,20 @@ void KMVocalPushProcessor::migrateState (const XmlElement& xml)
             }
         StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
         if (prev.size() >= 5) { prev.insert (5, String()); apvts.state.setProperty ("harmonySlots", prev.joinIntoString ("|"), nullptr); }
-        apvts.state.setProperty ("slotRow", 6, nullptr);
+        apvts.state.setProperty ("slotRow", 6, nullptr); row = 6;
+    }
+    // 6 -> 7 Stimmen pro Reihe (3 Sonderstimmen): Männer-Plätze 6..11 rücken auf 7..12
+    if (row == 6)
+    {
+        if (xml.getChildByAttribute ("id", pid::hOn (6)) != nullptr)
+            for (auto& f : slotIds)
+            {
+                for (int i = 11; i >= 6; --i) setP (f (i + 1), get (f (i)));
+                if (auto* pp = apvts.getParameter (f (6))) pp->setValueNotifyingHost (pp->getDefaultValue());
+            }
+        StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
+        if (prev.size() >= 6) { prev.insert (6, String()); apvts.state.setProperty ("harmonySlots", prev.joinIntoString ("|"), nullptr); }
+        apvts.state.setProperty ("slotRow", 7, nullptr);
     }
 }
 

@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v17.1 (Harmonic FX)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v17.2 (Harmonic FX)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1500,19 +1500,21 @@ static void setParamGesture (KMVocalPushProcessor& p, const String& id, float va
 // Jede Stimme hat ihre eigene, gedeckte Grundfarbe (oben Frauen, unten Männer) – Kachel, Name und Figur
 static Colour voiceColour (int slot)
 {
-    static const uint32 pal[12] = {
+    static const uint32 pal[14] = {
         0xffe0b45a,   // Frauen-Reihe: Gold
         0xffd98c8c,   //   Altrosa
         0xffb59ad8,   //   Lavendel
         0xffe6a072,   //   Apricot
-        0xffd2c48a,   //   Sand
+        0xffd2c48a,   //   Sand (Sonderstimmen ab hier)
         0xff8fcbb4,   //   Mint
+        0xffe89ab8,   //   Rosé
         0xffe08a3c,   // Männer-Reihe: Orange
         0xff6fb4c8,   //   Petrol
         0xff8fbb7c,   //   Salbei
         0xff8297d8,   //   Schieferblau
-        0xffa3abb8,   //   Grau-Blau
-        0xffc49a6c }; //   Bronze
+        0xffa3abb8,   //   Grau-Blau (Sonderstimmen ab hier)
+        0xffc49a6c,   //   Bronze
+        0xff7fc8dc }; //   Himmelblau
     return Colour (pal[jlimit (0, 11, slot)]);
 }
 
@@ -1531,10 +1533,19 @@ static String displayName (const String& n)
         if (fem || mal)
         {
             const String rest = w.size() > 1 ? w[1].toLowerCase() : String();
+            const String all = w.joinIntoString (" ").toLowerCase();
+            if (all.contains ("choir") || all.contains ("chor")) return "Kinderchor";
+            if (all.contains ("boy") || all.contains ("junge")) return "Junge";
             if (rest == "child" || rest == "kind") return fem ? String::fromUTF8 ("Mädchen") : String ("Junge");
             if (rest == "stadium" || rest == "stadion") return "Stadionchor";
             w.set (0, fem ? String::fromUTF8 ("Sängerin") : String::fromUTF8 ("Sänger"));
         }
+    }
+    if (! kmlang::de())
+    {   // kurze englische Namen für die Sonderstimmen
+        const String all = w.joinIntoString (" ").toLowerCase();
+        if (all.contains ("childrens choir") || all.contains ("children choir")) return "Children's Choir";
+        if (all.contains ("little boy")) return "Little Boy";
     }
     // eigene Stimme: "male_Kiese" -> "Male - Kiese"
     if (w.size() == 2 && w[1].equalsIgnoreCase ("kiese")) return w[0] + " - Kiese";
@@ -1658,7 +1669,10 @@ void HarmonyStage::paint (Graphics& g)
         g.fillEllipse (f.x - 18 * sc, f.y + 3 * sc, 36 * sc, 8 * sc);
         // Figurentyp aus dem Namen: Kind, Stadionchor, Kiese (Cap + Tattoos), sonst Frau / Mann
         const String lo = names[i].toLowerCase();
-        const int kind = (lo.contains ("child") || lo.contains ("kind")) ? 1 : (lo.contains ("stadium") || lo.contains ("stadion")) ? 2 : lo.contains ("kiese") ? 3 : 0;
+        const bool kids = lo.contains ("child") || lo.contains ("kind") || lo.contains ("boy") || lo.contains ("junge");
+        const int kind = kids && (lo.contains ("choir") || lo.contains ("chor")) ? 4
+                       : (lo.contains ("boy") || lo.contains ("junge") || (kids && ! fem)) ? 5
+                       : kids ? 1 : (lo.contains ("stadium") || lo.contains ("stadion")) ? 2 : lo.contains ("kiese") ? 3 : 0;
         // eine Person zeichnen (gleicher Stil für alle): x = Mitte, y = Boden, s = Größe
         auto person = [&] (float x, float y, float s, bool female, Colour bc, bool cap, bool tattoo, bool child)
         {
@@ -1713,6 +1727,20 @@ void HarmonyStage::paint (Graphics& g)
                     }
                 }
             }
+            if (! female && child)
+            {   // Junge: Streifen-Shirt und strubbelige Haare mit Wirbel
+                g.setColour (bc.brighter (0.55f).withAlpha (0.8f));
+                for (int k = 0; k < 3; ++k) g.fillRect (x - 13 * s, y - 52 * s + bob + k * 9 * s, 26 * s, 3.2f * s);
+                g.setColour (bc.darker (0.6f));
+                g.fillEllipse (x - 11 * s, y - 85 * s + bob, 22 * s, 11 * s);
+                Path tuft;
+                for (int k = 0; k < 4; ++k)
+                {
+                    const float tx0 = x - 9 * s + k * 5.5f * s;
+                    tuft.addTriangle (tx0, y - 80 * s + bob, tx0 + 5 * s, y - 80 * s + bob, tx0 + (k % 2 ? 1.0f : 4.0f) * s, y - 89 * s + bob);
+                }
+                g.fillPath (tuft);
+            }
             if (cap)
             {   // Cap mit Schirm nach vorne
                 g.setColour (bc.darker (0.75f));
@@ -1750,10 +1778,31 @@ void HarmonyStage::paint (Graphics& g)
             g.fillEllipse (tx + 1.4f * cs, ty - 15.5f * cs, 2.2f * cs, 2.2f * cs);
             g.fillEllipse (tx - 1.3f * cs, ty - 11.6f * cs, 2.6f * cs, 1.8f * cs);     // Nase
         }
+        else if (kind == 4)
+        {   // Kinderchor: drei Kinder – zwei Mädchen mit Zöpfen, ein Junge (die äußeren leicht dahinter)
+            person (f.x - 15 * sc, f.y - 4 * sc, sc * 0.5f, true, body.darker (0.3f), false, false, true);
+            person (f.x + 15 * sc, f.y - 4 * sc, sc * 0.5f, false, body.darker (0.3f), false, false, true);
+            person (f.x, f.y, sc * 0.56f, true, body, false, false, true);
+        }
+        else if (kind == 5)
+        {   // Junge: klein, Streifen-Shirt, Wuschelhaare, Fußball unterm Arm
+            const float cs = sc * 0.6f;
+            person (f.x, f.y, cs, false, body, false, false, true);
+            const float bx = f.x - 15 * cs, by = f.y - 38 * cs + bob, br = 7.5f * cs;
+            g.setColour (Colours::white.withAlpha (0.95f)); g.fillEllipse (bx - br, by - br, 2 * br, 2 * br);
+            g.setColour (Colour (0xff2a2a30));
+            Path pent; for (int k = 0; k < 5; ++k) { const float a = -MathConstants<float>::halfPi + k * MathConstants<float>::twoPi / 5.0f;
+                                                     const Point<float> pt (bx + std::cos (a) * br * 0.38f, by + std::sin (a) * br * 0.38f);
+                                                     if (k == 0) pent.startNewSubPath (pt); else pent.lineTo (pt); }
+            pent.closeSubPath(); g.fillPath (pent);
+            for (int k = 0; k < 5; ++k) { const float a = -MathConstants<float>::halfPi + (k + 0.5f) * MathConstants<float>::twoPi / 5.0f;
+                                          g.fillEllipse (bx + std::cos (a) * br * 0.82f - 1.4f * cs, by + std::sin (a) * br * 0.82f - 1.4f * cs, 2.8f * cs, 2.8f * cs); }
+            g.drawEllipse (bx - br, by - br, 2 * br, 2 * br, 0.8f);
+        }
         else person (f.x, f.y, sc, fem, body, kind == 3, kind == 3, false);
         // Mikrofon
         g.setColour (Colour (0xff9aa0ad));
-        const float micH = kind == 1 ? 42.0f : 64.0f, micX = kind == 2 ? 26.0f : kind == 1 ? 13.0f : 16.0f;
+        const float micH = (kind == 1 || kind == 5) ? 42.0f : kind == 4 ? 40.0f : 64.0f, micX = kind == 2 ? 26.0f : kind == 4 ? 24.0f : (kind == 1 || kind == 5) ? 13.0f : 16.0f;
         g.drawLine (f.x + micX * sc, f.y, f.x + micX * sc, f.y - micH * sc, 1.6f);
         g.fillEllipse (f.x + (micX - 5) * sc, f.y - (micH + 8) * sc, 10 * sc, 10 * sc);
         // Name
@@ -1923,11 +1972,6 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     helpBtn.onClick = [this] { showChordHelp(); };
     for (auto* c : std::initializer_list<Component*> { &helpBtn, &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (tr ("VOICES FOLDER", "STIMMEN-ORDNER"));
-    gpuBtn.setTooltip (tr ("Process on the graphics card (usually fastest, especially on a studio PC). Remembered for this computer.", "Mit der Grafikkarte rechnen (meist am schnellsten, v. a. am Studio-PC). Wird für diesen Rechner gemerkt."));
-    cpuBtn.setTooltip (tr ("Process on the CPU (better with weak built-in laptop graphics). Remembered for this computer.", "Mit dem Prozessor rechnen (besser bei schwacher eingebauter Laptop-Grafik). Wird für diesen Rechner gemerkt."));
-    gpuBtn.onClick = [this] { proc.setHarmonyUseGpu (true); };
-    cpuBtn.onClick = [this] { proc.setHarmonyUseGpu (false); };
-    addAndMakeVisible (gpuBtn); addAndMakeVisible (cpuBtn);
     folderBtn.onClick = [this] { chooseFolder(); };
     master.setTooltip (tr ("Overall level of all harmony voices", "Gesamtlautstärke aller Harmonie-Stimmen"));
     feeling.setTooltip (tr ("FEELING: how soft and soulful the harmonies sing – left precise, right very soulful.", "GEFÜHL: wie weich und gefühlvoll die Harmonien singen – links präzise, rechts sehr gefühlvoll."));
@@ -1999,7 +2043,6 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         }
         else line (tr ("OCTAVE", "OKTAVE"), tr ("per voice below", "pro Stimme unten"));
         line (tr ("VOICES", "STIMMEN"), loading ? tr ("loading …", "lädt …") : String (loaded) + tr (" loaded", " geladen"), loading ? col::gold : col::sText);
-        line (tr ("PROCESSING ON", "RECHNET MIT"), backend);
         auto bar = r.removeFromTop (17);
         screenText (g, bar, tr ("LOAD", "AUSLASTUNG"), Justification::centredLeft, 9.5f);
         g.setColour (cpu > 0.95f ? Colour (0xffff6a50) : col::sText); g.setFont (font (10.0f));
@@ -2118,9 +2161,7 @@ void HarmonyPage::resized()
     leftCard = { 16, top, 300, bottom - top };
     stageCard = { 326, top, getWidth() - 326 - 16, 318 };
     tilesCard = { 326, stageCard.getBottom() + 10, stageCard.getWidth(), bottom - stageCard.getBottom() - 10 };
-    folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28 - 112, 28);
-    gpuBtn.setBounds (folderBtn.getRight() + 8, folderBtn.getY(), 50, 28);
-    cpuBtn.setBounds (gpuBtn.getRight() + 4, folderBtn.getY(), 50, 28);
+    folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28, 28);
     modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
     // Info-Box (mit den Tonart-Knöpfen) oben, Fader unten
     helpBtn.setBounds (leftCard.getRight() - 14 - 20, modeSel.getY() - 22, 20, 20);
@@ -2161,9 +2202,9 @@ void HarmonyPage::resized()
     for (int i = 0; i < km::harmony::kSlots; ++i)
     {
         const int c = i % cols;
-        tiles[i]->setBounds (area.getX() + c * tw + (c >= cols - 2 ? sepGap : 0), area.getY() + (i / cols) * (rowH + rowGap), tw - 6, rowH);
+        tiles[i]->setBounds (area.getX() + c * tw + (c >= cols - 3 ? sepGap : 0), area.getY() + (i / cols) * (rowH + rowGap), tw - 6, rowH);
     }
-    specialSepX = area.getX() + (cols - 2) * tw + sepGap / 2 - 3;
+    specialSepX = area.getX() + (cols - 3) * tw + sepGap / 2 - 3;
     specialArea = { specialSepX + sepGap / 2, tilesCard.getY() + 12, area.getRight() - specialSepX - sepGap / 2, 18 };
 }
 
@@ -2189,7 +2230,6 @@ void HarmonyPage::tick (float phase)
     chordRoot = st.chordRoot.load(); chordMinor = st.chordMinor.load(); loaded = st.loadedVoices.load();
     midiHeld = st.midiHeld.load(); scDb = st.scDb.load(); keyKnown = st.keyKnown.load(); detectorOk = proc.chordDetectorLinked();
     mode = KMVocalPushProcessor::engineMode ((int) param (proc, pid::hMode));   // Anzeige folgt sofort der Auswahl
-    gpuBtn.setToggleState (proc.harmonyUseGpu(), dontSendNotification); cpuBtn.setToggleState (! proc.harmonyUseGpu(), dontSendNotification);
     keyNote = (int) param (proc, pid::hKeyNote); keyAcc = (int) param (proc, pid::hKeyAcc); keyMinorSel = param (proc, pid::hKeyMinor) > 0.5f;
     {
         const bool km_ = mode == km::harmony::modeKey;

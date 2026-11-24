@@ -286,7 +286,7 @@ private:
     juce::TextButton helpBtn { "?" };
     kmui::BackgroundCache cache;
     juce::Rectangle<int> leftCard, stageCard, tilesCard, specialArea; int specialSepX = 0;
-    juce::TextButton folderBtn, gpuBtn { "GPU" }, cpuBtn { "CPU" };
+    juce::TextButton folderBtn;
     kmui::Segments modeSel;
     juce::OwnedArray<juce::TextButton> keyBtns;
     juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };
