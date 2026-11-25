@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v18.5", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v18.6", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -242,6 +242,109 @@ void FreqRange::mouseDoubleClick (const MouseEvent&)
 {
     aLo->setValueAsCompleteGesture (pLo->convertFrom0to1 (pLo->getDefaultValue()));
     aHi->setValueAsCompleteGesture (pHi->convertFrom0to1 (pHi->getDefaultValue()));
+}
+
+
+//==============================================================================
+EqNodes::EqNodes (AudioProcessorValueTreeState& s, const String ids[6])
+{
+    for (int i = 0; i < 6; ++i)
+    {
+        p[(size_t) i] = s.getParameter (ids[i]);
+        att[(size_t) i] = std::make_unique<ParameterAttachment> (*p[(size_t) i], [this, i] (float x) { v[(size_t) i] = x; repaint(); }, nullptr);
+        att[(size_t) i]->sendInitialUpdate();
+    }
+    setTooltip (tr ("Reverb EQ: drag a point left/right for the frequency, up/down to boost or cut (double-click = reset)",
+                    "Hall-EQ: Punkt nach links/rechts = Frequenz, nach oben/unten = lauter/leiser (Doppelklick = zurücksetzen)"));
+}
+float EqNodes::xFor (float hz) const { const auto a = area(); return a.getX() + a.getWidth() * (float) (std::log (jlimit (20.0f, 20000.0f, hz) / 20.0f) / std::log (1000.0f)); }
+float EqNodes::hzFor (float x) const { const auto a = area(); return 20.0f * std::pow (1000.0f, jlimit (0.0f, 1.0f, (x - a.getX()) / a.getWidth())); }
+float EqNodes::yFor (float db) const { const auto a = area(); return a.getCentreY() - jlimit (-15.0f, 15.0f, db) / 15.0f * a.getHeight() * 0.5f; }
+float EqNodes::dbFor (float y) const { const auto a = area(); return (a.getCentreY() - y) / (a.getHeight() * 0.5f) * 15.0f; }
+int EqNodes::nodeAt (Point<float> q) const
+{
+    int best = -1; float bd = 18.0f;
+    for (int k = 0; k < 3; ++k) { const float d = nodePos (k).getDistanceFrom (q); if (d < bd) { bd = d; best = k; } }
+    return best;
+}
+bool EqNodes::hitTest (int x, int y) { return nodeAt ({ (float) x, (float) y }) >= 0 || drag >= 0; }   // sonst Klicks an die Grafik durchlassen
+double EqNodes::responseDb (double hz) const
+{
+    // Betragsgang der drei Filter (gleiche Formeln wie im Hall): Shelf / Glocke / Shelf
+    auto shelf = [] (double f, double fc, double g, bool low)
+    {
+        const double r = low ? f / fc : fc / f;
+        const double t = 1.0 / (1.0 + r * r * r * r);          // weicher Übergang
+        return g * std::sqrt (t);
+    };
+    const double fm = v[2], gm = v[3];
+    const double oct = std::log2 (hz / fm), bell = gm * std::exp (-oct * oct / (2.0 * 0.62 * 0.62));
+    return shelf (hz, v[0], v[1], true) + bell + shelf (hz, v[4], v[5], false);
+}
+void EqNodes::paint (Graphics& g)
+{
+    const auto a = area();
+    g.setColour (col::sDim.withAlpha (0.35f));
+    g.drawHorizontalLine ((int) a.getCentreY(), a.getX(), a.getRight());
+    Path curve, fill;
+    for (int i = 0; i <= 120; ++i)
+    {
+        const float x = a.getX() + a.getWidth() * i / 120.0f, y = yFor ((float) responseDb (hzFor (x)));
+        if (i == 0) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, a.getCentreY()); }
+        else curve.lineTo (x, y);
+        fill.lineTo (x, y);
+    }
+    fill.lineTo (a.getRight(), a.getCentreY()); fill.closeSubPath();
+    g.setColour (col::gold.withAlpha (0.10f)); g.fillPath (fill);
+    g.setColour (col::gold.withAlpha (drag >= 0 || hover >= 0 ? 0.95f : 0.6f)); g.strokePath (curve, PathStrokeType (1.6f));
+    const String names[3] = { tr ("LOW", "TIEFEN"), tr ("MID", "MITTEN"), tr ("HIGH", "HÖHEN") };
+    for (int k = 0; k < 3; ++k)
+    {
+        const auto c = nodePos (k);
+        const bool on = drag == k || hover == k;
+        const float R = on ? 7.0f : 5.5f;
+        g.setColour (Colours::black.withAlpha (0.55f)); g.fillEllipse (c.x - R - 1.5f, c.y - R - 1.5f, 2 * R + 3, 2 * R + 3);
+        g.setColour (on ? col::gold : col::sText.withAlpha (0.9f)); g.fillEllipse (c.x - R, c.y - R, 2 * R, 2 * R);
+        g.setFont (font (8.0f));
+        if (on)
+        {
+            const float hz = v[(size_t) (2 * k)], db = v[(size_t) (2 * k + 1)];
+            const String t = names[k] + "  " + (hz >= 1000.0f ? String (hz / 1000.0f, 1) + "k" : String (roundToInt (hz))) + "  " + (db > 0 ? "+" : "") + String (db, 1) + " dB";
+            auto box = Rectangle<float> (c.x - 60, c.y + (c.y > a.getCentreY() ? -24.0f : 11.0f), 120, 13).constrainedWithin (a);
+            g.setColour (Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (box, 3.0f);
+            g.setColour (col::gold); g.drawText (t, box, Justification::centred);
+        }
+        else { g.setColour (col::sText.withAlpha (0.6f)); g.drawText (names[k], Rectangle<float> (c.x - 30, c.y + 8, 60, 10), Justification::centred); }
+    }
+}
+void EqNodes::mouseMove (const MouseEvent& e) { const int h = nodeAt (e.position); if (h != hover) { hover = h; setMouseCursor (h >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor); repaint(); } }
+void EqNodes::mouseExit (const MouseEvent&) { if (hover >= 0) { hover = -1; repaint(); } }
+void EqNodes::mouseDown (const MouseEvent& e)
+{
+    drag = nodeAt (e.position);
+    if (drag < 0) return;
+    att[(size_t) (2 * drag)]->beginGesture(); att[(size_t) (2 * drag + 1)]->beginGesture();
+}
+void EqNodes::mouseDrag (const MouseEvent& e)
+{
+    if (drag < 0) return;
+    auto* pf = p[(size_t) (2 * drag)]; auto* pg = p[(size_t) (2 * drag + 1)];
+    const auto rf = pf->getNormalisableRange(), rg = pg->getNormalisableRange();
+    att[(size_t) (2 * drag)]->setValueAsPartOfGesture (jlimit (rf.start, rf.end, hzFor (e.position.x)));
+    float db = jlimit (rg.start, rg.end, dbFor (e.position.y));
+    if (std::abs (db) < 0.6f) db = 0.0f;                    // rastet bei 0 dB ein
+    att[(size_t) (2 * drag + 1)]->setValueAsPartOfGesture (db);
+}
+void EqNodes::mouseUp (const MouseEvent&)
+{
+    if (drag >= 0) { att[(size_t) (2 * drag)]->endGesture(); att[(size_t) (2 * drag + 1)]->endGesture(); }
+    drag = -1; repaint();
+}
+void EqNodes::mouseDoubleClick (const MouseEvent& e)
+{
+    const int k = nodeAt (e.position);
+    if (k < 0) return;
+    for (int i = 2 * k; i <= 2 * k + 1; ++i) att[(size_t) i]->setValueAsCompleteGesture (p[(size_t) i]->convertFrom0to1 (p[(size_t) i]->getDefaultValue()));
 }
 
 //==============================================================================
@@ -2543,6 +2646,7 @@ void NoteKeys::mouseUp (const MouseEvent& e)
 //==============================================================================
 // HARMONIC FX
 //==============================================================================
+static const String* hxEqIds() { static const String a[6] = { pid::hxEqLoF, pid::hxEqLoG, pid::hxEqMiF, pid::hxEqMiG, pid::hxEqHiF, pid::hxEqHiG }; return a; }
 static const char* kHxNotes[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 static String hxNoteName (int m) { return m < 0 ? String ("-") : String (kHxNotes[m % 12]) + String (m / 12 - 1); }
 static const Colour kHxVoiceCol[6] = { Colour (0xffffc24a), Colour (0xffff8a3d), Colour (0xffb59ad8), Colour (0xff6fd0c4), Colour (0xffff7fa6), Colour (0xff8fb8ff) };
@@ -2553,14 +2657,14 @@ HarmonicFxPage::HarmonicFxPage (KMVocalPushProcessor& p)
       revType (p.apvts, pid::hxRevType, kmlang::items (choices::hxRevTypes)),
       revVoicing (p.apvts, pid::hxRevVoicing, kmlang::items (choices::hxVoicings)),
       dlyOrbit (p.apvts, pid::hxDlyOrbit, tr ("ORBIT", "KREISEN")), revOrbit (p.apvts, pid::hxRevOrbit, tr ("ORBIT", "KREISEN")),
-      dlyFilter (p.apvts, pid::hxDlyHp, pid::hxDlyLp), revFilter (p.apvts, pid::hxRevHp, pid::hxRevLp),
+      dlyFilter (p.apvts, pid::hxDlyHp, pid::hxDlyLp), revEq (p.apvts, hxEqIds()),
       dlyMix (p.apvts, pid::hxDlyMix, tr ("MIX", "ANTEIL")), dlyFb (p.apvts, pid::hxDlyFb, tr ("FEEDBACK", "RÜCKKOPPLUNG")), dlyDuck (p.apvts, pid::hxDlyDuck, tr ("DUCKING", "ABSENKUNG")),
       dlyOrbitRate (p.apvts, pid::hxDlyOrbitRate, tr ("ORBIT SPEED", "KREIS-TEMPO")),
-      revMix (p.apvts, pid::hxRevMix, tr ("MIX", "ANTEIL")), revSize (p.apvts, pid::hxRevSize, tr ("SIZE", "GRÖSSE")), revGlide (p.apvts, pid::hxRevGlide, tr ("GLIDE", "GLEITEN")),
+      revMix (p.apvts, pid::hxRevMix, tr ("MIX", "ANTEIL")), revSize (p.apvts, pid::hxRevSize, tr ("SIZE", "GRÖSSE")), revGlide (p.apvts, pid::hxRevGlideDiv, tr ("GLIDE", "GLEITEN")),
       revDuck (p.apvts, pid::hxRevDuck, tr ("DUCKING", "ABSENKUNG")), revOrbitRate (p.apvts, pid::hxRevOrbitRate, tr ("ORBIT SPEED", "KREIS-TEMPO"))
 {
     for (auto* c : std::initializer_list<Component*> { &chordScreen, &dlyScreen, &revScreen, &dlyPower, &revPower, &dlyMode, &dlyOct, &revType, &revVoicing,
-                                                       &dlyOrbit, &revOrbit, &dlyFilter, &revFilter, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate })
+                                                       &dlyOrbit, &revOrbit, &dlyFilter, &revEq, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate })
         addAndMakeVisible (c);
     // Notenwert + Stimme sitzen direkt in den L/R-Lanes (über dem Bildschirm)
     auto combo = [&] (ComboBox& c, const StringArray& items, const String& id, std::unique_ptr<ComboBoxParameterAttachment>& att)
@@ -2581,14 +2685,15 @@ HarmonicFxPage::HarmonicFxPage (KMVocalPushProcessor& p)
     dlyOct.setTooltip (tr ("RANDOM: spread the notes over 1 or 2 octaves", "ZUFALL: Töne über 1 oder 2 Oktaven verteilen"));
     dlyOrbit.setTooltip (tr ("ORBIT: the repeats circle around your head (best on headphones)", "KREISEN: die Wiederholungen kreisen hörbar um den Kopf (am besten mit Kopfhörer)"));
     revOrbit.setTooltip (tr ("ORBIT: the reverb voices slowly circle around the lead", "KREISEN: die Hall-Stimmen kreisen langsam um die Hauptstimme"));
-    revType.setTooltip (tr ("Reverb type", "Hall-Typ"));
     revVoicing.setTooltip (tr ("TRIAD: the reverb sings the chord  ·  BIG CHORD: 6 voices over about 2 octaves, like a choir", "DREIKLANG: der Hall singt den Akkord  ·  GROSSER AKKORD: 6 Stimmen über rund 2 Oktaven, wie ein Chor"));
-    revGlide.setTooltip (tr ("How long the reverb voices glide into the next chord (they always arrive in time)", "Wie lange die Hall-Stimmen in den nächsten Akkord gleiten (sie kommen immer rechtzeitig an)"));
+    revGlide.setTooltip (tr ("How long the reverb voices glide into the next chord, in note values of the song tempo (they always arrive in time)", "Wie lange die Hall-Stimmen in den nächsten Akkord gleiten, als Notenwert im Song-Tempo (sie kommen immer rechtzeitig an)"));
     dlyFb.setTooltip (tr ("Number of repeats", "Wie viele Wiederholungen"));
     for (auto* c : { &dlyDivL, &dlyDivR }) c->setTooltip (tr ("Note value of the repeats", "Notenwert der Wiederholungen"));
     for (auto* c : { &dlyRoleL, &dlyRoleR }) c->setTooltip (tr ("Which harmony this side sings (FIXED mode)", "Welche Harmonie diese Seite singt (Modus FEST)"));
     dlyFilter.setTooltip (tr ("Low cut / high cut of the harmonic delay (double-click = default)", "Hochpass / Tiefpass des Harmonie-Echos (Doppelklick = Standard)"));
-    revFilter.setTooltip (tr ("Low cut / high cut of the chord reverb (double-click = default)", "Hochpass / Tiefpass des Akkord-Halls (Doppelklick = Standard)"));
+    revGlide.valueText = [] (double v) { return kmlang::item (choices::hxGlideDivs[jlimit (0, 5, roundToInt (v))]); };
+    revType.setTooltip (tr ("CATHEDRAL: big, long hall  ·  VELVET PLATE: full, soft and airy  ·  PAD: a synth pad shaped by your singing",
+                            "KATHEDRALE: großer, langer Hall  ·  SAMT-PLATTE: voll, weich und luftig  ·  FLÄCHE: eine Synthie-Fläche, geformt von deinem Gesang"));
 }
 
 void HarmonicFxPage::resized()
@@ -2629,10 +2734,10 @@ void HarmonicFxPage::resized()
         auto in = revCard.reduced (14).withTrimmedTop (34);
         revScreen.setBounds (in.removeFromTop (screenH));
         auto plot = revScreen.getBounds().toFloat().reduced (8, 6); plot.removeFromRight (158);
-        revFilter.setBounds (plot.withTrimmedLeft (22).expanded (8, 6).toNearestInt());
+        revEq.setBounds (plot.withTrimmedLeft (22).expanded (8, 6).toNearestInt());
         in.removeFromTop (34);
         auto row = in.removeFromTop (28);
-        revType.setBounds (row.removeFromLeft (250)); row.removeFromLeft (16); revVoicing.setBounds (row.removeFromLeft (270)); row.removeFromLeft (16);
+        revType.setBounds (row.removeFromLeft (296)); row.removeFromLeft (14); revVoicing.setBounds (row.removeFromLeft (226)); row.removeFromLeft (16);
         revOrbit.setBounds (row.removeFromLeft (110));
         in.removeFromTop (30);
         row = in.removeFromTop (34); const int ms = (row.getWidth() - 4 * 14) / 5;
@@ -2670,11 +2775,11 @@ void HarmonicFxPage::tick (float phase)
     const bool dOn = param (proc, pid::hxDlyExt) > 0.5f, rOn = param (proc, pid::hxRevExt) > 0.5f;
     auto dim = [] (std::initializer_list<Component*> cs, bool on) { for (auto* c : cs) { const float a = on ? 1.0f : 0.55f; if (std::abs (c->getAlpha() - a) > 0.01f) c->setAlpha (a); } };
     dim ({ &dlyScreen, &dlyDivL, &dlyDivR, &dlyRoleL, &dlyRoleR, &dlyMode, &dlyOct, &dlyOrbit, &dlyFilter, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate }, dOn);
-    dim ({ &revScreen, &revType, &revVoicing, &revOrbit, &revFilter, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate }, rOn);
+    dim ({ &revScreen, &revType, &revVoicing, &revOrbit, &revEq, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate }, rOn);
     const bool fixed = (int) param (proc, pid::hxDlyMode) == 1;
     dlyRoleL.setEnabled (fixed); dlyRoleR.setEnabled (fixed); dlyOct.setEnabled (! fixed);
     dlyOrbitRate.setEnabled (param (proc, pid::hxDlyOrbit) > 0.5f); revOrbitRate.setEnabled (param (proc, pid::hxRevOrbit) > 0.5f);
-    chordScreen.repaint(); dlyScreen.repaint(); revScreen.repaint(); dlyFilter.repaint(); revFilter.repaint();
+    chordScreen.repaint(); dlyScreen.repaint(); revScreen.repaint(); dlyFilter.repaint(); revEq.repaint();
 }
 
 // Akkord-Zeitleiste: woher die Akkorde kommen, aktueller und nächster Akkord

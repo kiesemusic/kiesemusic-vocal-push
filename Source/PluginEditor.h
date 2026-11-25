@@ -57,6 +57,33 @@ private:
 };
 
 //==============================================================================
+// 3-Band-EQ (Tiefen, Mitten, Höhen) als ziehbare Punkte über einer Effektgrafik: links/rechts = Frequenz, hoch/runter = Pegel
+class EqNodes : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    EqNodes (juce::AudioProcessorValueTreeState&, const juce::String ids[6]);
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    bool hitTest (int x, int y) override;
+private:
+    juce::Rectangle<float> area() const { return getLocalBounds().toFloat().reduced (8, 10); }
+    float xFor (float hz) const; float hzFor (float x) const;
+    float yFor (float db) const; float dbFor (float y) const;
+    juce::Point<float> nodePos (int k) const { return { xFor (v[(size_t) (2 * k)]), yFor (v[(size_t) (2 * k + 1)]) }; }
+    int nodeAt (juce::Point<float>) const;
+    double responseDb (double hz) const;
+    std::array<float, 6> v {};
+    std::array<juce::RangedAudioParameter*, 6> p {};
+    std::array<std::unique_ptr<juce::ParameterAttachment>, 6> att;
+    int drag = -1, hover = -1;
+};
+
+//==============================================================================
 // Kinderchor: Tonhöhen der letzten 2 Takte wie im MIDI-Fenster + Grenz-Schieber (rastet auf Halbtönen ein)
 class ChoirRoll : public juce::Component, public juce::SettableTooltipClient
 {
@@ -375,7 +402,7 @@ private:
     std::unique_ptr<juce::ComboBoxParameterAttachment> attDivL, attDivR, attRoleL, attRoleR;
     kmui::Segments dlyMode, dlyOct, revType, revVoicing;
     kmui::Toggle dlyOrbit, revOrbit;
-    FreqRange dlyFilter, revFilter;
+    FreqRange dlyFilter; EqNodes revEq;
     kmui::MiniSlider dlyMix, dlyFb, dlyDuck, dlyOrbitRate, revMix, revSize, revGlide, revDuck, revOrbitRate;
     km::hfx::Meters m;
     std::shared_ptr<const kmchord::Timeline> tl;

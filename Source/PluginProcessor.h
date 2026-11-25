@@ -12,7 +12,8 @@ namespace pid
         hxDlyMode = "hxDlyMode", hxDlyRoleL = "hxDlyRoleL", hxDlyRoleR = "hxDlyRoleR", hxDlyOct = "hxDlyOct", hxDlyOrbit = "hxDlyOrbit", hxDlyOrbitRate = "hxDlyOrbitRate",
         hxRevMix = "hxRevMix", hxRevSize = "hxRevSize", hxRevDuck = "hxRevDuck", hxRevVoicing = "hxRevVoicing", hxRevChar = "hxRevChar", hxRevGlide = "hxRevGlide",
         hxRevFuture = "hxRevFuture", hxRevOrbit = "hxRevOrbit", hxRevOrbitRate = "hxRevOrbitRate", hxRevType = "hxRevType", hxRevTiming = "hxRevTiming", hxRevTail = "hxRevTail",
-        hxDlyHp = "hxDlyHp", hxDlyLp = "hxDlyLp", hxRevHp = "hxRevHp", hxRevLp = "hxRevLp", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
+        hxDlyHp = "hxDlyHp", hxDlyLp = "hxDlyLp", hxRevHp = "hxRevHp", hxRevLp = "hxRevLp", hxRevGlideDiv = "hxRevGlideDiv",
+        hxEqLoF = "hxEqLoF", hxEqLoG = "hxEqLoG", hxEqMiF = "hxEqMiF", hxEqMiG = "hxEqMiG", hxEqHiF = "hxEqHiF", hxEqHiG = "hxEqHiG", gain = "gain", tone = "tone", body = "body", mix = "mix", limiter = "limiter",
         lift = "lift", tame = "tame", deess = "deess", deharsh = "deharsh", dereverb = "dereverb",
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
@@ -62,7 +63,10 @@ namespace choices
     inline const juce::StringArray hxRoles { "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -", "GRUNDTON" };
     inline const juce::StringArray hxOcts { "1 OKTAVE", "2 OKTAVEN" };
     inline const juce::StringArray hxVoicings { "DREIKLANG", "GROSSER AKKORD" };
-    inline const juce::StringArray hxRevTypes { "WARM HALL", "CATHEDRAL" };
+    inline const juce::StringArray hxRevTypes { "CATHEDRAL", "VELVET PLATE", "PAD" };
+    inline constexpr int hxRevAlgo[3] = { 2, 4, 5 };   // Auswahl -> Hall-Algorithmus
+    inline const juce::StringArray hxGlideDivs { "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS" };
+    inline constexpr double hxGlideBeats[6] = { 0.25, 0.5, 1.0, 2.0, 4.0, 8.0 };
     inline const juce::StringArray hKeyNotes { "A", "B", "C", "D", "E", "F", "G" };
     inline const juce::StringArray hKeyAccs { "-", "#", "b" };
     inline const juce::StringArray hMidiNote { "MIDI: AUTO", "MIDI: NOTE 1", "MIDI: NOTE 2", "MIDI: NOTE 3", "MIDI: NOTE 4", "MIDI: NOTE 5", "MIDI: NOTE 6" };

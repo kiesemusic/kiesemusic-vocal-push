@@ -20,6 +20,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
     apvts.state.setProperty ("darkMode", true, nullptr);
     apvts.state.setProperty ("slotRow", 7, nullptr);   // 7 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
     apvts.state.setProperty ("compOrder", 2, nullptr); // Kompressor-Reihenfolge VELVET, PUSH, OPTO
+    apvts.state.setProperty ("revTypeOrder", 2, nullptr); // Hall-Typen CATHEDRAL, VELVET PLATE, PAD
    #if KM_HAS_BURPS
     burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
    #endif
@@ -182,8 +183,13 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"; }))); };
         hfreq (pid::hxDlyHp, "Harmonic Delay Low Cut", 20.0f, 2000.0f, 220.0f);
         hfreq (pid::hxDlyLp, "Harmonic Delay High Cut", 1500.0f, 20000.0f, 7000.0f);
-        hfreq (pid::hxRevHp, "Chord Reverb Low Cut", 20.0f, 2000.0f, 180.0f);
-        hfreq (pid::hxRevLp, "Chord Reverb High Cut", 1500.0f, 20000.0f, 11000.0f);
+        hfreq (pid::hxEqLoF, "Chord Reverb EQ Low Freq", 40.0f, 800.0f, 150.0f);
+        hfreq (pid::hxEqMiF, "Chord Reverb EQ Mid Freq", 200.0f, 8000.0f, 1000.0f);
+        hfreq (pid::hxEqHiF, "Chord Reverb EQ High Freq", 1500.0f, 16000.0f, 7000.0f);
+        for (auto* e : { &pid::hxEqLoG, &pid::hxEqMiG, &pid::hxEqHiG })
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { *e, 1 }, String (*e == pid::hxEqLoG ? "Chord Reverb EQ Low Gain" : *e == pid::hxEqMiG ? "Chord Reverb EQ Mid Gain" : "Chord Reverb EQ High Gain"),
+                                                          NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return (v > 0 ? "+" : "") + String (v, 1) + " dB"; })));
         bl (pid::hxRevExt, "ARA Extended Reverb", false);
         fl (pid::hxDlyMix, "Harmonic Delay Mix", 0, 100, 35, pct);
         fl (pid::hxDlyFb, "Harmonic Delay Feedback", 0, 90, 50, pct);
@@ -201,8 +207,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         fl (pid::hxRevSize, "Chord Reverb Size", 0, 100, 60, pct);
         fl (pid::hxRevDuck, "Chord Reverb Ducking", 0, 100, 30, pct);
         ch (pid::hxRevVoicing, "Chord Reverb Voicing", choices::hxVoicings, 0);
-        L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevGlide, 1 }, "Chord Reverb Glide", NormalisableRange<float> (0.05f, 2.0f, 0.01f, 0.5f), 0.35f,
-                                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
+        ch (pid::hxRevGlideDiv, "Chord Reverb Glide", choices::hxGlideDivs, 1);
         ch (pid::hxRevType, "Chord Reverb Type", choices::hxRevTypes, 0);
         bl (pid::hxRevOrbit, "Chord Reverb Orbit", false);
         L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::hxRevOrbitRate, 1 }, "Chord Reverb Orbit Speed", NormalisableRange<float> (0.03f, 1.0f, 0.01f, 0.5f), 0.12f,
@@ -578,8 +583,9 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hd.orbit = get (pid::hxDlyOrbit) > 0.5f; hd.orbitRate = get (pid::hxDlyOrbitRate); hd.hp = get (pid::hxDlyHp); hd.lp = get (pid::hxDlyLp);
         hr.on = revExt;
         hr.mix = get (pid::hxRevMix) / 100.0f; hr.size = get (pid::hxRevSize) / 100.0f; hr.duck = get (pid::hxRevDuck) / 100.0f;
-        hr.voicing = (int) get (pid::hxRevVoicing); hr.character = 0; hr.glide = get (pid::hxRevGlide);
-        hr.future = false; hr.algo = (int) get (pid::hxRevType) == 1 ? 2 : 0;   /* WARM HALL / CATHEDRAL */ hr.tailGlide = true; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
+        hr.voicing = (int) get (pid::hxRevVoicing); hr.character = 0; hr.glide = (float) (choices::hxGlideBeats[jlimit (0, 5, (int) get (pid::hxRevGlideDiv))] * 60.0 / jmax (30.0, bpm));
+        hr.future = false; hr.algo = choices::hxRevAlgo[jlimit (0, 2, (int) get (pid::hxRevType))]; hr.tailGlide = true;
+        hr.eqLoF = get (pid::hxEqLoF); hr.eqLoG = get (pid::hxEqLoG); hr.eqMiF = get (pid::hxEqMiF); hr.eqMiG = get (pid::hxEqMiG); hr.eqHiF = get (pid::hxEqHiF); hr.eqHiG = get (pid::hxEqHiG); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
         post.setHarmonicFx (hc, hd, hr);
     }
     {
@@ -1134,6 +1140,12 @@ void KMVocalPushProcessor::migrateState (const XmlElement& xml)
             setP (pid::compType, (float) oldToNew[jlimit (0, 2, (int) get (pid::compType))]);
         }
         apvts.state.setProperty ("compOrder", 2, nullptr);
+    }
+    // früher Hall-Typen WARM HALL, CATHEDRAL – jetzt CATHEDRAL, VELVET PLATE, PAD (beide alten -> CATHEDRAL)
+    if ((int) apvts.state.getProperty ("revTypeOrder", 1) != 2)
+    {
+        if (xml.getChildByAttribute ("id", pid::hxRevType) != nullptr) setP (pid::hxRevType, 0.0f);
+        apvts.state.setProperty ("revTypeOrder", 2, nullptr);
     }
     int row = (int) apvts.state.getProperty ("slotRow", 5);
     const std::function<String (int)> slotIds[] = { pid::hOn, pid::hLvl, pid::hPan, pid::hOct, pid::hInt, pid::hMidi, pid::hSolo, pid::hMask };

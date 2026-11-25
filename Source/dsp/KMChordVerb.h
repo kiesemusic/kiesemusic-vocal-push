@@ -90,6 +90,7 @@ public:
     }
     // Ausklang schnell ausblenden (Akkordwechsel): k = 1 normal, k < 1 kürzer
     void setRelease (double k) { relTgt = std::clamp (k, 0.02, 1.0); }
+    void setEarly (double g) { erGain = g; }      // Anteil der frühen Reflexionen (0 = nur dichte Fahne)
     inline void process (double xl, double xr, double& oL, double& oR)
     {
         if (std::abs (relMul - relTgt) > 1e-4) { relMul += (relTgt - relMul) * 0.0015; if ((++relCnt & 63) == 0) updateGains(); }
@@ -127,7 +128,7 @@ public:
                 for (int j = i; j < i + h; ++j) { const double u = s[(size_t) j], v = s[(size_t) j + h]; s[(size_t) j] = u + v; s[(size_t) j + h] = u - v; }
         static const int sIn[N] = { 1, 1, -1, 1, -1, -1, 1, -1, 1, -1, -1, 1, 1, 1, -1, -1 };
         for (int i = 0; i < N; ++i) lines[(size_t) i].push (s[(size_t) i] * 0.25 + ((i & 1) ? b : a) * 0.35 * sIn[i]);
-        oL = 0.4 * tl + 0.35 * eL; oR = 0.4 * tr + 0.35 * eR;
+        oL = 0.4 * tl + erGain * eL; oR = 0.4 * tr + erGain * eR;
         level += 0.0005 * (std::abs (oL) + std::abs (oR) - level);
     }
     double level = 0;
@@ -145,7 +146,7 @@ private:
         }
     }
     void renorm() { for (int i = 0; i < N; ++i) { const double n = std::sqrt (mc[(size_t) i] * mc[(size_t) i] + ms[(size_t) i] * ms[(size_t) i]); mc[(size_t) i] /= n; ms[(size_t) i] /= n; } }
-    double fs = 48000, modDepth = 10, cSize = -1, cRt = -1, cHf = -1, cMod = -1, relMul = 1, relTgt = 1;
+    double fs = 48000, modDepth = 10, cSize = -1, cRt = -1, cHf = -1, cMod = -1, relMul = 1, relTgt = 1, erGain = 0.35;
     int relCnt = 0, normCnt = 0;
     std::array<Line, N> lines; std::array<AP, 6> inL, inR; Line er;
     std::array<double, N> len {}, gTgt {}, pTgt {}, gCur {}, pCur {}, st {}, rotC {}, rotS {}, mc {}, ms {};
@@ -235,5 +236,93 @@ public:
     }
 private:
     double fs = 48000, W = 3600, ph = 0, wet = 0; Line buf;
+};
+
+//==============================================================================
+// PAD: Kanal-Vocoder. Die gesungene Stimme formt (Silben, Vokale) eine weiche Synth-Fläche
+// pro Akkordton; Zischlaute kommen über ein Rausch-Band dazu, damit die Aussprache erkennbar bleibt.
+class PadVocoder
+{
+public:
+    static constexpr int kBands = 18, kMaxV = 6;
+    void prepare (double sampleRate)
+    {
+        fs = sampleRate;
+        for (int b = 0; b < kBands; ++b)
+        {
+            const double fc = 140.0 * std::pow (8500.0 / 140.0, (double) b / (kBands - 1));
+            fcs[(size_t) b] = fc;
+            for (int k = 0; k < 2; ++k) mod[(size_t) b][(size_t) k].bandPass (fs, fc, 5.0);
+            for (int v = 0; v < kMaxV; ++v) for (int k = 0; k < 2; ++k) car[(size_t) v][(size_t) b][(size_t) k].bandPass (fs, fc, 5.0);
+            for (int k = 0; k < 2; ++k) nz[(size_t) b][(size_t) k].bandPass (fs, fc, 5.0);
+            // Bänder anheben, damit Saw x Stimme nicht dumpf wird (beide fallen nach oben ab)
+            tilt[(size_t) b] = std::pow (fc / 700.0, 0.12) / (1.0 + std::pow (fc / 4500.0, 2.0));
+        }
+        atk = timeCoef (6.0, fs); rel = timeCoef (90.0, fs);
+        reset();
+    }
+    void reset()
+    {
+        env.fill (0.0); ph = {};
+        for (auto& a : car) for (auto& b : a) for (auto& c : b) c.reset();
+        for (auto& a : mod) for (auto& c : a) c.reset();
+        for (auto& a : nz) for (auto& c : a) c.reset();
+    }
+    // Modulator (die Lead-Stimme) einmal pro Sample analysieren
+    void analyse (double x)
+    {
+        lev = 0;
+        for (int b = 0; b < kBands; ++b)
+        {
+            const double y = mod[(size_t) b][1].process (mod[(size_t) b][0].process (x, 0), 0);
+            const double a = std::abs (y) * 3.0;
+            auto& e = env[(size_t) b];
+            e += (a > e ? atk : rel) * (a - e);
+            lev += e;
+        }
+        // Rausch-Träger für die Zischlaute (nur obere Bänder)
+        const double n = rnd.next();
+        hiss = 0;
+        for (int b = 11; b < kBands; ++b)
+            hiss += nz[(size_t) b][1].process (nz[(size_t) b][0].process (n, 0), 0) * env[(size_t) b] * tilt[(size_t) b];
+        hiss *= 0.7;
+    }
+    // Eine Pad-Stimme auf Tonhöhe "midi" (darf gleiten)
+    double voice (int v, double midi)
+    {
+        if (midi <= 0) return 0.0;
+        auto& p = ph[(size_t) v];
+        const double f0 = 440.0 * std::pow (2.0, (midi - 69.0) / 12.0);
+        static const double dc[3] = { 1.0, 1.0045, 0.9957 };
+        double c = 0;
+        for (int k = 0; k < 3; ++k)
+        {
+            const double dt = f0 * dc[k] / fs;
+            double& q = p[(size_t) k];
+            q += dt; if (q >= 1.0) q -= 1.0;
+            c += saw (q, dt);
+        }
+        double& qs = p[3]; qs += 0.5 * f0 / fs; if (qs >= 1.0) qs -= 1.0;
+        c = 0.33 * c + 0.1 * std::sin (2.0 * 3.141592653589793 * qs);   // Sub-Oktave für Wärme
+        double y = 0;
+        for (int b = 0; b < kBands; ++b)
+            y += car[(size_t) v][(size_t) b][1].process (car[(size_t) v][(size_t) b][0].process (c, 0), 0) * env[(size_t) b] * tilt[(size_t) b];
+        return y * 2.2;
+    }
+    double hissOut() const { return hiss; }
+private:
+    static inline double saw (double t, double dt)
+    {
+        double y = 2.0 * t - 1.0;
+        if (t < dt) { const double x = t / dt; y -= x + x - x * x - 1.0; }
+        else if (t > 1.0 - dt) { const double x = (t - 1.0) / dt; y -= x * x + x + x + 1.0; }
+        return y;
+    }
+    double fs = 48000, atk = 0.01, rel = 0.001, lev = 0, hiss = 0;
+    std::array<double, kBands> fcs {}, tilt {}, env {};
+    std::array<std::array<Biquad, 2>, kBands> mod, nz;
+    std::array<std::array<std::array<Biquad, 2>, kBands>, kMaxV> car;
+    std::array<std::array<double, 4>, kMaxV> ph {};
+    Noise rnd { 77 };
 };
 } // namespace km::cverb

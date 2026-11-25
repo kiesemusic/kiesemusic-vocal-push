@@ -31,8 +31,8 @@ struct Context
 };
 enum Role { rThirdUp = 0, rThirdDown, rFifthUp, rFifthDown, rOctUp, rOctDown, rRoot, rCount };
 struct DelayParams { bool on = false; float mix = 0.35f, fb = 0.5f, duck = 0.4f, orbitRate = 0.08f, hp = 220.0f, lp = 7000.0f; int divL = 2, divR = 1, mode = 1, roleL = rThirdUp, roleR = rFifthDown, octaves = 1; bool orbit = false; };
-// voicing: 0 Dreiklang, 1 großer Akkord (Chor über ~2 Oktaven); algo: 0 Warm Hall, 1 Silk Plate, 2 Cathedral
-struct ReverbParams { bool on = false; float mix = 0.4f, size = 0.6f, glide = 0.35f, duck = 0.3f, orbitRate = 0.12f, hp = 180.0f, lp = 11000.0f;
+// voicing: 0 Dreiklang, 1 großer Akkord (Chor über ~2 Oktaven); algo: 0 Warm Hall, 1 Silk Plate, 2 Cathedral, 3 Silk Hall, 4 Velvet Plate, 5 Pad (Vocoder-Fläche)
+struct ReverbParams { bool on = false; float mix = 0.4f, size = 0.6f, glide = 0.35f, duck = 0.3f, orbitRate = 0.12f, hp = 90.0f, lp = 16000.0f, eqLoF = 150.0f, eqLoG = 0.0f, eqMiF = 1000.0f, eqMiG = 0.0f, eqHiF = 7000.0f, eqHiG = 0.0f;
                       int voicing = 0, character = 0, algo = 0; bool future = false, orbit = false, tailGlide = true; };
 struct Meters
 {
@@ -148,11 +148,11 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        hist.prepare ((int) (9.0 * fs));
+        hist.prepare ((int) (9.0 * fs)); pad.prepare (fs);
         tracker.prepare (fs); trackL = tracker.lookaheadSamples();
         pStep = 64; pitchN = (int) (9.0 * fs / pStep) + 4; pitch.assign ((size_t) pitchN, 0.0f);
         for (auto& v : dv) { v.rd.fsN = fs; v.orbit.prepare (fs); }
-        setFilters (dHp, dLp, 220.0, 7000.0, dFilt); setFilters (rHp, rLp, 180.0, 11000.0, rFilt);
+        setFilters (dHp, dLp, 220.0, 7000.0, dFilt); setFilters (rHp, rLp, 90.0, 16000.0, rFilt); eqCache.fill (-1.0f); setEq(); toneAlgo = -1;
         for (auto& rv : rvoice)
         {
             rv.rd.fsN = fs; rv.orbit.prepare (fs);
@@ -164,16 +164,16 @@ public:
     }
     void reset()
     {
-        hist.reset(); tracker.reset(); std::fill (pitch.begin(), pitch.end(), 0.0f);
+        hist.reset(); pad.reset(); tracker.reset(); std::fill (pitch.begin(), pitch.end(), 0.0f);
         for (auto& v : dv) { v.rd.reset(); v.orbit.reset(); }
         for (auto& rv : rvoice) { rv.rd.reset(); rv.orbit.reset(); for (auto& in : rv.inst) { in.hall.reset(); in.plate.reset(); in.sh[0].reset(); in.sh[1].reset(); in.own.fill (0); } }
-        for (int s = 0; s < 2; ++s) { dHp[s].reset(); dLp[s].reset(); rHp[s].reset(); rLp[s].reset(); }
+        for (int s = 0; s < 2; ++s) { dHp[s].reset(); dLp[s].reset(); rHp[s].reset(); rLp[s].reset(); for (auto& t : tone) t[s].reset(); } for (auto& e : eq) e.reset();
         liveDec.reset(); liveChord = -1; scPos = 0; scCnt = 0; env = 0; voicing.fill (0); haveVoicing = false; voicingN = 0; voicingChord = -2; nextChord = -2; feedChord = -3; curInst = 0; leadAvg = 62; lastLead = -1;
         clock = 0;
     }
     int latencySamples() const { return 0; }   // Effekte (Delay/Hall) brauchen keine Ausrichtung
 
-    void setBlock (const Context& c, const DelayParams& d, const ReverbParams& r) { ctx = c; dp = d; rp = r; blockStart = hist.now(); setFilters (dHp, dLp, dp.hp, dp.lp, dFilt); setFilters (rHp, rLp, rp.hp, rp.lp, rFilt); }
+    void setBlock (const Context& c, const DelayParams& d, const ReverbParams& r) { ctx = c; dp = d; rp = r; blockStart = hist.now(); setFilters (dHp, dLp, dp.hp, dp.lp, dFilt); setEq(); }
     const Meters& meters() const { return met; }
 
     // lead: trockene Hauptstimme (mono), sc: Sidechain (mono, 0 wenn keiner); Ausgabe wird zu outL/outR addiert
@@ -393,9 +393,10 @@ private:
     void processReverb (long long t, double tsec, double& rl, double& rr)
     {
         const int nv = revVoiceCount();
-        // Hall soll nicht nachhängen: Stimme fast ohne Verzug lesen, Tonhöhe der letzten sicheren Analyse halten
-        const double rc = (double) t - 0.017 * fs;          // (PSOLA-Körner reichen bis eine Periode in die Zukunft)
-        auto held = [this] (double p) { return (double) midiAt (std::min (p, (double) (hist.now() - trackL - 1))); };
+        // Stimme erst lesen, wenn ihre Tonhöhe sicher bekannt ist (ca. 45 ms = natürliches Predelay):
+        // mit "geschätzter" Tonhöhe klingen die Harmonie-Stimmen blechern
+        const double rc = (double) t - (trackL + 0.004 * fs);
+        auto held = [this] (double p) { return (double) midiAt (p); };
         const float m = (float) held (rc);
         if (m > 0) { leadAvg += 0.00002 * (m - leadAvg); lastLead = (int) std::lround (m); }
         std::array<double, kMaxRevVoices> tgt {}; Voicing step {}; bool gliding = false;
@@ -417,10 +418,14 @@ private:
                 if (! rp.tailGlide) { v.inst[(size_t) (1 - curInst)].hall.setRelease (0.22); v.inst[(size_t) (1 - curInst)].plate.setRelease (0.22); }
             }
         }
-        const int algo = std::clamp (rp.algo, 0, 2);
+        const int algo = std::clamp (rp.algo, 0, 5);
+        const bool padAlgo = algo == 5;
+        if (padAlgo) pad.analyse (hist.at (rc));
+        if (algo != toneAlgo) setTone (algo);
         const double sz = rp.size;
-        const double rt = algo == 2 ? 3.0 + 4.5 * sz : algo == 1 ? 1.2 + 2.8 * sz : 1.5 + 3.5 * sz;
-        const double hf = algo == 2 ? 0.38 : algo == 1 ? 0.62 : 0.45;
+        const bool plateAlgo = algo == 1 || algo == 4;
+        const double rt = algo == 5 ? 3.5 + 4.0 * sz : algo == 2 ? 3.0 + 4.5 * sz : algo == 1 ? 1.2 + 2.8 * sz : algo == 3 ? 2.2 + 3.0 * sz : algo == 4 ? 2.4 + 3.2 * sz : 1.5 + 3.5 * sz;
+        const double hf = algo == 5 ? 0.42 : algo == 2 ? 0.38 : algo == 1 ? 0.62 : algo == 3 ? 0.55 : algo == 4 ? 0.7 : 0.45;
         static const double detune[6] = { -0.06, 0.05, -0.035, 0.07, -0.05, 0.03 };
         static const double offMs[6] = { 0.0, 13.0, 6.0, 21.0, 9.0, 17.0 };
         const bool choir = nv == 6;
@@ -437,16 +442,24 @@ private:
             if (mj > 0) x = v.rd.process (hist, t, rcj, held, note - mj + det, ! rp.tailGlide);
             else v.rd.process (hist, t, rcj, held, 0.0, false);
             x *= choir ? 0.42 : 0.6;
-            double vl = 0, vr = 0;
+            double direct = 0;
+            if (padAlgo)
+            {   // Synth-Fläche, von der Stimme geformt; etwas Original-Stimme für die Natürlichkeit
+                const double pv = pad.voice (j, tgt[(size_t) j] + det) * (choir ? 0.42 : 0.6) + pad.hissOut() * (choir ? 0.12 : 0.2);
+                x = 0.18 * x + pv;
+                direct = 0.55 * pv;
+            }
+            double vl = direct, vr = direct;
             for (int ii = 0; ii < 2; ++ii)
             {
                 auto& in = v.inst[(size_t) ii];
                 const bool feed = ii == curInst;
                 const double xin = feed ? x : 0.0;
-                if (algo == 1) in.plate.configure (sz, rt, hf); else in.hall.configure (algo == 2 ? 0.75 + 0.25 * sz : sz, rt, hf, algo == 2 ? 1.4 : 1.0);
-                if (! feed && (algo == 1 ? in.plate.level : in.hall.level) < 1e-7) continue;   // still: nichts zu rechnen
+                if (plateAlgo) in.plate.configure (algo == 4 ? 0.85 + 0.15 * sz : sz, rt, hf);
+                else { in.hall.configure (algo == 5 ? 0.85 + 0.15 * sz : algo == 2 ? 0.75 + 0.25 * sz : algo == 3 ? 0.7 + 0.3 * sz : sz, rt, hf, algo == 5 ? 1.8 : algo == 2 ? 1.4 : algo == 3 ? 1.6 : 1.0); in.hall.setEarly (algo == 3 || algo == 5 ? 0.08 : 0.35); }
+                if (! feed && (plateAlgo ? in.plate.level : in.hall.level) < 1e-7) continue;   // still: nichts zu rechnen
                 double l = 0, r = 0;
-                if (algo == 1) in.plate.process (xin, xin, l, r); else in.hall.process (xin, xin, l, r);
+                if (plateAlgo) in.plate.process (xin, xin, l, r); else in.hall.process (xin, xin, l, r);
                 if (rp.tailGlide)
                 {   // Fahne auf den aktuellen Akkord bringen (weicher Versatz, nur wenn nötig)
                     const double shf = tgt[(size_t) j] - in.own[(size_t) j];
@@ -472,10 +485,37 @@ private:
         for (int j = nv; j < kMaxRevVoices; ++j) met.rLevel[(size_t) j] *= 0.99f;
         met.revVoices = nv;
         met.rAngle = (float) (2 * kPi * rp.orbitRate * tsec);
-        sumL = rLp[0].process (rHp[0].process (sumL, 0), 0); sumR = rLp[1].process (rHp[1].process (sumR, 0), 0);
-        static const double algoGain[3] = { 1.15, 0.6, 1.0 };
+        for (int b = 0; b < 3; ++b) { sumL = eq[b].process (sumL, 0); sumR = eq[b].process (sumR, 1); }   // EQ des Nutzers
+        for (int b = 0; b < 4; ++b) { sumL = tone[b][0].process (sumL, 0); sumR = tone[b][1].process (sumR, 0); }
+        static const double algoGain[6] = { 1.15, 0.6, 1.0, 1.15, 0.6, 1.0 };
         const double outGain = (choir ? 2.2 : 2.6) * algoGain[algo];
         rl += sumL * outGain; rr += sumR * outGain;
+    }
+    // Klangfarbe je Hall-Typ (an die Referenzen angelehnt)
+    void setTone (int algo)
+    {
+        toneAlgo = algo;
+        for (int c = 0; c < 2; ++c)
+        {
+            if (algo == 3)        // SILK HALL: fast neutral, sanft abfallende Höhen (seidig, warm, kein Glanz-Klirren)
+            { tone[0][c].lowShelf (fs, 150.0, -3.0); tone[1][c].peak (fs, 3000.0, 0.9, -6.0); tone[2][c].highShelf (fs, 6000.0, -3.5); tone[3][c].peak (fs, 1000.0, 1.0, 0.0); }
+            else if (algo == 4)   // VELVET PLATE: voller Bass, entschlammt bei 400 Hz, weich bei 3 kHz, Luft oben
+            { tone[0][c].lowShelf (fs, 130.0, 4.0); tone[1][c].peak (fs, 420.0, 0.9, -5.0); tone[2][c].peak (fs, 3200.0, 1.2, -9.0); tone[3][c].peak (fs, 6500.0, 0.8, 4.0); }
+            else if (algo == 5)   // PAD: warm und weich, Glanz oben dezent
+            { tone[0][c].lowShelf (fs, 160.0, -7.0); tone[1][c].peak (fs, 2800.0, 0.8, -2.0); tone[2][c].highShelf (fs, 9000.0, 2.0); tone[3][c].peak (fs, 1000.0, 1.0, 0.0); }
+            else                  // WARM HALL / CATHEDRAL: Präsenz bei 3 kHz zurück (sonst "blechern"), sanfte Höhen
+            { tone[0][c].lowShelf (fs, 150.0, -2.0); tone[1][c].peak (fs, 3200.0, 1.0, -5.0); tone[2][c].highShelf (fs, 8000.0, -3.5); tone[3][c].peak (fs, 1000.0, 1.0, 0.0); }
+        }
+    }
+    // 3-Band-EQ des Halls (Tiefen-Shelf, Mitten-Glocke, Höhen-Shelf), nur bei Änderung neu berechnen
+    void setEq()
+    {
+        const std::array<float, 6> v { rp.eqLoF, rp.eqLoG, rp.eqMiF, rp.eqMiG, rp.eqHiF, rp.eqHiG };
+        if (v == eqCache) return;
+        eqCache = v;
+        eq[0].lowShelf (fs, std::clamp ((double) rp.eqLoF, 30.0, 1000.0), rp.eqLoG);
+        eq[1].peak (fs, std::clamp ((double) rp.eqMiF, 150.0, 10000.0), 0.9, rp.eqMiG);
+        eq[2].highShelf (fs, std::clamp ((double) rp.eqHiF, 1000.0, 18000.0), rp.eqHiG);
     }
     // Hoch-/Tiefpass nur neu berechnen, wenn sich die Frequenz ändert
     void setFilters (Biquad* hp, Biquad* lp, double h, double l, std::array<double, 2>& cache)
@@ -500,7 +540,7 @@ private:
     History hist; PitchTracker tracker; int trackL = 0;
     std::vector<float> pitch; int pStep = 64, pitchN = 1;
     std::array<DVoice, 2 * kMaxRepeats> dv;
-    Biquad dHp[2], dLp[2], rHp[2], rLp[2]; std::array<double, 2> dFilt { -1, -1 }, rFilt { -1, -1 };
+    Biquad dHp[2], dLp[2], rHp[2], rLp[2], tone[4][2]; int toneAlgo = -1; cverb::PadVocoder pad; Biquad eq[3]; std::array<float, 6> eqCache { -1, -1, -1, -1, -1, -1 }; std::array<double, 2> dFilt { -1, -1 }, rFilt { -1, -1 };
     std::array<RVoice, kMaxRevVoices> rvoice;
     Voicing voicing { 59, 64, 67, 0, 0, 0 }, nextVoicing { 59, 64, 67, 0, 0, 0 };
     bool haveVoicing = false; int voicingN = 0; int voicingChord = -2, nextChord = -2, feedChord = -3, curInst = 0; double nextAt = -1;

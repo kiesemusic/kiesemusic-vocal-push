@@ -47,7 +47,7 @@ inline juce::String item (const juce::String& s)
         { "PHONE", "TELEFON" }, { "RADIO", "RADIO" }, { "DISTANT VOID", "FERNE LEERE" }, { "COMMS", "FUNK" },
         { "STEREO", "STEREO" }, { "PING-PONG", "PING-PONG" }, { "WIDE", "BREIT" }, { "DUB", "DUB" }, { "SLAPBACK", "KURZECHO" },
         { "HALL", "SAAL" }, { "PLATE", "PLATTE" }, { "ROOM", "RAUM" }, { "CHAMBER", "KAMMER" }, { "CATHEDRAL", "KATHEDRALE" },
-        { "WARM HALL", "WARMER SAAL" }, { "MAIN", "HAUPT" }, { "MONO", "MONO" } };
+        { "WARM HALL", "WARMER SAAL" }, { "VELVET PLATE", "SAMT-PLATTE" }, { "PAD", "FLÄCHE" }, { "MAIN", "HAUPT" }, { "MONO", "MONO" } };
     const bool d = de();
     for (auto& m : map)
         if (s == juce::String::fromUTF8 (m[0]) || s == juce::String::fromUTF8 (m[1])) return juce::String::fromUTF8 (m[d ? 1 : 0]);
