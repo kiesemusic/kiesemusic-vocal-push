@@ -97,7 +97,8 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     auto ch = [&] (const String& id, const String& name, const StringArray& c, int def) { L.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, c, def)); };
 
     // HARMONY ENGINE
-    bl (pid::harmonyOn, "Harmony On", false);   // startet aus: Plugin lädt schneller, KI-Stimmen erst bei Bedarf
+    bl (pid::harmonyOn, "Harmony On", false);
+    bl (pid::hfxOn, "Harmonic FX On", true);   // HARMONIE-FX komplett an/aus (aus = normales Echo/Hall der Kette wieder aktiv)   // startet aus: Plugin lädt schneller, KI-Stimmen erst bei Bedarf
     bl (pid::hLeadMute, "Lead Mute", false);
     ch (pid::hMode, "Harmony Mode", choices::hModes, 1);   // Standard: CHORD DETECTOR
     ch (pid::hKeyNote, "Harmony Key Note", choices::hKeyNotes, 2);
@@ -433,7 +434,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.dlyOn = get (pid::dlyOn) > 0.5f; p.dlyType = (int) get (pid::dlyType); p.dlyDiv = (int) get (pid::dlyDiv);
     p.dlyFb = get (pid::dlyFb) / 100.0f; p.dlyMix = get (pid::dlyMix) / 100.0f; p.dlyDuck = get (pid::dlyDuck) / 100.0f;
     p.dlyWidth = get (pid::dlyWidth) / 50.0f;
-    const bool dlyExt = get (pid::hxDlyExt) > 0.5f, revExt = get (pid::hxRevExt) > 0.5f;
+    const bool hfxMaster = get (pid::hfxOn) > 0.5f;
+    const bool dlyExt = hfxMaster && get (pid::hxDlyExt) > 0.5f, revExt = hfxMaster && get (pid::hxRevExt) > 0.5f;
     p.dlyOn = p.dlyOn && ! dlyExt;      // ARA EXTENDED: Harmonie-Delay statt normalem Delay
     p.revOn = get (pid::revOn) > 0.5f; p.revType = (int) get (pid::revType); p.revSize = get (pid::revSize) / 100.0f;
     p.revOn = p.revOn && ! revExt;

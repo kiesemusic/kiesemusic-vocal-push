@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v18.6", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v18.7", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1343,14 +1343,15 @@ void ThemeButton::paintButton (Graphics& g, bool hi, bool)
 //==============================================================================
 KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel& l)
     : proc (p), lnf (l), chain (p), creative (p), harmony (p), hfxPage (p), chainBypass (p.apvts, pid::chainOn), creativeBypass (p.apvts, pid::creativeOn),
-      harmonyBypass (p.apvts, pid::harmonyOn), fist (p),
+      harmonyBypass (p.apvts, pid::harmonyOn), hfxBypass (p.apvts, pid::hfxOn), fist (p),
       output (p.apvts, pid::output, tr ("OUTPUT", "AUSGANG"))
 {
     logo = kmLogo();
-    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &harmony, &hfxPage, &pageChain, &pageCreative, &pageHarmony, &pageHfx, &chainBypass, &creativeBypass, &harmonyBypass, &fist, &themeBtn, &output, &presetBox, &prev, &next, &save })
+    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &harmony, &hfxPage, &pageChain, &pageCreative, &pageHarmony, &pageHfx, &chainBypass, &creativeBypass, &harmonyBypass, &hfxBypass, &fist, &themeBtn, &output, &presetBox, &prev, &next, &save })
         addAndMakeVisible (c);
-    pageChain.getProperties().set ("iconPad", 22); pageCreative.getProperties().set ("iconPad", 22); pageHarmony.getProperties().set ("iconPad", 22);
+    pageChain.getProperties().set ("iconPad", 22); pageCreative.getProperties().set ("iconPad", 22); pageHarmony.getProperties().set ("iconPad", 22); pageHfx.getProperties().set ("iconPad", 22);
     harmonyBypass.setTooltip (tr ("HARMONY on/off (bypass)", "HARMONIE komplett an/aus (Umgehung)"));
+    hfxBypass.setTooltip (tr ("HARMONIC FX on/off (bypass)", "HARMONIE-FX komplett an/aus (Umgehung)"));
     pageHarmony.onClick = [this] { showPage (2); };
     pageChain.setButtonText (tr ("VOCAL CHAIN", "GESANGSKETTE")); pageCreative.setButtonText (tr ("CREATIVE", "KREATIV"));
     pageHarmony.setButtonText (tr ("HARMONY", "HARMONIE")); pageHfx.setButtonText (tr ("HARMONIC FX", "HARMONIE-FX"));
@@ -1395,8 +1396,8 @@ void KMVocalPushEditor::Content::showPage (int i)
     pageChain.setToggleState (i == 0, dontSendNotification);
     pageCreative.setToggleState (i == 1, dontSendNotification);
     pageHarmony.setToggleState (i == 2, dontSendNotification);
-    chainBypass.getProperties().set ("onActive", i == 0); creativeBypass.getProperties().set ("onActive", i == 1); harmonyBypass.getProperties().set ("onActive", i == 2);
-    chainBypass.repaint(); creativeBypass.repaint(); harmonyBypass.repaint();
+    chainBypass.getProperties().set ("onActive", i == 0); creativeBypass.getProperties().set ("onActive", i == 1); harmonyBypass.getProperties().set ("onActive", i == 2); hfxBypass.getProperties().set ("onActive", i == 3);
+    chainBypass.repaint(); creativeBypass.repaint(); harmonyBypass.repaint(); hfxBypass.repaint();
 }
 
 void KMVocalPushEditor::Content::toggleTheme()
@@ -1437,7 +1438,7 @@ void KMVocalPushEditor::Content::resized()
     pageChain.setBounds (x, 16, 128, 28); x += 132;
     pageCreative.setBounds (x, 16, 112, 28); x += 116;
     pageHarmony.setBounds (x, 16, 112, 28); x += 116;
-    pageHfx.setBounds (x, 16, 118, 28); x += 130;
+    pageHfx.setBounds (x, 16, 130, 28); x += 140;
     output.setBounds (themeBtn.getX() - 12 - 180, 16, 180, 28);
     auto bar = Rectangle<int> (x, 16, output.getX() - 12 - x, 28);
     prev.setBounds (bar.removeFromLeft (26));
@@ -1448,6 +1449,7 @@ void KMVocalPushEditor::Content::resized()
     chainBypass.setBounds (pageChain.getRight() - 24, pageChain.getY() + 5, 18, 18);
     creativeBypass.setBounds (pageCreative.getRight() - 24, pageCreative.getY() + 5, 18, 18);
     harmonyBypass.setBounds (pageHarmony.getRight() - 24, pageHarmony.getY() + 5, 18, 18);
+    hfxBypass.setBounds (pageHfx.getRight() - 24, pageHfx.getY() + 5, 18, 18);
 }
 
 void KMVocalPushEditor::Content::tick()
@@ -2772,7 +2774,8 @@ void HarmonicFxPage::tick (float phase)
     for (int j = 0; j < km::hfx::kMaxRevVoices; ++j) revHist[(size_t) j][(size_t) histPos] = j < m.revVoices && m.rLevel[(size_t) j] > 1e-4f ? m.rNote[(size_t) j] : -1.0f;
     leadHist[(size_t) histPos] = m.leadNote;
     if (m.leadNote > 0) leadRef += 0.03f * (m.leadNote - leadRef);
-    const bool dOn = param (proc, pid::hxDlyExt) > 0.5f, rOn = param (proc, pid::hxRevExt) > 0.5f;
+    const bool master = param (proc, pid::hfxOn) > 0.5f;
+    const bool dOn = master && param (proc, pid::hxDlyExt) > 0.5f, rOn = master && param (proc, pid::hxRevExt) > 0.5f;
     auto dim = [] (std::initializer_list<Component*> cs, bool on) { for (auto* c : cs) { const float a = on ? 1.0f : 0.55f; if (std::abs (c->getAlpha() - a) > 0.01f) c->setAlpha (a); } };
     dim ({ &dlyScreen, &dlyDivL, &dlyDivR, &dlyRoleL, &dlyRoleR, &dlyMode, &dlyOct, &dlyOrbit, &dlyFilter, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate }, dOn);
     dim ({ &revScreen, &revType, &revVoicing, &revOrbit, &revEq, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate }, rOn);

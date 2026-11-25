@@ -29,7 +29,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
+        harmonyOn = "harmonyOn", hfxOn = "hfxOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }

@@ -492,7 +492,7 @@ private:
         HarmonyPage harmony;
         HarmonicFxPage hfxPage;
         juce::TextButton pageChain { "VOCAL CHAIN" }, pageCreative { "CREATIVE" }, pageHarmony { "HARMONY" }, pageHfx { "HARMONIC FX" };
-        kmui::PowerButton chainBypass, creativeBypass, harmonyBypass;     // Modul-Bypass direkt im Seiten-Button
+        kmui::PowerButton chainBypass, creativeBypass, harmonyBypass, hfxBypass;     // Modul-Bypass direkt im Seiten-Button
         FistButton fist;
         ThemeButton themeBtn;
         kmui::HFader output;
