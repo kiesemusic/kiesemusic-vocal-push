@@ -127,6 +127,8 @@ namespace kmara
         int* noteNow = nullptr;                           // pro Stimme: gerade gesungener Ton (für die Tastatur), -1 = keiner
         std::array<bool, km::harmony::kSlots> wide {};    // Stimme immer mit breitem Doubler (Stadionchor)
         km::Doubler* doublers = nullptr;                  // pro Stimme (gehört der Plugin-Instanz)
+        km::VoiceComp* comps = nullptr;                   // Kompression pro Stimme (gehört der Plugin-Instanz)
+        float compression = 0.0f;
     };
 
     class Renderer : public juce::ARAPlaybackRenderer

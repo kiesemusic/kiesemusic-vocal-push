@@ -24,6 +24,7 @@ struct ChainParams
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
     float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, depop = 0.0f, breath = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
     bool chainOn = true;
+    bool  compOn = true;  // false = Kompressor überbrücken (Harmonien haben eigene Kompression pro Stimme)
     int   compType = 0;   // 0 = PUSH, 1 = OPTO, 2 = VELVET (Auswahl-Reihenfolge im Plugin: VELVET, PUSH, OPTO)
     int   satType = 0;  float satAmt = 0.0f;
     int   lofiType = 0; float lofiAmt = 0.7f;   // lofiType: 0 = PHONE ... 4 = COMMS
@@ -54,6 +55,7 @@ public:
         for (auto& d : altDelay) d.prepare (compLatency() + 8);
         for (auto& d : pushDelay) d.prepare (compLatency() + 8);
         for (auto& d : velDelay) d.prepare (compLatency() + 8);
+        for (auto& d : bypDelay) d.prepare (compLatency() + 8);
         tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs);
         for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
         for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
@@ -64,7 +66,7 @@ public:
     }
     void reset()
     {
-        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); tone.reset();
+        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); for (auto& d : bypDelay) d.reset(); tone.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
@@ -78,7 +80,7 @@ public:
     {
         numCh = std::min (numCh, 2);
         const auto& p = target;
-        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; for (int t = 0; t < 3; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
+        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; compK = p.compOn ? 1.0 : 0.0; for (int t = 0; t < 3; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
         tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
 
         double inPk = 0;
@@ -135,7 +137,11 @@ public:
                     outL += typeW[2] * velDelay[0].readInt (cl - velvet.latencySamples());
                     outR += typeW[2] * velDelay[1].readInt (cl - velvet.latencySamples());
                 }
-                l = outL; r = outR;
+                // Überbrücken (gleiche Laufzeit): verzögertes Eingangssignal statt Kompressor
+                bypDelay[0].push (l); bypDelay[1].push (r);
+                compK = std::clamp (compK + (p.compOn ? fadeStep : -fadeStep), 0.0, 1.0);
+                const double bl = bypDelay[0].readInt (cl), br = bypDelay[1].readInt (cl);
+                l = bl + compK * (outL - bl); r = br + compK * (outR - br);
             }
             const double g = dbToGain (gainDb);
 
@@ -183,7 +189,7 @@ private:
     bool snap = true;
     ChainParams target;
     InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp; comp::Opto opto; Velvet velvet;
-    std::array<DelayLine, 2> pushDelay, velDelay;
+    std::array<DelayLine, 2> pushDelay, velDelay, bypDelay; double compK = 1.0;
     std::array<DelayLine, 2> altDelay; double typeW[3] = { 1.0, 0.0, 0.0 };
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;

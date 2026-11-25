@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v18.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v18.3", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2007,13 +2007,13 @@ void VoiceTile::mouseUp (const MouseEvent& e)
 //------------------------------------------------------------------------------
 HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     : proc (p), modeSel (p.apvts, pid::hMode, kmlang::items (choices::hModes)), master (p.apvts, pid::hMaster, tr ("HARMONY LEVEL", "HARMONIE-PEGEL")),
-      feeling (p.apvts, pid::hFeeling, tr ("FEELING", "GEFÜHL")), humanize (p.apvts, pid::hHumanize, tr ("HUMANIZE", "MENSCHLICH")), reverbPlus (p.apvts, pid::hReverbPlus, tr ("REVERB+", "HALL+")), doubler (p.apvts, pid::hDoubler, tr ("DOUBLER", "VERDOPPLER")), stage (p),
+      feeling (p.apvts, pid::hFeeling, tr ("FEELING", "GEFÜHL")), humanize (p.apvts, pid::hHumanize, tr ("HUMANIZE", "MENSCHLICH")), reverbPlus (p.apvts, pid::hReverbPlus, tr ("REVERB+", "HALL+")), doubler (p.apvts, pid::hDoubler, tr ("DOUBLER", "VERDOPPLER")), compression (p.apvts, pid::hComp, tr ("COMP-\nRESSION", "KOM-\nPRESSION")), stage (p),
       leadMuteAtt (p.apvts, pid::hLeadMute, leadMuteBtn), noteKeys (p)
 {
     modeSel.setTooltip (tr ("HARMONY MODE\nKEY: choose the key yourself\nCHORD DETECTOR: harmonies follow the chords of your song (recommended – see ?)\nMIDI: voices sing your MIDI notes", "HARMONIE-MODUS\nTONART: Tonart selbst wählen\nCHORD DETECTOR: Harmonien folgen den Akkorden deines Songs (empfohlen – siehe ?)\nMIDI: Stimmen singen deine MIDI-Noten"));
     helpBtn.setTooltip ("Quick guide: CHORD DETECTOR");
     helpBtn.onClick = [this] { showChordHelp(); };
-    for (auto* c : std::initializer_list<Component*> { &helpBtn, &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<Component*> { &helpBtn, &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &compression, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (tr ("VOICES FOLDER", "STIMMEN-ORDNER"));
     folderBtn.onClick = [this] { chooseFolder(); };
     presetBtn.setButtonText (tr ("PRESETS", "VORLAGEN") + String::fromUTF8 ("  ▾"));
@@ -2023,6 +2023,8 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     master.setTooltip (tr ("Overall level of all harmony voices", "Gesamtlautstärke aller Harmonie-Stimmen"));
     feeling.setTooltip (tr ("FEELING: how soft and soulful the harmonies sing – left precise, right very soulful.", "GEFÜHL: wie weich und gefühlvoll die Harmonien singen – links präzise, rechts sehr gefühlvoll."));
     doubler.setTooltip (tr ("DOUBLER: makes the choir denser and wider (harmonies only).", "VERDOPPLER: macht den Chor dichter und breiter (nur auf den Harmonien)."));
+    compression.setTooltip (tr ("COMPRESSION: every harmony voice gets its own compressor – your level balance stays, each voice is compressed the same. Low = human and in the background, high = poppy and upfront.",
+                                "KOMPRESSION: jede Harmonie-Stimme hat ihren eigenen Kompressor – dein Lautstärke-Verhältnis bleibt, jede Stimme wird gleich komprimiert. Wenig = menschlich im Hintergrund, viel = poppig und vorne."));
     reverbPlus.setTooltip (tr ("REVERB+: big extra reverb on the choir only (not on the lead) – blend it in here.", "HALL+: großer Extra-Hall nur auf den Chor (nicht auf die Hauptstimme) – hier einblenden."));
     humanize.setTooltip (tr ("HUMANIZE: makes the choir humanly imperfect – 0 = exact. Works instantly.", "MENSCHLICH: macht den Chor menschlich unperfekt – 0 = exakt. Wirkt sofort."));
     for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -2213,7 +2215,10 @@ void HarmonyPage::resized()
     modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
     // Info-Box (mit den Tonart-Knöpfen) oben, Fader unten
     helpBtn.setBounds (leftCard.getRight() - 14 - 20, modeSel.getY() - 22, 20, 20);
-    modeScreen.setBounds (leftCard.getX() + 12, modeSel.getBottom() + 20, leftCard.getWidth() - 24, 282);
+    // bei TONART brauchen die Tasten den Platz – sonst ist der Info-Kasten kompakter und die Fader werden länger
+    laidOutMode = (int) param (proc, pid::hMode);
+    const bool keyMode = laidOutMode == 0;
+    modeScreen.setBounds (leftCard.getX() + 12, modeSel.getBottom() + 20, leftCard.getWidth() - 24, keyMode ? 282 : 176);
     {
         auto in = modeScreen.getBounds().reduced (10, 0).withTrimmedTop (10);
         auto row1 = in.removeFromTop (28);
@@ -2231,8 +2236,9 @@ void HarmonyPage::resized()
         noteKeys.setBounds (in.removeFromTop (78));
     }
     auto fr = Rectangle<int> (leftCard.getX() + 10, modeScreen.getBottom() + 12, leftCard.getWidth() - 20, leftCard.getBottom() - modeScreen.getBottom() - 22);
-    const int fw = fr.getWidth() / 5;
-    master.setBounds (fr.removeFromLeft (fw)); feeling.setBounds (fr.removeFromLeft (fw)); humanize.setBounds (fr.removeFromLeft (fw)); reverbPlus.setBounds (fr.removeFromLeft (fw)); doubler.setBounds (fr);
+    const int fw = fr.getWidth() / 6;
+    for (auto* f : { &master, &compression, &feeling, &humanize, &reverbPlus }) f->setBounds (fr.removeFromLeft (fw));
+    doubler.setBounds (fr);
     {
         auto sa = stageCard.reduced (12).withTrimmedTop (26);
         araStrip.setBounds (sa.removeFromBottom (54));
@@ -2258,6 +2264,7 @@ void HarmonyPage::resized()
 
 void HarmonyPage::tick (float phase)
 {
+    if ((int) param (proc, pid::hMode) != laidOutMode) resized();
     auto& st = proc.harmony.status;
     if (slowTick-- <= 0)
     {

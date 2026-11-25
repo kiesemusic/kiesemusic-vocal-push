@@ -106,6 +106,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::hFeeling, "Harmony Feeling", 0, 100, 100, pct);
     fl (pid::hHumanize, "Harmony Humanize", 0, 100, 30, pct);
     fl (pid::hReverbPlus, "Harmony Reverb+", 0, 100, 0, pct);
+    fl (pid::hComp, "Harmony Compression", 0, 100, 30, pct);
     for (int i = 0; i < km::harmony::kSlots; ++i)
     {
         const String n = "Voice " + String (i + 1) + " ";
@@ -313,6 +314,7 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     core.prepare (sampleRate * 2.0);
     harmonyCore.prepare (sampleRate); harmonyDbl.prepare (sampleRate);
     for (auto& d : araDbl) d.prepare (sampleRate);
+    for (auto& c : araComp) c.prepare (sampleRate);
     harmonyVerb.prepare (sampleRate);
     harmonyVerb.configureCustom (1.45, 3.4, 6200, 30, 0.72, 1.2, 0.4);
     harmonyCoreBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
@@ -358,6 +360,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         mix.harmonies = wantHarm;
         mix.humanize = get (pid::hHumanize) / 100.0f;
         mix.readers = araHum.data(); mix.xfade = araXf.data(); mix.noteNow = araNoteNow.data(); mix.doublers = araDbl.data();
+        mix.comps = araComp.data(); mix.compression = get (pid::hComp) / 100.0f;
         for (int i = 0; i < km::harmony::kSlots; ++i) mix.wide[(size_t) i] = slotWide[(size_t) i].load();
         const float master = masterGain (get (pid::hMaster) / 100.0f);
         bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
@@ -463,7 +466,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hp.enabled = get (pid::harmonyOn) > 0.5f && ! araHarm;    // im ARA-Modus kommt TONART aus der Hintergrundberechnung
         hp.mode = engineMode ((int) get (pid::hMode));
         hp.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hp.keyMinor = get (pid::hKeyMinor) > 0.5f;
-        hp.master = masterGain (get (pid::hMaster) / 100.0f); hp.feeling = get (pid::hFeeling) / 100.0f; hp.humanize = get (pid::hHumanize) / 100.0f;
+        hp.master = masterGain (get (pid::hMaster) / 100.0f); hp.feeling = get (pid::hFeeling) / 100.0f; hp.humanize = get (pid::hHumanize) / 100.0f; hp.compression = get (pid::hComp) / 100.0f;
         const uint32_t mask = slotMask.load();
         bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -512,6 +515,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             if (araAligned.getNumSamples() < nS) araAligned.setSize (2, nS, false, false, true);
             harmonyCoreBuf.copyFrom (0, 0, hsL, nS); harmonyCoreBuf.copyFrom (1, 0, hsR, nS);
             auto hpar = p; hpar.dblOn = false; hpar.width = 0.0f;   // Ketten-Doubler nur auf die Hauptstimme
+            hpar.compOn = false;                                     // Harmonien: eigene Kompression pro Stimme (Fader KOMPRESSION) statt PUSH
             harmonyCore.setParams (hpar);
             float* hc[2] = { harmonyCoreBuf.getWritePointer (0), harmonyCoreBuf.getWritePointer (1) };
             harmonyCore.process (hc, 2, nS, harmonyMeters);

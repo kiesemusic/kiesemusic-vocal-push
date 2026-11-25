@@ -303,7 +303,8 @@ private:
     juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };
     void resetMasksToKey();
     int keyNote = 2, keyAcc = 0; bool keyMinorSel = false;
-    kmui::Fader master, feeling, humanize, reverbPlus, doubler;
+    kmui::Fader master, feeling, humanize, reverbPlus, doubler, compression;
+    int laidOutMode = -1;          // Fader-Länge hängt vom Modus ab (bei TONART brauchen die Tasten Platz)
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
     juce::TextButton leadMuteBtn;

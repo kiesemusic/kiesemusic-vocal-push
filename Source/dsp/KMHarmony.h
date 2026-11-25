@@ -8,6 +8,7 @@
 //    je nach Humanize abgeschwächt übernommen.
 // Die eigentliche KI-Berechnung steckt hinter ContentModel/VoiceModel (ONNX-Anbindung in KMOrt.*).
 #include "KMCreative.h"
+#include "KMVoiceComp.h"
 #include "KMChords.h"
 #include "KMColor.h"
 #include <thread>
@@ -229,6 +230,7 @@ public:
         int mode = harmony::modeLead;                      // vom Nutzer gewählt: OKTAVE / BEAT / MIDI / TONART
         int keyTonic = 0; bool keyMinor = false;           // für TONART (0 = C … 11 = H)
         float master = 0.8f;
+        float compression = 0.0f; // Kompression pro Stimme (VELVET), 0..1
         float feeling = 0.5f;     // Weichheit der Tonwechsel beim Erzeugen (0 = präzise, 0,5 = natürlich, 1 = sehr gefühlvoll)
         float humanize = 0.3f;    // nachträglich: leicht schief + leicht unrhythmisch (pro Stimme eigener Rhythmus)
         std::array<Slot, harmony::kSlots> slot {};
@@ -270,9 +272,14 @@ public:
         margin = (int) (0.12 * fs);   // Platz für Timing-Humanize (±70 ms + Drift)
         latency = (2 * harmony::C + harmony::A) * hop + la + margin;   // ein ganzes Stück Rechenzeit als Puffer
         writePos = 0; chunkDone = 0; nextChunk = -1; trackPos = 0; active = false;
+        // Pegel-Ausgleich der Lead für die Engine (gegen "Löcher" bei leisen Stellen)
+        lvAtt = 1.0 - std::exp (-1.0 / (0.01 * fs)); lvRel = 1.0 - std::exp (-1.0 / (0.50 * fs));
+        lvSm = 1.0 - std::exp (-16.0 / (0.15 * fs)); lvSmDown = 1.0 - std::exp (-16.0 / (0.012 * fs)); lvLongC = 1.0 - std::exp (-16.0 / (10.0 * fs)); lvUpC = 1.0 - std::exp (-16.0 / (1.0 * fs));
+        lvEnv = 0.0; lvGainDb = 0.0; lvTargetDb = 0.0; lvLong = -100.0; lvCnt = 0;
         for (auto& s : slotRt) s = SlotRt();
         for (int i = 0; i < harmony::kSlots; ++i) slotRt[(size_t) i].hum.reset (7001u + (uint32_t) i);
         for (auto& d : wideDbl) d.prepare (fs);
+        for (auto& c : vcomp) c.prepare (fs);
         noteRing.assign (frameN, -1000); changeRing.assign (frameN, 0); chordRing.assign (frameN, -1);
         chDecider.reset();
         envDelayed = 0; heldN = 0;
@@ -400,6 +407,17 @@ public:
                 else if (i0 + 1 >= ready && sp.on && status.contentReady.load() && status.loadedVoices.load() > 0 && ! status.loading.load()) under = true;
                 rt.lastV = v;
                 if (slotOut != nullptr) { slotOut[s][i] = sp.on ? v : 0.0f; continue; }
+                {   // Kompression pro Stimme (vor Pegel/Panorama): mit dem Signal 20 ms voraus füttern
+                    auto& vc = vcomp[(size_t) s];
+                    const double pf = pos + vc.lookahead(); const long long j0 = (long long) std::floor (pf);
+                    float vf = v;
+                    if (j0 >= 0 && j0 + 1 < ready)
+                    {
+                        const float b0 = outRing[(size_t) s][(size_t) (j0 % (long long) ringN)], b1 = outRing[(size_t) s][(size_t) ((j0 + 1) % (long long) ringN)];
+                        vf = b0 + (float) (pf - (double) j0) * (b1 - b0);
+                    }
+                    v = vc.process (vf, p.compression);
+                }
                 const double ang = (rt.pan * 0.5 + 0.5) * kPi * 0.5;
                 const double g = rt.lvl * p.master;
                 double vl = v * g * std::cos (ang) * 1.4142, vr = v * g * std::sin (ang) * 1.4142;
@@ -439,7 +457,24 @@ private:
     void pushInput (float l, float r, float sc)
     {
         const size_t wi = (size_t) (writePos % (long long) ringN);
-        leadRing[0][wi] = l; leadRing[1][wi] = r; monoRing[wi] = 0.5f * (l + r); scRing[wi] = sc;
+        leadRing[0][wi] = l; leadRing[1][wi] = r; scRing[wi] = sc;
+        {   // Engine bekommt die Lead im Pegel ausgeglichen: leise Stellen werden angehoben (max. +18 dB),
+            // Lautstärke im Mittel bleibt gleich -> Tonhöhen-Erkennung und KI-Stimme arbeiten immer mit gut hörbarem Material
+            const double m = 0.5 * (l + r);
+            const double pw = m * m;
+            lvEnv += (pw > lvEnv ? lvAtt : lvRel) * (pw - lvEnv);
+            if (++lvCnt >= 16)
+            {
+                lvCnt = 0;
+                const double eDbv = 10.0 * std::log10 (lvEnv + 1e-12);
+                // Bezug = Lautstärke der lauten Phrasen (steigt schnell, fällt langsam)
+                if (eDbv > -50.0) lvLong = lvLong < -90.0 ? eDbv : lvLong + (eDbv > lvLong ? lvUpC : lvLongC) * (eDbv - lvLong);
+                // nur beim Singen nachregeln (Pausen/Hallfahnen: Verstärkung halten), nur anheben, nie absenken
+                if (lvLong > -90.0 && eDbv > lvLong - 30.0) lvTargetDb = std::clamp (lvLong - eDbv, 0.0, 18.0);
+                lvGainDb += (lvTargetDb < lvGainDb ? lvSmDown : lvSm) * (lvTargetDb - lvGainDb);   // laute Einsätze sofort zurücknehmen
+            }
+            monoRing[wi] = (float) (m * std::pow (10.0, lvGainDb / 20.0));
+        }
         if (writePos % hop == 0)
         {
             auto& mf = midiRing[(size_t) ((writePos / hop) % (long long) frameN)];
@@ -576,6 +611,18 @@ private:
             if (i > 0 && j < n && j - i <= 8 && emax > -50.0f)
                 for (int k = i; k < j; ++k) o[(size_t) k] = o[(size_t) i - 1] + (o[(size_t) j] - o[(size_t) i - 1]) * (k - i + 1) / (double) (j - i + 1);
             i = j;
+        }
+        // Ton-Anfang und -Ende verlängern, solange die Lead hörbar ist: die Harmonie setzt mit der Lead ein und hört mit ihr auf
+        // (sonst beginnt sie 20–40 ms zu spät und klingt wie hart abgeschnitten)
+        {
+            std::vector<double> ext = o;
+            for (int i = 1; i < n; ++i)
+                if (o[(size_t) i] > 0 && o[(size_t) i - 1] <= 0)
+                    for (int k = 1; k <= 3 && i - k >= 0 && ext[(size_t) (i - k)] <= 0 && fr (eDb, a + i - k) > -48.0f; ++k) ext[(size_t) (i - k)] = o[(size_t) i];
+            for (int i = 0; i + 1 < n; ++i)
+                if (o[(size_t) i] > 0 && o[(size_t) i + 1] <= 0)
+                    for (int k = 1; k <= 4 && i + k < n && ext[(size_t) (i + k)] <= 0 && fr (eDb, a + i + k) > -48.0f; ++k) ext[(size_t) (i + k)] = o[(size_t) i];
+            o = ext;
         }
         for (long long f = std::max (std::max (a, writeFrom), 0LL); f < b; ++f) frw (f0Clean, f) = o[(size_t) (f - a)] > 0 ? (float) std::exp2 (o[(size_t) (f - a)]) : 0.0f;
     }
@@ -842,6 +889,19 @@ private:
             }
             if (! w.model->run (phone.data(), W, pitchBuf.data(), f0Buf.data(), rnd.data(), audio48)) continue;
             if ((int) audio48.size() < W * kModelHop) audio48.resize ((size_t) W * kModelHop, 0.0f);
+            {   // weiche Übergänge Ton <-> Konsonant/Pause: Konsonanten der Harmonie leiser (wie bei echten Backing-Sängern),
+                // Ein-/Ausblenden über ~50 ms statt hartem An/Aus
+                std::vector<double> wt ((size_t) W), ws ((size_t) W);
+                for (int f = 0; f < W; ++f) wt[(size_t) f] = f0Buf[(size_t) f] > 0.0f ? 1.0 : 0.4;
+                for (int f = 0; f < W; ++f) { double acc = 0; int c = 0; for (int k = std::max (0, f - 2); k <= std::min (W - 1, f + 2); ++k) { acc += wt[(size_t) k]; ++c; } ws[(size_t) f] = acc / c; }
+                for (int k = 0; k < W * kModelHop; ++k)
+                {
+                    const double pos = (k + 0.5) / kModelHop - 0.5;
+                    const int f0i = std::clamp ((int) std::floor (pos), 0, W - 1), f1i = std::min (W - 1, f0i + 1);
+                    const double fr2 = std::clamp (pos - f0i, 0.0, 1.0);
+                    audio48[(size_t) k] *= (float) (ws[(size_t) f0i] + (ws[(size_t) f1i] - ws[(size_t) f0i]) * fr2);
+                }
+            }
 
             // Pegel an die Lead anpassen (langsam)
             double orms = 0; int on = 0;
@@ -941,6 +1001,7 @@ private:
 
     double fs = 48000;
     int hop = 480, la = 0, latency = 0, margin = 0;
+    double lvAtt = 0, lvRel = 0, lvSm = 0, lvSmDown = 0, lvLongC = 0, lvUpC = 0, lvEnv = 0, lvGainDb = 0, lvTargetDb = 0, lvLong = -100; int lvCnt = 0;
     size_t ringN = 0, frameN = 0;
     std::array<std::vector<float>, 2> leadRing;
     std::vector<float> monoRing, scRing;
@@ -969,6 +1030,7 @@ private:
     std::shared_ptr<ContentModel> content;   // bleibt über prepare() hinweg geladen
     harmony::KeyDetector key;
     std::array<Doubler, harmony::kSlots> wideDbl;
+    std::array<VoiceComp, harmony::kSlots> vcomp;
     std::vector<int16_t> chordRing;                       // erkannter Akkord pro Bild (root*2+moll, -1 = keiner)
     chords::Decider chDecider;
     const std::vector<int16_t>* extChords = nullptr;      // Akkorde von außen (Bild-Index absolut), nur offline

@@ -28,7 +28,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus";
+        harmonyOn = "harmonyOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
@@ -275,7 +275,8 @@ private:
 
     km::CoreChain core;
     km::Doubler harmonyDbl;
-    std::array<km::Doubler, km::harmony::kSlots> araDbl;              // ARA: breiter Doubler pro Stimme (Stadionchor)
+    std::array<km::Doubler, km::harmony::kSlots> araDbl;
+    std::array<km::VoiceComp, km::harmony::kSlots> araComp;           // ARA: Kompression pro Stimme              // ARA: breiter Doubler pro Stimme (Stadionchor)
     std::array<std::atomic<bool>, km::harmony::kSlots> slotWide {};   // Stimme ist ein Stadionchor -> immer breit            // eigener Doubler für die Harmonien (gleicher Klang wie in der Kette)
     km::CoreChain harmonyCore;          // gleiche Kette (Kompressor usw.) für die Harmonien
     km::ChainMeters harmonyMeters;

@@ -218,7 +218,7 @@ bool Document::renderHarmony (const std::vector<juce::ARAPlaybackRegion*>* regio
         }
     for (int k = 0; k < n; ++k)
     {
-        const double t = t0 + k / sr;
+        const double t0k = t0 + k / sr;
         float l = 0, r = 0;
         for (int s = 0; s < km::harmony::kSlots; ++s)
         {
@@ -226,6 +226,8 @@ bool Document::renderHarmony (const std::vector<juce::ARAPlaybackRegion*>* regio
             if ((gl == 0.0f && gr == 0.0f) || (mix.hash[(size_t) s] == 0 && mix.fallback[(size_t) s] == 0)) continue;
             auto& hum = mix.readers[s];
             float& xw = mix.xfade[s];
+            // Kompression pro Stimme: Stimme 20 ms voraus lesen, der Kompressor gibt sie zeitrichtig zurück
+            const double t = t0k + (mix.comps != nullptr ? mix.comps[s].lookahead() / sr : 0.0);
             // HUMANIZE: Leseversatz dieser Stimme (in Abspiel-Samples)
             const double off = hum.next (mix.humanize, sr, std::abs (hum.lastValue));
             float v = 0.0f; bool haveNew = false;
@@ -248,6 +250,7 @@ bool Document::renderHarmony (const std::vector<juce::ARAPlaybackRegion*>* regio
             xw += (target - xw) * 0.002f;
             v = vNew * xw + vOld * (1.0f - xw);
             hum.lastValue = v;
+            if (mix.comps != nullptr) v = mix.comps[s].process (v, mix.compression);
             if (mix.wide[(size_t) s] && mix.doublers != nullptr)
             {   // Stadionchor: immer mit breitem Doubler
                 double dl = v * gl, dr = v * gr;
