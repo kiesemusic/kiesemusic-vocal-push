@@ -247,7 +247,7 @@ private:
     int dragging = -1; float ph = 0; bool dropHover = false;
 };
 
-class VoiceTile : public juce::Component
+class VoiceTile : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     VoiceTile (KMVocalPushProcessor&, int slot);

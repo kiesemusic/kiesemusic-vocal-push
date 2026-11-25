@@ -1649,18 +1649,20 @@ static String displayName (const String& n)
             if (all.contains ("choir") || all.contains ("chor")) return "Kinderchor";
             if (all.contains ("boy") || all.contains ("junge")) return "Junge";
             if (rest == "child" || rest == "kind") return fem ? String::fromUTF8 ("Mädchen") : String ("Junge");
-            if (rest == "stadium" || rest == "stadion") return "Stadionchor";
+            if (rest == "stadium" || rest == "stadion") return "Stadion";
             w.set (0, fem ? String::fromUTF8 ("Sängerin") : String::fromUTF8 ("Sänger"));
         }
     }
     if (! kmlang::de())
     {   // kurze englische Namen für die Sonderstimmen
         const String all = w.joinIntoString (" ").toLowerCase();
-        if (all.contains ("childrens choir") || all.contains ("children choir")) return "Children's Choir";
-        if (all.contains ("little boy")) return "Little Boy";
+        if (all.contains ("childrens choir") || all.contains ("children choir")) return "Kids Choir";
+        if (all.contains ("little boy") || all.contains ("boy")) return "Boy";
+        if (all.endsWith (" child")) return all.startsWith ("female") ? "Girl" : "Boy";
+        if (all.contains ("stadium")) return "Stadium";
     }
     // eigene Stimme: "male_Kiese" -> "Male - Kiese"
-    if (w.size() == 2 && w[1].equalsIgnoreCase ("kiese")) return w[0] + " - Kiese";
+    if (w.size() == 2 && w[1].equalsIgnoreCase ("kiese")) return "Kiese";
     return w.joinIntoString (" ");
 }
 
@@ -2100,6 +2102,7 @@ void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel, fl
     araDone = ad;
     const bool changedName = n != name;
     name = n; mode = m; note = nt; selected = sel;
+    if (changedName) setTooltip (n.isEmpty() ? String() : n.replaceCharacter ('_', ' '));   // voller Name beim Drüberfahren
     meter = jmax (jlimit (0.0f, 1.0f, lv * 4.0f), meter * 0.88f);
     const bool on = param (proc, pid::hOn (slot)) > 0.5f;
     const bool has = name.isNotEmpty();
@@ -2135,13 +2138,13 @@ void VoiceTile::paint (Graphics& g)
     g.setColour (on ? c.withAlpha (0.12f) : t.well); g.fillRoundedRectangle (r, 10.0f);
     g.setColour (selected ? Colours::white.withAlpha (0.8f) : (on ? c : t.wellBorder)); g.drawRoundedRectangle (r, 10.0f, selected ? 1.6f : 1.0f);
     // Kopfzeile: LED + Name (klicken = an/aus)
-    auto head = r.removeFromTop (26).reduced (10, 0).withTrimmedRight (30);
-    auto led = head.removeFromLeft (14).withSizeKeepingCentre (12, 12);
+    auto head = r.removeFromTop (26).reduced (8, 0).withTrimmedRight (23);
+    auto led = head.removeFromLeft (12).withSizeKeepingCentre (11, 11);
     g.setColour (on ? c : t.dim.withAlpha (0.4f)); g.fillEllipse (led);
     if (on) { g.setColour (c.withAlpha (0.3f)); g.drawEllipse (led.expanded (2.0f), 1.5f); }
-    head.removeFromLeft (5);
+    head.removeFromLeft (4);
     g.setColour (name.isEmpty() ? t.dim.withAlpha (0.5f) : (on ? c.brighter (0.15f) : c.withAlpha (0.6f))); g.setFont (font (12.0f));
-    g.drawFittedText (name.isEmpty() ? tr ("– empty –", "– frei –") : displayName (name), head.toNearestInt(), Justification::centredLeft, 1, 0.7f);
+    g.drawFittedText (name.isEmpty() ? tr ("– empty –", "– frei –") : displayName (name), head.toNearestInt(), Justification::centredLeft, 1, 0.62f);
     // Pegelanzeige unten
     auto mr = getLocalBounds().toFloat().reduced (9.0f, 0).removeFromBottom (8).withTrimmedBottom (4);
     g.setColour (Colours::white.withAlpha (0.06f)); g.fillRoundedRectangle (mr, 2.0f);
@@ -2173,7 +2176,7 @@ void VoiceTile::paint (Graphics& g)
 
 void VoiceTile::resized()
 {
-    soloBtn.setBounds (getWidth() - 12 - 24, 4, 24, 20);
+    soloBtn.setBounds (getWidth() - 8 - 20, 5, 20, 18);
     auto r = getLocalBounds().reduced (12, 0);
     r.removeFromTop (28);
     level.setBounds (r.removeFromTop (30)); r.removeFromTop (6);
