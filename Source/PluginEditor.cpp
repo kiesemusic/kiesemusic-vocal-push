@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v17.3 (Harmonic FX)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v18.0 (FUSION)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -591,8 +591,9 @@ void ChainPage::renderStatic (Graphics& g)
     drawSubBox (g, boxDbl.toFloat(), tr ("DOUBLER", "VERDOPPLER"));
 
     g.setColour (th().dim); g.setFont (font (9.0f, false));
-    const int ct = (int) param (proc, pid::compType);
-    g.drawText (ct == 2 ? tr ("SILKY  ·  PRESENT  ·  NOBLE", "SEIDIG  ·  PRÄSENT  ·  EDEL") : ct == 1 ? tr ("SOFT  ·  SMOOTH  ·  MUSICAL", "WEICH  ·  GLATT  ·  MUSIKALISCH") : tr ("LOUD  ·  DENSE  ·  UPFRONT", "LAUT  ·  DICHT  ·  NACH VORNE"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
+    const int ct = choices::compEngine[jlimit (0, 3, (int) param (proc, pid::compType))];
+    g.drawText (ct == 3 ? tr ("DENSE  ·  DETAILED  ·  ALIVE", "DICHT  ·  DETAILREICH  ·  LEBENDIG")
+              : ct == 2 ? tr ("SILKY  ·  PRESENT  ·  NOBLE", "SEIDIG  ·  PRÄSENT  ·  EDEL") : ct == 1 ? tr ("SOFT  ·  SMOOTH  ·  MUSICAL", "WEICH  ·  GLATT  ·  MUSIKALISCH") : tr ("LOUD  ·  DENSE  ·  UPFRONT", "LAUT  ·  DICHT  ·  NACH VORNE"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
 }
 
 void ChainPage::paint (Graphics& g)
@@ -693,8 +694,9 @@ void ChainPage::tick (float)
     if (const int ct = (int) param (proc, pid::compType); ct != shownComp)
     {
         shownComp = ct; cache.invalidate(); repaint();
-        compSel.setTooltip (ct == 2 ? tr ("VELVET:  silky · present · noble", "SAMT:  seidig · präsent · edel")
-                          : ct == 1 ? tr ("OPTO:  soft · smooth · musical", "OPTO:  weich · glatt · musikalisch")
+        const int et = choices::compEngine[jlimit (0, 3, ct)];
+        compSel.setTooltip (et == 3 ? tr ("FUSION:  dense · detailed · alive", "FUSION:  dicht · detailreich · lebendig") : et == 2 ? tr ("VELVET:  silky · present · noble", "SAMT:  seidig · präsent · edel")
+                          : et == 1 ? tr ("OPTO:  soft · smooth · musical", "OPTO:  weich · glatt · musikalisch")
                                     : tr ("PUSH:  loud · dense · upfront", "DRUCK:  laut · dicht · nach vorne"));
     }
     auto& m = proc.meters;
@@ -1850,6 +1852,34 @@ void HarmonyStage::mouseDrag (const MouseEvent& e)
     if (auto* p = proc.apvts.getParameter (pid::hLvl (dragging))) p->setValueNotifyingHost (p->convertTo0to1 (std::round (depth * 100.0f)));
     repaint();
 }
+void HarmonyStage::paintOverChildren (Graphics& g)
+{
+    if (! dropHover) return;
+    auto r = getLocalBounds().toFloat().reduced (3.0f);
+    g.setColour (col::gold.withAlpha (0.12f)); g.fillRoundedRectangle (r, 14.0f);
+    g.setColour (col::gold.withAlpha (0.9f)); g.drawRoundedRectangle (r, 14.0f, 2.5f);
+    g.setFont (font (13.0f)); g.drawText (tr ("Drop the singer here", "Sänger hier auf die Bühne stellen"), r.removeFromTop (40.0f), Justification::centred);
+}
+
+bool HarmonyStage::isInterestedInDragSource (const SourceDetails& d) { return d.description.toString().startsWith ("kmvoice:"); }
+void HarmonyStage::itemDropped (const SourceDetails& d)
+{
+    dropHover = false;
+    const int slot = d.description.toString().fromFirstOccurrenceOf ("kmvoice:", false, false).getIntValue();
+    if (! isPositiveAndBelow (slot, km::harmony::kSlots)) return;
+    const auto pos = d.localPosition.toFloat() + Point<float> (0.0f, 30.0f);      // Fallpunkt ~ Füße der Figur
+    const auto r = getLocalBounds().toFloat();
+    const float back = depthY (0.0f), front = depthY (1.0f);
+    const float depth = jlimit (0.05f, 1.0f, (pos.y - back) / (front - back));
+    const float pan = jlimit (-1.0f, 1.0f, (pos.x - r.getCentreX()) / halfWidth (depth));
+    setParamGesture (proc, pid::hPan (slot), std::round (pan * 100.0f));
+    setParamGesture (proc, pid::hLvl (slot), std::round (depth * 100.0f));
+    setParamGesture (proc, pid::hOn (slot), 1.0f);
+    selected = slot;
+    if (onSelect) onSelect (slot);
+    repaint();
+}
+
 void HarmonyStage::mouseUp (const MouseEvent&)
 {
     if (dragging >= 0)
@@ -1952,8 +1982,22 @@ void VoiceTile::resized()
     midiNote.setBounds (r.removeFromTop (24));
 }
 
+void VoiceTile::mouseDrag (const MouseEvent& e)
+{
+    // Kachel auf die Bühne ziehen (Drag & Drop) – zusätzlich zum kleinen Knopf oben links
+    if (name.isEmpty() || e.getDistanceFromDragStart() < 8) return;
+    if (auto* c = DragAndDropContainer::findParentDragContainerFor (this))
+        if (! c->isDragAndDropActive())
+        {
+            auto img = createComponentSnapshot (getLocalBounds(), true, 1.0f);
+            img.multiplyAllAlphas (0.75f);
+            c->startDragging ("kmvoice:" + String (slot), this, ScaledImage (img), true);
+        }
+}
+
 void VoiceTile::mouseUp (const MouseEvent& e)
 {
+    if (e.mouseWasDraggedSinceMouseDown() && e.getDistanceFromDragStart() >= 8) return;   // war ein Drag & Drop
     if (name.isEmpty()) { if (onEmptyClick) onEmptyClick(); return; }
     // nur der kleine runde Knopf oben links schaltet die Stimme an/aus – Klick auf die Fläche wählt sie aus (Tastatur)
     const bool onLed = e.x < 30 && e.y < 28;
@@ -1973,6 +2017,10 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     for (auto* c : std::initializer_list<Component*> { &helpBtn, &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (tr ("VOICES FOLDER", "STIMMEN-ORDNER"));
     folderBtn.onClick = [this] { chooseFolder(); };
+    presetBtn.setButtonText (tr ("PRESETS", "VORLAGEN") + String::fromUTF8 ("  ▾"));
+    presetBtn.setTooltip (tr ("HARMONY presets: voices, levels, positions, intervals and the 5 faders in one click", "HARMONIE-Vorlagen: Stimmen, Pegel, Positionen, Intervalle und die 5 Fader mit einem Klick"));
+    presetBtn.onClick = [this] { showPresetMenu(); };
+    addAndMakeVisible (presetBtn);
     master.setTooltip (tr ("Overall level of all harmony voices", "Gesamtlautstärke aller Harmonie-Stimmen"));
     feeling.setTooltip (tr ("FEELING: how soft and soulful the harmonies sing – left precise, right very soulful.", "GEFÜHL: wie weich und gefühlvoll die Harmonien singen – links präzise, rechts sehr gefühlvoll."));
     doubler.setTooltip (tr ("DOUBLER: makes the choir denser and wider (harmonies only).", "VERDOPPLER: macht den Chor dichter und breiter (nur auf den Harmonien)."));
@@ -2134,8 +2182,8 @@ void HarmonyPage::renderStatic (Graphics& g)
     g.drawText (tr ("HARMONY MODE", "HARMONIE-MODUS"), leftCard.getX() + 14, modeSel.getY() - 15, 200, 12, Justification::centredLeft);
     {   // unter "CHORD DETECTOR": Empfehlung
         const int w3 = modeSel.getWidth() / 3;
-        g.setColour (col::gold.withAlpha (0.85f)); g.setFont (font (8.5f, false));
-        g.drawText ("(Recommended)", modeSel.getX() + w3, modeSel.getBottom() + 2, w3, 12, Justification::centred);
+        g.setColour (col::gold); g.setFont (font (10.5f));
+        g.drawText (String::fromUTF8 ("★ ") + tr ("RECOMMENDED", "EMPFOHLEN"), modeSel.getX() + w3 - 20, modeSel.getBottom() + 3, w3 + 40, 15, Justification::centred);
     }
 }
 
@@ -2161,7 +2209,8 @@ void HarmonyPage::resized()
     leftCard = { 16, top, 300, bottom - top };
     stageCard = { 326, top, getWidth() - 326 - 16, 318 };
     tilesCard = { 326, stageCard.getBottom() + 10, stageCard.getWidth(), bottom - stageCard.getBottom() - 10 };
-    folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28, 28);
+    folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28 - 124, 28);
+    presetBtn.setBounds (folderBtn.getRight() + 8, folderBtn.getY(), 116, 28);
     modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
     // Info-Box (mit den Tonart-Knöpfen) oben, Fader unten
     helpBtn.setBounds (leftCard.getRight() - 14 - 20, modeSel.getY() - 22, 20, 20);
@@ -2806,4 +2855,61 @@ void HarmonicFxPage::drawReverb (Graphics& g, Rectangle<float> r)
         const float lvl = jlimit (0.0f, 1.0f, m.rLevel[(size_t) j] * 60.0f);
         g.setColour (kHxVoiceCol[j].withAlpha (0.3f + 0.7f * lvl)); g.fillEllipse (x - 4 - 3 * lvl, y - 4 - 3 * lvl, 8 + 6 * lvl, 8 + 6 * lvl);
     }
+}
+
+
+//------------------------------------------------------------------------------
+// HARMONIE-Vorlagen
+void HarmonyPage::showPresetMenu()
+{
+    PopupMenu m;
+    const auto& all = KMVocalPushProcessor::harmonyPresets();
+    m.addSectionHeader ("KIESEMUSIC");
+    for (int i = 0; i < (int) all.size(); ++i) if (! all[(size_t) i].suggestion) m.addItem (1 + i, all[(size_t) i].name);
+    m.addSectionHeader (tr ("NEW – TO TEST", "NEU – ZUM TESTEN"));
+    for (int i = 0; i < (int) all.size(); ++i) if (all[(size_t) i].suggestion) m.addItem (1 + i, all[(size_t) i].name);
+    auto files = KMVocalPushProcessor::harmonyPresetFolder().findChildFiles (File::findFiles, false, "*.kmharm");
+    files.sort();
+    if (! files.isEmpty())
+    {
+        m.addSectionHeader (tr ("MY PRESETS", "EIGENE VORLAGEN"));
+        for (int i = 0; i < files.size(); ++i) m.addItem (1000 + i, files[i].getFileNameWithoutExtension());
+    }
+    m.addSeparator();
+    m.addItem (2000, tr ("Save current as …", "Aktuelle Einstellung speichern …"));
+    m.addItem (2001, tr ("Open presets folder", "Vorlagen-Ordner öffnen"));
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (presetBtn), [this, files] (int id)
+    {
+        const auto& presets = KMVocalPushProcessor::harmonyPresets();
+        if (id >= 1 && id <= (int) presets.size())
+        {
+            proc.applyHarmonyPreset (presets[(size_t) id - 1]);
+            presetBtn.setButtonText (presets[(size_t) id - 1].name + String::fromUTF8 ("  ▾"));
+        }
+        else if (id >= 1000 && id < 1000 + files.size())
+        {
+            if (proc.loadHarmonyPresetFile (files[id - 1000])) presetBtn.setButtonText (files[id - 1000].getFileNameWithoutExtension() + String::fromUTF8 ("  ▾"));
+        }
+        else if (id == 2000) saveHarmonyPresetDialog();
+        else if (id == 2001) KMVocalPushProcessor::harmonyPresetFolder().startAsProcess();
+    });
+}
+
+void HarmonyPage::saveHarmonyPresetDialog()
+{
+    saveDlg = std::make_unique<AlertWindow> (tr ("Save harmony preset", "Harmonie-Vorlage speichern"),
+                                             tr ("Name for the current voices, levels, positions and faders:", "Name für die aktuellen Stimmen, Pegel, Positionen und Fader:"),
+                                             MessageBoxIconType::NoIcon);
+    saveDlg->addTextEditor ("name", tr ("My Harmony", "Meine Harmonie"));
+    saveDlg->addButton (tr ("Save", "Speichern"), 1, KeyPress (KeyPress::returnKey));
+    saveDlg->addButton (tr ("Cancel", "Abbrechen"), 0, KeyPress (KeyPress::escapeKey));
+    saveDlg->enterModalState (true, ModalCallbackFunction::create ([this] (int result)
+    {
+        if (result == 1 && saveDlg != nullptr)
+        {
+            const String n = saveDlg->getTextEditorContents ("name").trim();
+            if (n.isNotEmpty() && proc.saveHarmonyPreset (n)) presetBtn.setButtonText (n + String::fromUTF8 ("  ▾"));
+        }
+        saveDlg.reset();
+    }), false);
 }

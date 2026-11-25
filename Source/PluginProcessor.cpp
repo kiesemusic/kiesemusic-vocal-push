@@ -19,6 +19,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
 {
     apvts.state.setProperty ("darkMode", true, nullptr);
     apvts.state.setProperty ("slotRow", 7, nullptr);   // 7 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
+    apvts.state.setProperty ("compOrder", 2, nullptr); // Kompressor-Reihenfolge VELVET, PUSH, OPTO, FUSION
    #if KM_HAS_BURPS
     burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
    #endif
@@ -97,7 +98,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     // HARMONY ENGINE
     bl (pid::harmonyOn, "Harmony On", false);   // startet aus: Plugin lädt schneller, KI-Stimmen erst bei Bedarf
     bl (pid::hLeadMute, "Lead Mute", false);
-    ch (pid::hMode, "Harmony Mode", choices::hModes, 0);
+    ch (pid::hMode, "Harmony Mode", choices::hModes, 1);   // Standard: CHORD DETECTOR
     ch (pid::hKeyNote, "Harmony Key Note", choices::hKeyNotes, 2);
     ch (pid::hKeyAcc, "Harmony Key Accidental", choices::hKeyAccs, 0);
     bl (pid::hKeyMinor, "Harmony Key Minor", false);
@@ -123,7 +124,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::burpAmt, "Don't Push Intensity", 0, 100, 0, pct);
     // Modul-Bypass (Header)
     bl (pid::chainOn, "Vocal Chain On", true);
-    bl (pid::creativeOn, "Creative On", true);
+    bl (pid::creativeOn, "Creative On", false);         // beim Öffnen erst mal aus
     // MAIN
     fl (pid::push,    "Push",     0, 100, 50, pct);
     ch (pid::compType, "Compressor Type", choices::compTypes, 0);
@@ -410,7 +411,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     blockPpq = ppq + buffer.getNumSamples() * bpm / 60.0 / baseRate;   // für Hosts ohne Position
 
     km::ChainParams p;
-    p.push = get (pid::push) / 100.0f; p.compType = (int) get (pid::compType);   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
+    p.push = get (pid::push) / 100.0f; p.compType = choices::compEngine[jlimit (0, 3, (int) get (pid::compType))];   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
     p.body = get (pid::body) / 100.0f; p.outputDb = get (pid::output);   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
     p.cleanOn = get (pid::cleanOn) > 0.5f; p.colorOn = get (pid::colorOn) > 0.5f; p.spaceOn = get (pid::spaceOn) > 0.5f;
     p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
@@ -444,6 +445,14 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.bpm = bpm;
     core.setParams (p);
     post.setParams (p);
+    {   // FUSION (Mix-Aware): wie laut/dicht ist der Song gerade (Sidechain)?
+        double e = 0; const int n = scBuf.getNumSamples();
+        for (int c = 0; c < scBuf.getNumChannels(); ++c) { auto* d = scBuf.getReadPointer (c); for (int i = 0; i < n; ++i) e += (double) d[i] * d[i]; }
+        const double db = 10.0 * std::log10 (e / std::max (1, n * std::max (1, scBuf.getNumChannels())) + 1e-12);
+        const bool present = hasSc && n > 0 && db > -70.0;
+        core.setMixLevel (db, present, 2 * std::max (1, n));   // Kette läuft 2-fach überabgetastet
+        harmonyCore.setMixLevel (db, present, std::max (1, n));
+    }
 
     // NICHT DRÜCKEN: Rülpser vor der gesamten Effektkette einstreuen
     {
@@ -574,7 +583,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hr.on = revExt;
         hr.mix = get (pid::hxRevMix) / 100.0f; hr.size = get (pid::hxRevSize) / 100.0f; hr.duck = get (pid::hxRevDuck) / 100.0f;
         hr.voicing = (int) get (pid::hxRevVoicing); hr.character = 0; hr.glide = get (pid::hxRevGlide);
-        hr.future = false; hr.algo = (int) get (pid::hxRevType) == 1 ? 2 : 0;   // WARM HALL / CATHEDRAL hr.tailGlide = true; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
+        hr.future = false; hr.algo = (int) get (pid::hxRevType) == 1 ? 2 : 0;   /* WARM HALL / CATHEDRAL */ hr.tailGlide = true; hr.hp = get (pid::hxRevHp); hr.lp = get (pid::hxRevLp); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
         post.setHarmonicFx (hc, hd, hr);
     }
     {
@@ -723,9 +732,15 @@ void KMVocalPushProcessor::setCurrentProgram (int index)
         if (auto* rp = dynamic_cast<RangedAudioParameter*> (param))
             if (! rp->getParameterID().startsWith ("dontPush"))          // das Gadget bleibt, wie es ist
                 rp->setValueNotifyingHost (rp->getDefaultValue());
+    bool usesCreative = false;
     for (const auto& [id, value] : factoryPresets()[(size_t) index].values)
+    {
         if (auto* rp = apvts.getParameter (id))
             rp->setValueNotifyingHost (rp->convertTo0to1 (value));
+        if (id.length() > 1 && id[0] == 'c' && CharacterFunctions::isUpperCase (id[1]) && value > 0.0f) usesCreative = true;
+    }
+    // CREATIVE ist beim Öffnen aus – Presets mit Creative-Effekten schalten es ein
+    if (usesCreative) if (auto* rp = apvts.getParameter (pid::creativeOn)) rp->setValueNotifyingHost (1.0f);
 }
 
 //==============================================================================
@@ -1114,6 +1129,16 @@ void KMVocalPushProcessor::migrateState (const XmlElement& xml)
     if (xml.getChildByAttribute ("id", pid::creative[0] + "On") == nullptr)
         for (int i = 0; i < km::cfCount; ++i) setP (pid::creative[i] + "On", get (pid::creative[i]) > 0.0f ? 1.0f : 0.0f);
     // früher 5 Stimmen pro Reihe, jetzt 6: Männer-Plätze 5..9 rücken auf 6..10 (Einstellungen bleiben erhalten)
+    // früher Reihenfolge PUSH, OPTO, VELVET – jetzt VELVET, PUSH, OPTO, FUSION
+    if ((int) apvts.state.getProperty ("compOrder", 1) != 2)
+    {
+        if (xml.getChildByAttribute ("id", pid::compType) != nullptr)
+        {
+            static const int oldToNew[3] = { 1, 2, 0 };
+            setP (pid::compType, (float) oldToNew[jlimit (0, 2, (int) get (pid::compType))]);
+        }
+        apvts.state.setProperty ("compOrder", 2, nullptr);
+    }
     int row = (int) apvts.state.getProperty ("slotRow", 5);
     const std::function<String (int)> slotIds[] = { pid::hOn, pid::hLvl, pid::hPan, pid::hOct, pid::hInt, pid::hMidi, pid::hSolo, pid::hMask };
     if (row == 5)
@@ -1161,3 +1186,120 @@ void KMVocalPushProcessor::setStateInformation (const void* data, int sizeInByte
 
 AudioProcessorEditor* KMVocalPushProcessor::createEditor() { return new KMVocalPushEditor (*this); }
 AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new KMVocalPushProcessor(); }
+
+
+//==============================================================================
+// HARMONY-Presets
+juce::String KMVocalPushProcessor::voiceKey (const juce::String& fileName)
+{
+    juce::String k;
+    for (auto c : fileName.toLowerCase()) if (CharacterFunctions::isLetterOrDigit (c)) k << juce::String::charToString (c);
+    return k;
+}
+
+const std::vector<KMVocalPushProcessor::HarmonyPreset>& KMVocalPushProcessor::harmonyPresets()
+{
+    // Intervall: 0 UNISONO, 1 TERZ +, 2 TERZ -, 3 QUINTE +, 4 QUINTE -, 5 OKTAVE +, 6 OKTAVE -   ·   Pan: -100 links … +100 rechts
+    static const std::vector<HarmonyPreset> p = {
+        // --- aus deinen Screenshots
+        { "4 Men Singing Octave Down", false, 27, 100, 33, 42, 100, false,
+          { { "male1", 100, -100, 6 }, { "male3", 100, -68, 6 }, { "male4", 100, 68, 6 }, { "male2", 100, 100, 6 } } },
+        { "Barbershop", false, 66, 100, 32, 28, 0, false,
+          { { "male1", 80, -2, 1 }, { "male2", 73, 100, 2 }, { "male3", 73, -68, 3 }, { "male4", 63, 34, 4 }, { "malekiese", 61, 0, 6 } } },
+        { "Children Choir Big", false, 38, 100, 33, 77, 0, false,
+          { { "femalechild", 84, 69, 1 }, { "femalechildrenschoir", 100, 0, 0 }, { "malelittleboy", 100, -70, 3 } } },
+        { "Everybody Come Together", false, 46, 100, 0, 55, 0, false,
+          { { "female1", 71, 13, 0 }, { "female2", 73, -100, 1 }, { "female3", 79, 63, 3 }, { "female4", 62, -36, 5 },
+            { "male1", 70, -13, 0 }, { "male2", 73, 100, 2 }, { "male3", 84, -67, 4 }, { "male4", 63, 34, 6 },
+            { "malestadium", 72, 6, 0 }, { "malekiese", 61, 0, 6 } } },
+        { "Full Stadion", false, 41, 100, 36, 73, 0, false,
+          { { "femalechildrenschoir", 100, 0, 0 }, { "male1", 80, -2, 5 }, { "malestadium", 100, 0, 0 } } },
+        { "Girlsgroup", false, 38, 100, 0, 73, 0, false,
+          { { "female1", 100, 52, 0 }, { "female2", 100, -68, 1 }, { "female3", 96, 36, 3 }, { "female4", 72, -11, 5 } } },
+        { "Lonely Boy", false, 57, 100, 33, 36, 0, false,
+          { { "malelittleboy", 100, 0, 0 } } },
+        { "Talentless Family", false, 38, 100, 89, 61, 37, false,
+          { { "female1", 100, 100, 0 }, { "female2", 100, -100, 1 }, { "female3", 100, 75, 3 }, { "female4", 100, -82, 5 }, { "femalechild", 100, 52, 1 },
+            { "male1", 100, 32, 1 }, { "male2", 100, -62, 2 }, { "male3", 100, -36, 3 }, { "male4", 100, 15, 4 },
+            { "malekiese", 100, -16, 6 }, { "malelittleboy", 100, -2, 2 } } },
+        // --- neue Vorschläge zum Testen
+        { "Gospel Sunday", true, 45, 100, 40, 45, 30, false,
+          { { "female1", 60, 0, 5 }, { "female2", 85, -55, 1 }, { "female3", 85, 55, 3 }, { "male2", 80, -30, 2 }, { "male3", 80, 30, 4 }, { "male4", 70, 0, 6 } } },
+        { "Soul Duet", true, 40, 100, 25, 30, 0, false,
+          { { "female2", 85, -40, 1 }, { "male1", 80, 40, 2 } } },
+        { "Pop Wall Wide", true, 40, 100, 30, 25, 60, false,
+          { { "female1", 75, -80, 0 }, { "female4", 75, 80, 0 }, { "female2", 70, -45, 1 }, { "female3", 70, 45, 3 } } },
+        { "Angel Choir", true, 40, 100, 35, 90, 0, false,
+          { { "femalechildrenschoir", 90, 0, 0 }, { "femalechild", 70, -50, 5 }, { "female3", 70, 50, 3 } } },
+        { "Dark Monks", true, 40, 100, 25, 70, 0, false,
+          { { "male4", 90, -35, 6 }, { "malestadium", 85, 35, 6 }, { "male2", 70, 0, 4 } } },
+        { "Kiese & Friends", true, 40, 100, 30, 35, 0, false,
+          { { "malekiese", 85, 0, 1 }, { "male1", 75, -50, 4 }, { "male3", 75, 50, 6 } } },
+        { "Thirds & Fifths Above", true, 35, 100, 20, 25, 0, false,
+          { { "female1", 80, -35, 1 }, { "female2", 75, 35, 3 } } },
+        { "Octave Ghost", true, 35, 100, 15, 60, 0, false,
+          { { "female3", 70, -20, 5 }, { "male4", 80, 20, 6 } } },
+        { "Little Ones", true, 40, 100, 45, 40, 0, false,
+          { { "femalechild", 85, -30, 0 }, { "malelittleboy", 85, 30, 0 } } },
+        { "Arena Hook", true, 45, 100, 40, 60, 20, false,
+          { { "malestadium", 90, 0, 0 }, { "femalechildrenschoir", 75, -40, 0 }, { "male2", 70, 40, 2 } } },
+    };
+    return p;
+}
+
+void KMVocalPushProcessor::applyHarmonyPreset (const HarmonyPreset& hp)
+{
+    auto setP = [this] (const String& id, float plain) { if (auto* pp = apvts.getParameter (id)) pp->setValueNotifyingHost (pp->convertTo0to1 (plain)); };
+    setP (pid::hMaster, hp.master); setP (pid::hFeeling, hp.feeling); setP (pid::hHumanize, hp.humanize);
+    setP (pid::hReverbPlus, hp.reverb); setP (pid::hDoubler, hp.doubler); setP (pid::hLeadMute, hp.muteLead ? 1.0f : 0.0f);
+    const auto names = harmonySlotNames();
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        const String key = voiceKey (i < names.size() ? names[i] : String());
+        const HarmonyPresetVoice* v = nullptr;
+        if (key.isNotEmpty()) for (auto& pv : hp.voices) if (key == pv.key) { v = &pv; break; }
+        setP (pid::hSolo (i), 0.0f);
+        if (v != nullptr) { setP (pid::hLvl (i), v->level); setP (pid::hPan (i), v->pan); setP (pid::hInt (i), (float) v->interval); setP (pid::hOn (i), 1.0f); }
+        else setP (pid::hOn (i), 0.0f);
+    }
+    if (auto* pp = apvts.getParameter (pid::harmonyOn)) pp->setValueNotifyingHost (1.0f);
+}
+
+juce::File KMVocalPushProcessor::harmonyPresetFolder()
+{
+    auto dir = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("KieseMusic").getChildFile ("Harmony Presets");
+    dir.createDirectory();
+    return dir;
+}
+
+bool KMVocalPushProcessor::saveHarmonyPreset (const String& name)
+{
+    XmlElement x ("KMHarmonyPreset");
+    x.setAttribute ("master", get (pid::hMaster)); x.setAttribute ("feeling", get (pid::hFeeling)); x.setAttribute ("humanize", get (pid::hHumanize));
+    x.setAttribute ("reverb", get (pid::hReverbPlus)); x.setAttribute ("doubler", get (pid::hDoubler)); x.setAttribute ("muteLead", get (pid::hLeadMute) > 0.5f);
+    const auto names = harmonySlotNames();
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        if (i >= names.size() || names[i].isEmpty() || get (pid::hOn (i)) < 0.5f) continue;
+        auto* v = x.createNewChildElement ("Voice");
+        v->setAttribute ("key", voiceKey (names[i])); v->setAttribute ("level", get (pid::hLvl (i)));
+        v->setAttribute ("pan", get (pid::hPan (i))); v->setAttribute ("interval", (int) get (pid::hInt (i)));
+    }
+    return x.writeTo (harmonyPresetFolder().getChildFile (File::createLegalFileName (name.trim())).withFileExtension ("kmharm"));
+}
+
+bool KMVocalPushProcessor::loadHarmonyPresetFile (const File& f)
+{
+    auto x = parseXML (f);
+    if (x == nullptr || ! x->hasTagName ("KMHarmonyPreset")) return false;
+    std::vector<std::string> keys;                 // hält die Namen, solange das Preset angewendet wird
+    for (auto* v : x->getChildWithTagNameIterator ("Voice")) keys.push_back (v->getStringAttribute ("key").toStdString());
+    HarmonyPreset hp { f.getFileNameWithoutExtension(), false, (float) x->getDoubleAttribute ("master", 50), (float) x->getDoubleAttribute ("feeling", 100),
+                       (float) x->getDoubleAttribute ("humanize", 30), (float) x->getDoubleAttribute ("reverb", 0), (float) x->getDoubleAttribute ("doubler", 0),
+                       x->getBoolAttribute ("muteLead", false), {} };
+    size_t k = 0;
+    for (auto* v : x->getChildWithTagNameIterator ("Voice"))
+        hp.voices.push_back ({ keys[k++].c_str(), (float) v->getDoubleAttribute ("level", 75), (float) v->getDoubleAttribute ("pan", 0), v->getIntAttribute ("interval", 0) });
+    applyHarmonyPreset (hp);
+    return true;
+}

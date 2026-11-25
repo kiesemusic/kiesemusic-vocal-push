@@ -55,7 +55,8 @@ namespace choices
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
     inline const juce::StringArray hModes { "TONART", "CHORD DETECTOR", "MIDI" };
-    inline const juce::StringArray compTypes { "PUSH", "OPTO", "VELVET" };
+    inline const juce::StringArray compTypes { "VELVET", "PUSH", "OPTO", "FUSION" };
+    inline constexpr int compEngine[4] = { 2, 0, 1, 3 };   // Auswahl -> Kompressor-Typ in der Kette
     inline const juce::StringArray hxDivs { "1/2", "1/4.", "1/4", "1/4T", "1/8.", "1/8", "1/8T", "1/16" };
     inline const juce::StringArray hxModes { "RANDOM", "FEST" };
     inline const juce::StringArray hxRoles { "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -", "GRUNDTON" };
@@ -176,6 +177,20 @@ public:
     juce::File getHarmonyFolder() const;
     static juce::File defaultHarmonyFolder() { return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KieseMusic Stimmen"); }
     juce::StringArray harmonySlotNames() const;
+    // HARMONY-Presets: Stimmen werden über ihren Namen gefunden (z. B. "female1", "male_Kiese"), egal auf welchem Platz sie liegen
+    struct HarmonyPresetVoice { const char* key; float level, pan; int interval; };
+    struct HarmonyPreset
+    {
+        juce::String name; bool suggestion;            // suggestion = neue Vorschläge zum Testen
+        float master, feeling, humanize, reverb, doubler; bool muteLead;
+        std::vector<HarmonyPresetVoice> voices;        // nicht genannte Stimmen = aus
+    };
+    static const std::vector<HarmonyPreset>& harmonyPresets();
+    void applyHarmonyPreset (const HarmonyPreset&);
+    static juce::File harmonyPresetFolder();
+    bool saveHarmonyPreset (const juce::String& name);
+    bool loadHarmonyPresetFile (const juce::File&);
+    static juce::String voiceKey (const juce::String& fileName);
     bool slotIsFemale (int i) const { return ((femaleMask.load() >> i) & 1u) != 0; }              // Name pro Slot ("" = frei)
     juce::String harmonyError() const { const juce::ScopedLock sl (harmonyLock); return harmonyErr; }
 

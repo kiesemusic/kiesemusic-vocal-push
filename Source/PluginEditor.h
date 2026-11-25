@@ -188,11 +188,17 @@ private:
 
 //==============================================================================
 // HARMONY: Bühne (Ziehen = Stereoposition) + Stimmen-Kacheln
-class HarmonyStage : public juce::Component, public juce::SettableTooltipClient
+class HarmonyStage : public juce::Component, public juce::SettableTooltipClient, public juce::DragAndDropTarget
 {
 public:
     explicit HarmonyStage (KMVocalPushProcessor& p) : proc (p) {}
     void paint (juce::Graphics&) override;
+    // Stimme aus den Kacheln auf die Bühne ziehen = einschalten und dort hinstellen
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dropHover = false; repaint(); }
+    void itemDropped (const SourceDetails&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -211,7 +217,7 @@ private:
     juce::StringArray names;
     juce::String hint;
     std::array<float, km::harmony::kSlots> lvl {};
-    int dragging = -1; float ph = 0;
+    int dragging = -1; float ph = 0; bool dropHover = false;
 };
 
 class VoiceTile : public juce::Component
@@ -221,6 +227,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
     void setVoice (const juce::String& name, int mode, float level, int note, bool sel, float araDone = -1.0f);
     const int slot;
     std::function<void (int)> onSelect;
@@ -270,7 +277,7 @@ private:
     bool live = false; int latMs = 0; float ph = 0;
 };
 
-class HarmonyPage : public juce::Component
+class HarmonyPage : public juce::Component, public juce::DragAndDropContainer
 {
 public:
     explicit HarmonyPage (KMVocalPushProcessor&);
@@ -282,7 +289,11 @@ private:
     void chooseFolder();
     void select (int slot);
     void showChordHelp();
+    void showPresetMenu();
+    void saveHarmonyPresetDialog();
     KMVocalPushProcessor& proc;
+    juce::TextButton presetBtn;           // HARMONY-Presets (wo früher GPU/CPU war)
+    std::unique_ptr<juce::AlertWindow> saveDlg;
     juce::TextButton helpBtn { "?" };
     kmui::BackgroundCache cache;
     juce::Rectangle<int> leftCard, stageCard, tilesCard, specialArea; int specialSepX = 0;

@@ -25,6 +25,11 @@ Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 53 ms verz�
 - **CHORD REVERB**: der Hall singt den Akkord (Dreiklang oder Terz über der Melodie) und gleitet rechtzeitig in den nächsten Akkord – SMOOTH / EPIC / FLOATING, FUTURE, ORBIT.
 - Einschalten über die Power-Knöpfe oder "ARA EXTENDED" in Delay/Hall der Vocal Chain. Akkorde am besten vom "Vocal Push Chord Detector".
 
+## v18.0
+- Kompressor-Reihenfolge VELVET (Standard), PUSH, OPTO und neu FUSION (FET, Opto, VCA, Diode Bridge, Adaptive RMS, Spectral, Downward, Phoneme, Phrase, Mix-Aware).
+- CREATIVE beim Öffnen aus, HARMONY-Modus CHORD DETECTOR als Standard.
+- Sänger per Drag & Drop auf die Bühne ziehen. HARMONIE-Vorlagen (eigene speicherbar).
+
 ## v17.2
 - Harmony Engine rechnet nur noch auf der CPU (GPU-Option entfernt, kein DirectML mehr im Download).
 - 7 Plätze pro Reihe: 4 normale Stimmen + 3 Sonderstimmen. Neue Sonderstimmen Kinderchor und Little Boy mit eigenen Figuren.
