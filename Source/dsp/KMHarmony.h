@@ -40,7 +40,7 @@ namespace harmony
 {
     constexpr int kSlots = 14;      // 2 Reihen à 7 (oben Frauen, unten Männer): je 4 normale + 3 Sonderstimmen
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
-    constexpr int C = 60, K = 16, R = 8, X = 4, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
+    constexpr int C = 60, K = 16, R = 12, X = 8, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
     constexpr int A = 52;                                            // Vorausschau der Tonhöhen-Planung (Glides + Verzierungen erkennen)
     enum Mode { modeLead = 0, modeBeat, modeMidi, modeKey };   // modeKey: Tonart selbst gewählt
     enum Interval { ivUnison = 0, ivThirdUp, ivThirdDown, ivFifthUp, ivFifthDown, ivOctUp, ivOctDown, ivCount };
@@ -448,7 +448,7 @@ private:
     struct SlotWk
     {
         std::shared_ptr<VoiceModel> model;
-        std::vector<float> tail; double gain = -1; int lastNote = -1000; uint32_t noteCounter = 0; double noteOff = 0;
+        std::vector<float> tail, tail48; double gain = -1, gApplied = -1; int lastNote = -1000; uint32_t noteCounter = 0; double noteOff = 0;
         bool wasOn = false;
         std::chrono::steady_clock::time_point retryAt {};
     };
@@ -917,13 +917,44 @@ private:
             // 48 kHz -> Plugin-Rate, Überblendung mit dem vorigen Stück
             const int bodyN = (C + X) * hop;
             body.resize ((size_t) bodyN);
-            resample (audio48.data(), (long long) audio48.size(), (double) K * kModelHop, (double) kModelSr / fs, bodyN, body.data());
+            // Nahtlos anschließen: das neue Stück so verschieben, dass es phasengleich mit dem Ende des vorigen ist
+            // (sonst löschen sich die beiden in der Überblendung teilweise aus -> klingt wie schlecht geschnittene Takes)
+            int lag48 = 0;
+            {
+                const int xn48 = X * kModelHop, maxLag = kModelHop / 2;          // ±5 ms
+                const int base = K * kModelHop;
+                if (w.wasOn && (int) w.tail48.size() == xn48 && base - maxLag >= 0 && base + maxLag + xn48 <= (int) audio48.size())
+                {
+                    double et = 0; for (int k = 0; k < xn48; ++k) et += (double) w.tail48[(size_t) k] * w.tail48[(size_t) k];
+                    if (et > 1e-7)
+                    {
+                        double best = -2.0;
+                        for (int d = -maxLag; d <= maxLag; ++d)
+                        {
+                            double c = 0, eb = 0;
+                            const float* b = audio48.data() + base + d;
+                            for (int k = 0; k < xn48; k += 2) { c += (double) w.tail48[(size_t) k] * b[k]; eb += (double) b[k] * b[k]; }
+                            const double sc = c / std::sqrt (et * 0.5 * eb + 1e-12) - 0.15 * std::abs (d) / maxLag;   // kleine Verschiebung bevorzugen
+                            if (sc > best) { best = sc; lag48 = d; }
+                        }
+                    }
+                }
+                // Ende dieses Stücks merken (Modell-Rate, unskaliert) für den nächsten Anschluss
+                const int t0 = base + lag48 + C * kModelHop;
+                w.tail48.assign ((size_t) xn48, 0.0f);
+                for (int k = 0; k < xn48; ++k) { const int idx = t0 + k; if (idx >= 0 && idx < (int) audio48.size()) w.tail48[(size_t) k] = audio48[(size_t) idx]; }
+            }
+            resample (audio48.data(), (long long) audio48.size(), (double) (K * kModelHop + lag48), (double) kModelSr / fs, bodyN, body.data());
             const int xN = X * hop;
+            const double g0 = (w.gApplied < 0 || ! w.wasOn || w.tail.empty()) ? g : w.gApplied;   // Pegel am Ende des vorigen Stücks
             if (! w.tail.empty() && w.wasOn)
-                for (int k = 0; k < xN; ++k) { const double a = std::sin (0.5 * kPi * (k + 0.5) / xN); const double x = a * a; body[(size_t) k] = (float) (w.tail[(size_t) k] * (1.0 - x) + body[(size_t) k] * g * x); }
+                for (int k = 0; k < xN; ++k) { const double a = std::sin (0.5 * kPi * (k + 0.5) / xN); const double x = a * a; body[(size_t) k] = (float) (w.tail[(size_t) k] * (1.0 - x) + body[(size_t) k] * g0 * x); }
             else
                 for (int k = 0; k < xN; ++k) body[(size_t) k] *= (float) (g * k / (double) xN);
-            for (int k = xN; k < bodyN; ++k) body[(size_t) k] *= (float) g;
+            {   // Pegelanpassung gleitend über das ganze Stück statt sprunghaft an der Naht
+                for (int k = xN; k < bodyN; ++k) { const double a2 = std::min (1.0, (double) (k - xN) / std::max (1, C * hop - xN)); body[(size_t) k] *= (float) (g0 + (g - g0) * a2); }
+                w.gApplied = g;
+            }
             auto& out = outRing[(size_t) sl];
             for (int k = 0; k < C * hop; ++k) out[(size_t) ((s * hop + k) % (long long) ringN)] = body[(size_t) k];
             w.tail.assign (body.begin() + C * hop, body.end());

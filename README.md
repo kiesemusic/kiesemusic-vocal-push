@@ -25,6 +25,9 @@ Latenz: Sobald ein Tonhöhen-Layer aktiv ist, wird die Stimme um ca. 53 ms verz�
 - **CHORD REVERB**: der Hall singt den Akkord (Dreiklang oder Terz über der Melodie) und gleitet rechtzeitig in den nächsten Akkord – SMOOTH / EPIC / FLOATING, FUTURE, ORBIT.
 - Einschalten über die Power-Knöpfe oder "ARA EXTENDED" in Delay/Hall der Vocal Chain. Akkorde am besten vom "Vocal Push Chord Detector".
 
+## v18.4
+- Harmonien ohne "Schnitte": die Stücke der KI-Berechnung werden phasengleich und mit längerer Überblendung aneinandergesetzt, Pegel gleitet.
+
 ## v18.3
 - Harmonien ohne Lautstärke-Einbrüche bei leisen Stellen (Engine bekommt die Lead im Pegel ausgeglichen), weichere Ein-/Aussätze und Konsonanten.
 - Neuer Fader KOMPRESSION: VELVET pro Harmonie-Stimme (Verhältnis bleibt), PUSH wirkt nicht mehr auf die Harmonien. Längere Fader außer im Modus TONART.
