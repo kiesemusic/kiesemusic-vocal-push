@@ -2,7 +2,8 @@
 // Jeder Typ arbeitet dort, wo er am besten ist – die Anteile verschieben sich mit dem PUSH-Regler,
 // aber schon ab wenigen Prozent greift die ganze Mischung spürbar:
 //   SPECTRAL      hält die Klangbalance (Body / Präsenz / Luft) nah an der eigenen Durchschnitts-Klangfarbe
-//   PHONEME       Vokale, Zischlaute, Atmer und Silbenanfänge werden unterschiedlich behandelt   ┐
+//   PHONEME       Vokale, Zischlaute, Atmer/H-Laute und Silbenanfänge werden unterschiedlich behandelt ┐
+//                 (auch in allen folgenden Stufen: zwischen den Vokalen wird nichts "hochgezogen")
 //   PHRASE        Phrasen werden erkannt und als Ganzes angeglichen, die Dynamik innerhalb bleibt  ├ (Velvet-Kern)
 //   ADAPTIVE RMS  Regelung nach wahrgenommener Lautheit, Schwellen folgen dem Gesang              ┘
 //   OPTO          weicher, programmabhängiger "Kleber" (langsames Release, wenn lange komprimiert wurde)
@@ -46,6 +47,7 @@ public:
         dRms = timeCoef (8.0, fs); dAtt = timeCoef (6.0, fs); dRel = timeCoef (180.0, fs);
         fAtt = timeCoef (0.2, fs); fRel = timeCoef (50.0, fs);
         cAtt = timeCoef (0.3, fs); cRel = timeCoef (40.0, fs);
+        exAtt = timeCoef (4.0, fs); exRel = timeCoef (25.0, fs);
         avgC = timeCoef (2500.0, fs); mkC = timeCoef (30000.0, fs);   // Make-up passt sich nur sehr langsam an (sonst würde es die Regelung wieder aufheben)
         mixFast = timeCoef (400.0, fs); mixSlow = timeCoef (8000.0, fs);
         reset();
@@ -55,6 +57,7 @@ public:
         oPw = vPw = dPw = 1e-9; oEnv = vE1 = vE2 = dEnv = fEnv = fFb = cEnv = 0; oMem = 0;
         lvlAvg = -22.0; grAvg = 7.0; grNow = 0; dcL = dcR = 0;
         mixF = mixS = -60.0; density = 0.5;
+        grHold = 0; extraSm = 0; clsFifo.fill (4); clsPos = 0;
     }
     int latencySamples() const { return velvet.latencySamples(); }
 
@@ -86,7 +89,7 @@ public:
             const double m = 0.5 * (l + r);
             for (int b = 0; b < 3; ++b) { const double v = det[b][1].process (det[b][0].process (m, 0), 0); acc[b] += v * v; }
             totAcc += m * m;
-            if (++cnt >= hop) { cnt = 0; spectralFrame (wSpec); }
+            if (++cnt >= hop) { cnt = 0; spectralFrame (wSpec); clsFifo[(size_t) (clsPos = (clsPos + 1) % 8)] = -1; }
             for (int b = 0; b < 3; ++b)
             {
                 spSm[b] += 0.002 * (spCut[b] - spSm[b]);
@@ -97,6 +100,12 @@ public:
         velvet.setAmount (0.32 + 0.6 * a);
         velvet.emotion = (float) em;
         velvet.process (l, r);
+        // Laut-Klasse zum Zeitpunkt der Ausgabe (Velvet analysiert 20 ms = 4 Bilder voraus)
+        if (clsFifo[(size_t) clsPos] < 0) clsFifo[(size_t) clsPos] = velvet.lastClass() + (velvet.lastVoiced() ? 0 : 10);   // +10 = ohne Ton
+        const int clsRaw = std::max (0, clsFifo[(size_t) ((clsPos + 8 - 4) % 8)]);
+        const int clsOut = clsRaw % 10; const bool toneless = clsRaw >= 10;
+        // Vokal = echter Ton; ein Silbenanfang ohne Ton (H, S, T …) zählt NICHT als Vokal -> wird geglättet statt hochgezogen
+        const bool vowelLike = ! toneless && (clsOut == 0 || clsOut == 3); dbgCls = clsOut;
 
         // Pegel nach dem Kern (Schwellen der folgenden Stufen hängen daran -> adaptiv)
         const double sm = 0.5 * (hp.process (l, 0) + hp2.process (r, 0));
@@ -137,6 +146,13 @@ public:
             fFb = fEnv * wFet;
         }
         grDb += wFet * fEnv;
+        // PHONEME in allen Stufen: Zischlaute, Atmer und H-Laute bekommen nie mehr Pegel als der Vokal davor
+        // (die Regelung "lässt nicht los"), dazu eine sanfte eigene Absenkung
+        if (vowelLike) grHold += 0.02 * (grDb - grHold);
+        else grDb = std::min (grDb, grHold);
+        const double extra = vowelLike ? 0.0 : clsOut == 1 ? -(1.5 + 2.5 * a) : clsOut == 2 ? -(6.0 + 6.0 * a) : clsOut == 3 ? -(7.0 + 5.0 * a) : -(3.0 + 4.0 * a);
+        extraSm += (extra < extraSm ? exAtt : exRel) * (extra - extraSm);
+        grDb += extraSm;
         grNow = grDb;
         // Make-up: fest je PUSH-Stellung (die Schwellen folgen dem Gesang, daher ist die mittlere Reduktion pegelunabhängig)
         const double g = dbToGain (grDb + mkUp());
@@ -160,6 +176,7 @@ public:
     }
 
     // Anzeige: Gesamt-Regelung in dB (negativ = leiser, positiv = lauter)
+    int dbgCls = 0;   // Laut-Klasse am Ausgang (für Tests)
     double lastGain() const { return velvet.lastGain() + grNow + mkUp(); }
     double reductionDb() const { return std::max (0.0, -(velvet.lastGain() + grNow)); }
 
@@ -180,7 +197,7 @@ private:
     }
     double mkUp() const
     {
-        static const double tb[5] = { 4.35, 11.35, 15.6, 17.0, 18.35 };     // gleich laut wie VELVET (gemessen)
+        static const double tb[5] = { 4.5, 11.6, 15.9, 17.4, 18.9 };     // gleich laut wie VELVET (gemessen)
         const double x = amt * 4.0; const int i0 = std::min (3, (int) x);
         return tb[i0] + (tb[i0 + 1] - tb[i0]) * (x - i0);
     }
@@ -215,6 +232,7 @@ private:
     double oRms = 0, oAtt = 0, oRelF = 0, oMemC = 0, vRms = 0, vAtt = 0, vRelF = 0, vRelS = 0, dRms = 0, dAtt = 0, dRel = 0, fAtt = 0, fRel = 0, cAtt = 0, cRel = 0;
     double avgC = 0, mkC = 0, mixFast = 0, mixSlow = 0;
     double oPw = 1e-9, vPw = 1e-9, dPw = 1e-9, oEnv = 0, vE1 = 0, vE2 = 0, dEnv = 0, fEnv = 0, fFb = 0, cEnv = 0, oMem = 0;
+    double grHold = 0, extraSm = 0, exAtt = 0, exRel = 0; std::array<int, 8> clsFifo {}; int clsPos = 0;
     double lvlAvg = -22, grAvg = 0, grNow = 0, dcL = 0, dcR = 0, mixF = -60, mixS = -60, density = 0.5;
 };
 } // namespace km

@@ -94,7 +94,8 @@ public:
         l = ol * pg; r = orr * pg;
     }
 
-    int lastClass() const { return cls; }   // 0 Vokal, 1 Zischlaut, 2 Atmer, 3 Anfang, 4 Stille
+    int lastClass() const { return cls; }
+    bool lastVoiced() const { return voicedNow; }   // echter Ton (Vokal) im letzten Analysebild   // 0 Vokal, 1 Zischlaut, 2 Atmer, 3 Anfang, 4 Stille
     double lastGain() const { return g2 + mkUp; }
     double lowCutDb() const { return lowCut; }
     double resCutDb() const { double m = 0; for (double c : resCut) m = std::min (m, c); return m; }
@@ -119,6 +120,7 @@ private:
         const bool onset = ! silent && Ls - LsPrev[1] > 7.0;
         if (onset) onsetLeft = 2;
         const bool voiced = ! silent && ! sib && voicing >= 0.45;
+        voicedNow = voiced;
         const bool breath = ! silent && ! sib && ! voiced && Ls < Lp - 10.0;
         LsPrev[1] = LsPrev[0]; LsPrev[0] = Ls;
 
@@ -227,6 +229,6 @@ private:
     static constexpr double kResF[kRes] = { 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000 };
     Biquad resDet[kRes], resEq[kRes][2];
     double resAcc[kRes] {}, resLvl[kRes] {}, resCut[kRes] {};
-    int onsetLeft = 0, cls = 4;
+    int onsetLeft = 0, cls = 4; bool voicedNow = false;
 };
 } // namespace km
