@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v18.4", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v18.5", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2184,7 +2184,7 @@ void HarmonyPage::renderStatic (Graphics& g)
     {   // unter "CHORD DETECTOR": Empfehlung
         const int w3 = modeSel.getWidth() / 3;
         g.setColour (col::gold); g.setFont (font (10.5f));
-        g.drawText (String::fromUTF8 ("★ ") + tr ("RECOMMENDED", "EMPFOHLEN"), modeSel.getX() + w3 - 20, modeSel.getBottom() + 3, w3 + 40, 15, Justification::centred);
+        g.drawText (tr ("RECOMMENDED", "EMPFOHLEN"), modeSel.getX() + w3 - 20, modeSel.getBottom() + 3, w3 + 40, 15, Justification::centred);
     }
 }
 
