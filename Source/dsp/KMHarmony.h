@@ -803,8 +803,12 @@ private:
                 leadVoiced[(size_t) f] = lv > 0 ? 1 : 0;
                 if (lv > 0 && sp.kind == vkWhisper) goto done;              // Flüstern: nie eine Tonhöhe, nur die Aussprache
                 if (lv > 0 && sp.kind == vkGang)
-                {   // Gangshouts: immer auf der Tonhöhe der Lead (unisono), pro Stimme minimal verstimmt
-                    target = hzToMidi (lv) + 0.12 * hashSigned (5100u + (uint32_t) sl, 1u);
+                {   // Gangshouts: rufen statt singen – feste Ruf-Tonhöhe pro Stimme (TIEF/MITTE/HOCH), keine Melodie;
+                    // nur kleine Betonungen der Lead (Schlenker um ihre geglättete Kurve) kommen durch
+                    const double base = sl == kGangHigh ? 58.5 : sl == kGangMid ? 54.5 : 50.5;   // ca. 240 / 190 / 150 Hz
+                    const double lm = hzToMidi (lv);
+                    const double sm = leadSm[(size_t) f] > 0 ? leadSm[(size_t) f] : lm;
+                    target = base + std::clamp (0.35 * (lm - sm), -1.0, 1.0) + 0.15 * hashSigned (5100u + (uint32_t) sl, 1u);
                     goto done;
                 }
                 if (lv > 0)

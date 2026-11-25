@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v19.0", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v19.1", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1908,14 +1908,23 @@ void HarmonyStage::paint (Graphics& g)
             }
         }
         else if (special == 3)
-        {   // FLÜSTERN: Sängerin mit Finger vor den Lippen ("psst"), kleine Atemwölkchen
+        {   // FLÜSTERN: Sängerin hält die Hand seitlich an den Mund, daneben eine Sprechblase "psst…"
             person (f.x, f.y, sc, fem, body, false, false, false);
-            g.setColour (body.brighter (0.15f));
-            Path arm; arm.startNewSubPath (f.x - 9 * sc, f.y - 52 * sc + bob); arm.lineTo (f.x - 3 * sc, f.y - 64 * sc + bob);
+            const float hy = f.y - 72 * sc + bob;
+            // Arm vom Körper hoch zum Mund, Hand als gewölbte Muschel rechts neben dem Mund
+            g.setColour (body.brighter (0.2f));
+            Path arm; arm.startNewSubPath (f.x + 7 * sc, f.y - 54 * sc + bob); arm.quadraticTo (f.x + 16 * sc, f.y - 60 * sc + bob, f.x + 12 * sc, hy + 2 * sc);
             g.strokePath (arm, PathStrokeType (4.5f * sc, PathStrokeType::curved, PathStrokeType::rounded));
-            g.setColour (Colours::white.withAlpha (0.9f)); g.fillRoundedRectangle (f.x - 1.2f * sc, f.y - 76 * sc + bob, 2.4f * sc, 11 * sc, 1.2f * sc);   // Finger
-            g.setColour (Colours::white.withAlpha (0.25f + 0.4f * lv));
-            for (int k = 0; k < 3; ++k) g.drawEllipse (f.x + (10 + k * 7) * sc, f.y - (74 + k * 5) * sc + bob, (4 + k * 2) * sc, (4 + k * 2) * sc, 1.0f);
+            Path hand; hand.addCentredArc (f.x + 9 * sc, hy, 5.5f * sc, 7 * sc, 0.0f, 0.15f * MathConstants<float>::pi, 0.85f * MathConstants<float>::pi, true);
+            g.strokePath (hand, PathStrokeType (3.2f * sc, PathStrokeType::curved, PathStrokeType::rounded));
+            // Sprechblase oben rechts
+            const float bw = 46 * sc, bh = 20 * sc, bx = f.x + 15 * sc, by = hy - 30 * sc;
+            g.setColour (Colours::white.withAlpha (0.85f + 0.15f * lv));
+            Path bub; bub.addRoundedRectangle (bx, by, bw, bh, 9 * sc);
+            bub.addTriangle (bx + 6 * sc, by + bh - 1, bx + 15 * sc, by + bh - 1, bx + 2 * sc, by + bh + 8 * sc);
+            g.fillPath (bub);
+            g.setColour (Colour (0xff2a2030)); g.setFont (Font (FontOptions (12.0f * sc, Font::italic | Font::bold)));
+            g.drawText (String::fromUTF8 ("psst…"), Rectangle<float> (bx, by, bw, bh), Justification::centred);
         }
         else if (kind == 2)
         {   // Stadionchor: drei Männer dicht beieinander (zwei leicht dahinter)
@@ -1971,7 +1980,7 @@ void HarmonyStage::paint (Graphics& g)
         // Mikrofon
         g.setColour (Colour (0xff9aa0ad));
         const float micH = special == 2 ? 40.0f : (kind == 1 || kind == 5) ? 42.0f : kind == 4 ? 40.0f : 64.0f,
-                    micX = special == 1 ? 34.0f : special == 2 ? 34.0f : kind == 2 ? 26.0f : kind == 4 ? 24.0f : (kind == 1 || kind == 5) ? 13.0f : 16.0f;
+                    micX = special == 3 ? -16.0f : special == 1 ? 34.0f : special == 2 ? 34.0f : kind == 2 ? 26.0f : kind == 4 ? 24.0f : (kind == 1 || kind == 5) ? 13.0f : 16.0f;
         g.drawLine (f.x + micX * sc, f.y, f.x + micX * sc, f.y - micH * sc, 1.6f);
         g.fillEllipse (f.x + (micX - 5) * sc, f.y - (micH + 8) * sc, 10 * sc, 10 * sc);
         // Name
