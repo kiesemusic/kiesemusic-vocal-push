@@ -38,7 +38,17 @@ struct VoiceModel
 
 namespace harmony
 {
-    constexpr int kSlots = 14;      // 2 Reihen à 7 (oben Frauen, unten Männer): je 4 normale + 3 Sonderstimmen
+    constexpr int kVisible = 16;    // sichtbare Plätze: 2 Reihen à 8 (oben Frauen, unten Männer): je 4 normale + 4 Sonderstimmen
+    constexpr int kSlots = 18;      // intern: + 2 verdeckte Plätze für die weiteren GANGSHOUTS-Stimmen (Mid / High)
+    constexpr int kGangMid = 16, kGangHigh = 17;
+    // Art der Stimme (aus dem Namen): normal singend, Flüstern (ohne Tonhöhe), Gangshouts (immer unisono mit der Lead)
+    enum VoiceKind { vkSing = 0, vkWhisper, vkGang };
+    inline int voiceKind (const std::string& lowerName)
+    {
+        if (lowerName.find ("whisper") != std::string::npos || lowerName.find ("fluester") != std::string::npos || lowerName.find ("flüster") != std::string::npos) return vkWhisper;
+        if (lowerName.find ("gangshout") != std::string::npos || lowerName.find ("gang shout") != std::string::npos) return vkGang;
+        return vkSing;
+    }
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
     constexpr int C = 60, K = 16, R = 12, X = 8, KC = 120;           // Stückgröße, Kontext links/rechts, Überblendung, ContentVec-Kontext
     constexpr int A = 52;                                            // Vorausschau der Tonhöhen-Planung (Glides + Verzierungen erkennen)
@@ -223,7 +233,7 @@ private:
 class HarmonyEngine
 {
 public:
-    struct Slot { bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; int midiNote = 0; int noteMask = 0xFFF; bool wide = false; };   // wide: immer mit breitem Doubler (Stadionchor)   // midiNote: 0 = automatisch, 1..6 = n-te Note von unten · noteMask: erlaubte Töne (Bit 0 = C … Bit 11 = H), nur im Modus TONART
+    struct Slot { int kind = 0; bool on = false; float level = 0.8f; float pan = 0.0f; int octave = 0; int interval = harmony::ivThirdUp; int midiNote = 0; int noteMask = 0xFFF; bool wide = false; };   // wide: immer mit breitem Doubler (Stadionchor)   // midiNote: 0 = automatisch, 1..6 = n-te Note von unten · noteMask: erlaubte Töne (Bit 0 = C … Bit 11 = H), nur im Modus TONART
     struct Params
     {
         bool enabled = false;
@@ -706,7 +716,7 @@ private:
         if (mode == modeBeat) { if (extChords != nullptr) useExternalChords (s); else updateKey (s); }
         // Akkordtöne verteilen (MIDI): feste Zuordnung (n-te Note von unten) oder automatisch auf die übrigen Stimmen
         std::vector<int> autoOrder;
-        for (int sl = 0; sl < kSlots; ++sl) if (p.slot[(size_t) sl].on && p.slot[(size_t) sl].midiNote == 0) autoOrder.push_back (sl);
+        for (int sl = 0; sl < kSlots; ++sl) if (p.slot[(size_t) sl].on && p.slot[(size_t) sl].kind == vkSing && p.slot[(size_t) sl].midiNote == 0) autoOrder.push_back (sl);
         std::stable_sort (autoOrder.begin(), autoOrder.end(), [&] (int a, int b) { return (int) p.female[(size_t) a] < (int) p.female[(size_t) b]; });   // Männer unten
         for (long long f = s; f < w1; ++f)
         {
@@ -784,11 +794,19 @@ private:
             auto& w = wk[(size_t) sl];
             if (! w.model || ! p.slot[(size_t) sl].on) { w.wasOn = false; continue; }
             const auto& sp = p.slot[(size_t) sl];
+            leadVoiced.assign ((size_t) W, 0);
             for (int f = 0; f < W; ++f)
             {
                 const long long af = w0 + f;
                 const float lv = fr (f0Clean, af);
                 double target = -1;
+                leadVoiced[(size_t) f] = lv > 0 ? 1 : 0;
+                if (lv > 0 && sp.kind == vkWhisper) goto done;              // Flüstern: nie eine Tonhöhe, nur die Aussprache
+                if (lv > 0 && sp.kind == vkGang)
+                {   // Gangshouts: immer auf der Tonhöhe der Lead (unisono), pro Stimme minimal verstimmt
+                    target = hzToMidi (lv) + 0.12 * hashSigned (5100u + (uint32_t) sl, 1u);
+                    goto done;
+                }
                 if (lv > 0)
                 {
                     const double lm = hzToMidi (lv);
@@ -892,7 +910,7 @@ private:
             {   // weiche Übergänge Ton <-> Konsonant/Pause: Konsonanten der Harmonie leiser (wie bei echten Backing-Sängern),
                 // Ein-/Ausblenden über ~50 ms statt hartem An/Aus
                 std::vector<double> wt ((size_t) W), ws ((size_t) W);
-                for (int f = 0; f < W; ++f) wt[(size_t) f] = f0Buf[(size_t) f] > 0.0f ? 1.0 : 0.4;
+                for (int f = 0; f < W; ++f) wt[(size_t) f] = (f0Buf[(size_t) f] > 0.0f || (sp.kind == vkWhisper && leadVoiced[(size_t) f])) ? 1.0 : 0.4;
                 for (int f = 0; f < W; ++f) { double acc = 0; int c = 0; for (int k = std::max (0, f - 2); k <= std::min (W - 1, f + 2); ++k) { acc += wt[(size_t) k]; ++c; } ws[(size_t) f] = acc / c; }
                 for (int k = 0; k < W * kModelHop; ++k)
                 {
@@ -1036,6 +1054,7 @@ private:
     size_t ringN = 0, frameN = 0;
     std::array<std::vector<float>, 2> leadRing;
     std::vector<float> monoRing, scRing;
+    std::vector<char> leadVoiced;
     std::array<std::vector<float>, harmony::kSlots> outRing;
     std::vector<MidiFrame> midiRing;
     std::vector<float> f0Raw, f0Clean, eDb;

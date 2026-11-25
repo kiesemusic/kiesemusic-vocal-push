@@ -523,7 +523,7 @@ bool Document::doOneJob()
             for (int s : missing)
             {
                 auto& ps = job.params.slot[(size_t) s];
-                ps.on = true; ps.octave = req.slot[(size_t) s].octave; ps.interval = req.slot[(size_t) s].interval; ps.noteMask = req.slot[(size_t) s].noteMask;
+                ps.on = true; ps.kind = km::harmony::voiceKind (req.slot[(size_t) s].name.toLowerCase().toStdString()); ps.octave = req.slot[(size_t) s].octave; ps.interval = req.slot[(size_t) s].interval; ps.noteMask = req.slot[(size_t) s].noteMask;
             }
             if (req.mode == km::harmony::modeBeat && req.chords != nullptr)
             {   // Akkord pro 10-ms-Bild dieser Aufnahme (Projektzeit = Quellzeit + Versatz der Region)

@@ -3,6 +3,8 @@
 #include "KMOrt.h"
 #include "KMAra.h"
 #include "dsp/KMVocalChain.h"
+#include "dsp/KMPopChoir.h"
+#include <thread>
 
 // Parameter-IDs
 namespace pid
@@ -29,7 +31,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hfxOn = "hfxOn", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
+        harmonyOn = "harmonyOn", hfxOn = "hfxOn", hGangL = "hGangL", hGangM = "hGangM", hGangH = "hGangH", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
@@ -195,7 +197,12 @@ public:
     bool saveHarmonyPreset (const juce::String& name);
     bool loadHarmonyPresetFile (const juce::File&);
     static juce::String voiceKey (const juce::String& fileName);
-    bool slotIsFemale (int i) const { return ((femaleMask.load() >> i) & 1u) != 0; }              // Name pro Slot ("" = frei)
+    bool slotIsFemale (int i) const { return ((femaleMask.load() >> i) & 1u) != 0; }
+    int slotKind (int i) const { return i >= 0 && i < km::harmony::kSlots ? slotKindA[(size_t) i].load() : 0; }
+    int gangSlot() const { return gangSlotA.load(); }                    // Platz der GANGSHOUTS-Kachel (-1 = keine)
+    int choirSlot() const { return choirSlotA.load(); }                  // Platz des POP CHOIR (-1 = keiner)
+    bool gangAvailable (int k) const { return ((gangAvail.load() >> k) & 1u) != 0; }   // 0 Low, 1 Mid, 2 High
+    bool choirLoaded() const { return std::atomic_load (&choirBank) != nullptr; }              // Name pro Slot ("" = frei)
     juce::String harmonyError() const { const juce::ScopedLock sl (harmonyLock); return harmonyErr; }
 
     // ARA (Reaper u. a.): Harmonien werden im Hintergrund berechnet
@@ -273,6 +280,16 @@ private:
     std::vector<juce::File> slotFiles;
     juce::File contentFile;
     std::atomic<uint32_t> slotMask { 0 }, femaleMask { 0 };
+    std::atomic<int> gangSlotA { -1 }, choirSlotA { -1 }; std::atomic<uint32_t> gangAvail { 0 };
+    std::array<std::atomic<int>, km::harmony::kSlots> slotKindA {};
+    // Parameter einer (auch verdeckten) Stimme: verdeckte GANGSHOUTS-Stimmen folgen der Kachel
+    int paramSlot (int i) const { return i < km::harmony::kVisible ? i : juce::jmax (0, gangSlotA.load()); }
+    bool slotOnParam (int i);
+    float slotPanParam (int i);
+    // POP CHOIR: Samples (im Hintergrund geladen) und Klangerzeuger
+    std::shared_ptr<const km::choir::Bank> choirBank; juce::File choirBankFile; std::thread choirLoader; std::atomic<bool> choirLoading { false };
+    km::choir::PopChoir popChoir; juce::AudioBuffer<float> choirBuf;
+    void loadChoirBank (const juce::File&);
     juce::String harmonyErr; bool harmonyErrFromScan = false;
     juce::AudioBuffer<float> harmonyBuf;
     std::atomic<int> harmonyLatency { 0 };

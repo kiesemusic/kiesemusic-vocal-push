@@ -268,6 +268,10 @@ private:
     kmui::Choice interval, midiNote;
     juce::TextButton soloBtn { "S" };
     juce::AudioProcessorValueTreeState::ButtonAttachment soloAtt;
+    // GANGSHOUTS: TIEF / MITTE / HOCH (mehrere gleichzeitig möglich)
+    juce::TextButton gangBtn[3];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> gangAtt[3];
+    int special = 0;      // 0 normal, 1 Gangshouts, 2 Pop Choir, 3 Flüstern
 };
 
 // Tastatur (eine Oktave ab dem Grundton): welche Töne darf die ausgewählte Stimme singen? Klick = Ton an/aus.

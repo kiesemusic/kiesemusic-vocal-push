@@ -18,7 +18,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
       apvts (*this, nullptr, "KMVocalPush", createLayout())
 {
     apvts.state.setProperty ("darkMode", true, nullptr);
-    apvts.state.setProperty ("slotRow", 7, nullptr);   // 7 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
+    apvts.state.setProperty ("slotRow", 8, nullptr);   // 8 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
     apvts.state.setProperty ("compOrder", 2, nullptr); // Kompressor-Reihenfolge VELVET, PUSH, OPTO
     apvts.state.setProperty ("revTypeOrder", 2, nullptr); // Hall-Typen CATHEDRAL, VELVET PLATE, PAD
    #if KM_HAS_BURPS
@@ -109,7 +109,10 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::hHumanize, "Harmony Humanize", 0, 100, 30, pct);
     fl (pid::hReverbPlus, "Harmony Reverb+", 0, 100, 0, pct);
     fl (pid::hComp, "Harmony Compression", 0, 100, 30, pct);
-    for (int i = 0; i < km::harmony::kSlots; ++i)
+    bl (pid::hGangL, "Gangshouts Low", false);
+    bl (pid::hGangM, "Gangshouts Mid", true);
+    bl (pid::hGangH, "Gangshouts High", false);
+    for (int i = 0; i < km::harmony::kVisible; ++i)
     {
         const String n = "Voice " + String (i + 1) + " ";
         bl (pid::hOn (i), n + "On", false);
@@ -281,6 +284,7 @@ int KMVocalPushProcessor::totalLatency() const
 KMVocalPushProcessor::~KMVocalPushProcessor()
 {
     cancelPendingUpdate();
+    if (choirLoader.joinable()) choirLoader.join();
     araTimer.reset();
    #if JucePlugin_Enable_ARA
     if (auto* d = araDocument()) d->removeRequest (this);
@@ -322,6 +326,7 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     for (auto& d : araDbl) d.prepare (sampleRate);
     for (auto& c : araComp) c.prepare (sampleRate);
     harmonyVerb.prepare (sampleRate);
+    popChoir.prepare (sampleRate); choirBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
     harmonyVerb.configureCustom (1.45, 3.4, 6200, 30, 0.72, 1.2, 0.4);
     harmonyCoreBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
     post.prepare (sampleRate);
@@ -369,14 +374,15 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         mix.comps = araComp.data(); mix.compression = get (pid::hComp) / 100.0f;
         for (int i = 0; i < km::harmony::kSlots; ++i) mix.wide[(size_t) i] = slotWide[(size_t) i].load();
         const float master = masterGain (get (pid::hMaster) / 100.0f);
-        bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
+        bool anySolo = false; for (int i = 0; i < km::harmony::kVisible; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
         {
             const uint64_t h = araHash[(size_t) i].load();
-            const float lv = get (pid::hLvl (i)) / 100.0f;
-            const bool audible = ! anySolo || get (pid::hSolo (i)) > 0.5f;
-            const float g = (h != 0 && audible && get (pid::hOn (i)) > 0.5f) ? (float) km::harmony::voiceGain (lv) * master : 0.0f;
-            const double ang = (get (pid::hPan (i)) / 100.0 * 0.5 + 0.5) * MathConstants<double>::halfPi;
+            const int ps = paramSlot (i);
+            const float lv = get (pid::hLvl (ps)) / 100.0f;
+            const bool audible = ! anySolo || get (pid::hSolo (ps)) > 0.5f;
+            const float g = (h != 0 && audible && slotOnParam (i)) ? (float) km::harmony::voiceGain (lv) * master : 0.0f;
+            const double ang = (slotPanParam (i) / 100.0 * 0.5 + 0.5) * MathConstants<double>::halfPi;
             mix.hash[(size_t) i] = h;
             mix.fallback[(size_t) i] = araFallback[(size_t) i].load();
             mix.gl[(size_t) i] = (float) (g * std::cos (ang) * 1.4142);
@@ -475,14 +481,16 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hp.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hp.keyMinor = get (pid::hKeyMinor) > 0.5f;
         hp.master = masterGain (get (pid::hMaster) / 100.0f); hp.feeling = get (pid::hFeeling) / 100.0f; hp.humanize = get (pid::hHumanize) / 100.0f; hp.compression = get (pid::hComp) / 100.0f;
         const uint32_t mask = slotMask.load();
-        bool anySolo = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
+        bool anySolo = false; for (int i = 0; i < km::harmony::kVisible; ++i) anySolo = anySolo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
         for (int i = 0; i < km::harmony::kSlots; ++i)
         {
             auto& sl = hp.slot[(size_t) i];
             sl.wide = slotWide[(size_t) i].load();
-            sl.on = ((mask >> i) & 1u) != 0 && get (pid::hOn (i)) > 0.5f;
-            sl.level = (! anySolo || get (pid::hSolo (i)) > 0.5f) ? get (pid::hLvl (i)) / 100.0f : 0.0f; sl.pan = get (pid::hPan (i)) / 100.0f;
-            sl.octave = (int) get (pid::hOct (i)) - 1; sl.interval = (int) get (pid::hInt (i)); sl.midiNote = (int) get (pid::hMidi (i)); sl.noteMask = (int) get (pid::hMask (i));
+            const int ps = paramSlot (i);
+            sl.kind = slotKindA[(size_t) i].load();
+            sl.on = ((mask >> i) & 1u) != 0 && slotOnParam (i);
+            sl.level = (! anySolo || get (pid::hSolo (ps)) > 0.5f) ? get (pid::hLvl (ps)) / 100.0f : 0.0f; sl.pan = slotPanParam (i) / 100.0f;
+            sl.octave = (int) get (pid::hOct (ps)) - 1; sl.interval = (int) get (pid::hInt (ps)); sl.midiNote = (int) get (pid::hMidi (ps)); sl.noteMask = (int) get (pid::hMask (ps));
             hp.female[(size_t) i] = (femaleMask.load() >> i) & 1u;
         }
         harmony.setParams (hp);
@@ -510,6 +518,25 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
     oversampler->processSamplesDown (block);
 
+    // Akkord-Kontext (ARA/Chord Detector, Tonart, Tempo) für HARMONIC FX und POP CHOIR
+    km::hfx::Context hc;
+    {
+        hc.bpm = bpm;
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+            {
+                hc.playing = pos->getIsPlaying();
+                if (auto ts = pos->getTimeInSeconds()) hc.t0 = *ts; else hc.t0 = (double) pos->getTimeInSamples().orFallback (0) / baseRate;
+            }
+        if (auto tl = std::atomic_load (&chordTlAudio); tl != nullptr && hc.playing)
+        {
+            const auto& sg = tl->segs;
+            auto it = std::lower_bound (sg.begin(), sg.end(), hc.t0 - 4.0, [] (const kmchord::Segment& a, double t) { return a.end < t; });
+            for (; it != sg.end() && hc.nseg < (int) hc.segs.size() && it->start < hc.t0 + 30.0; ++it)
+                hc.segs[(size_t) hc.nseg++] = { it->start, it->end, it->chord };
+        }
+        hc.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hc.keyMinor = get (pid::hKeyMinor) > 0.5f;
+    }
     // Harmonien durch dieselbe Kette (Kompressor, De-Esser, Ton …) und auf die Laufzeit der Leadstimme ausrichten
     const float* hmL = nullptr; const float* hmR = nullptr;
     {
@@ -544,6 +571,38 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             for (int i = 0; i < nS; ++i) { double l = ol[i], r = orr[i]; harmonyDbl.process (l, r, 2, hd); ol[i] = (float) l; orr[i] = (float) r; }
             hmL = ol; hmR = orr;
         }
+        // POP CHOIR: Akkord-Fläche aus den Chor-Samples, kommt zu den Harmonien (geht mit in REVERB+, Delay und Hall)
+        {
+            const int cs = choirSlotA.load();
+            km::choir::PopChoir::Params cp;
+            if (cs >= 0)
+            {
+                bool solo = false; for (int i = 0; i < km::harmony::kVisible; ++i) solo = solo || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
+                cp.on = get (pid::harmonyOn) > 0.5f && get (pid::hOn (cs)) > 0.5f && (! solo || get (pid::hSolo (cs)) > 0.5f);
+                cp.gain = (float) (km::harmony::voiceGain (get (pid::hLvl (cs)) / 100.0f) * masterGain (get (pid::hMaster) / 100.0f) * 1.4);
+                cp.pan = get (pid::hPan (cs)) / 100.0f;
+            }
+            popChoir.setBank (std::atomic_load (&choirBank));
+            popChoir.setBlock (hc, cp);
+            if (cp.on || popChoir.active())
+            {
+                if (araAligned.getNumSamples() < nS) araAligned.setSize (2, nS, false, false, true);
+                if (hmL == nullptr) araAligned.clear();
+                auto* ol = araAligned.getWritePointer (0); auto* orr = araAligned.getWritePointer (1);
+                const float* inL = buffer.getReadPointer (0); const float* inR = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : inL;
+                const float* sc0 = hasSc && scBuf.getNumChannels() > 0 ? scBuf.getReadPointer (0) : nullptr;
+                const float* sc1 = hasSc && scBuf.getNumChannels() > 1 ? scBuf.getReadPointer (1) : sc0;
+                double acc = 0;
+                for (int i = 0; i < nS; ++i)
+                {
+                    double l = 0, r = 0;
+                    popChoir.process (0.5 * (inL[i] + inR[i]), sc0 != nullptr ? 0.5 * (sc0[i] + sc1[i]) : 0.0, l, r);
+                    ol[i] += (float) l; orr[i] += (float) r; acc += l * l + r * r;
+                }
+                if (cs >= 0) harmony.status.level[(size_t) cs] = (float) std::sqrt (acc / (2.0 * jmax (1, nS)));
+                hmL = ol; hmR = orr;
+            }
+        }
         // REVERB+: großer Extra-Hall nur auf den Chor (geht danach mit in Delay/Hall der Kette)
         const float rp = get (pid::hReverbPlus) / 100.0f;
         if (hmL != nullptr && (rp > 0.0f || harmonyVerb.wetLevel() > 1e-6))
@@ -560,24 +619,9 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     }
 
     // POST (Creative, Space, Limiter) mit Basisrate; Harmonien kommen nach Creative, vor Delay/Hall dazu
-    bool anySoloOn = false; for (int i = 0; i < km::harmony::kSlots; ++i) anySoloOn = anySoloOn || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
+    bool anySoloOn = false; for (int i = 0; i < km::harmony::kVisible; ++i) anySoloOn = anySoloOn || (get (pid::hSolo (i)) > 0.5f && get (pid::hOn (i)) > 0.5f);
     {   // HARMONIC FX: Akkorde (ARA/Chord Detector, sonst live aus dem Sidechain, sonst Tonart) und Einstellungen
-        km::hfx::Context hc; km::hfx::DelayParams hd; km::hfx::ReverbParams hr;
-        hc.bpm = bpm;
-        if (auto* ph = getPlayHead())
-            if (auto pos = ph->getPosition())
-            {
-                hc.playing = pos->getIsPlaying();
-                if (auto ts = pos->getTimeInSeconds()) hc.t0 = *ts; else hc.t0 = (double) pos->getTimeInSamples().orFallback (0) / baseRate;
-            }
-        if (auto tl = std::atomic_load (&chordTlAudio); tl != nullptr && hc.playing)
-        {
-            const auto& sg = tl->segs;
-            auto it = std::lower_bound (sg.begin(), sg.end(), hc.t0 - 4.0, [] (const kmchord::Segment& a, double t) { return a.end < t; });
-            for (; it != sg.end() && hc.nseg < (int) hc.segs.size() && it->start < hc.t0 + 30.0; ++it)
-                hc.segs[(size_t) hc.nseg++] = { it->start, it->end, it->chord };
-        }
-        hc.keyTonic = keyTonic ((int) get (pid::hKeyNote), (int) get (pid::hKeyAcc)); hc.keyMinor = get (pid::hKeyMinor) > 0.5f;
+        km::hfx::DelayParams hd; km::hfx::ReverbParams hr;
         hd.on = dlyExt;                      // ARA EXTENDED an = Harmonie-Delay statt normalem Delay
         hd.mix = get (pid::hxDlyMix) / 100.0f; hd.fb = get (pid::hxDlyFb) / 100.0f; hd.duck = get (pid::hxDlyDuck) / 100.0f;
         hd.divL = (int) get (pid::hxDlyDivL); hd.divR = (int) get (pid::hxDlyDivR); hd.mode = (int) get (pid::hxDlyMode) == 0 ? 1 : 0;
@@ -898,10 +942,11 @@ void KMVocalPushProcessor::updateAra()
             auto& j = req.slot[(size_t) i];
             const String nm = i < slotNames.size() ? slotNames[i] : String();
             // berechnet wird jede eingeschaltete Stimme – auch wenn HARMONY gerade aus ist (dann geht es beim Einschalten sofort weiter)
-            j.on = modeOk && araHarmEverOn && nm.isNotEmpty() && get (pid::hOn (i)) > 0.5f && i < (int) slotFiles.size();
+            const int ps = paramSlot (i);
+            j.on = modeOk && araHarmEverOn && nm.isNotEmpty() && slotOnParam (i) && i < (int) slotFiles.size() && slotFiles[(size_t) i].existsAsFile();
             j.name = nm;
             if (i < (int) slotFiles.size()) j.voiceFile = slotFiles[(size_t) i];
-            j.octave = (int) get (pid::hOct (i)) - 1; j.interval = (int) get (pid::hInt (i)); j.noteMask = (int) get (pid::hMask (i));
+            j.octave = (int) get (pid::hOct (ps)) - 1; j.interval = (int) get (pid::hInt (ps)); j.noteMask = (int) get (pid::hMask (ps));
         }
     }
     req.computeHashes();
@@ -1015,6 +1060,30 @@ void KMVocalPushProcessor::scanHarmonyFolder()
         byName[n.toLowerCase()] = f;
         (isFemaleVoiceName (n) ? fem : mal).add (n);
     }
+    // GANGSHOUTS: Low / Mid / High sind EINE Kachel (Hauptplatz = Low, Mid und High auf verdeckten Plätzen)
+    File gangF[3]; String gangTile;
+    for (auto* grp : { &fem, &mal })
+        for (int i = grp->size(); --i >= 0;)
+        {
+            const String k = voiceKey ((*grp)[i]);
+            if (! k.contains ("gangshout")) continue;
+            const int which = k.contains ("low") ? 0 : k.contains ("high") ? 2 : 1;
+            if (! gangF[which].existsAsFile()) gangF[which] = byName[(*grp)[i].toLowerCase()];
+            if (gangTile.isEmpty()) gangTile = isFemaleVoiceName ((*grp)[i]) ? "female Gangshouts" : "male Gangshouts";
+            byName.erase ((*grp)[i].toLowerCase()); grp->remove (i);
+        }
+    if (gangTile.isNotEmpty()) { byName[gangTile.toLowerCase()] = gangF[0]; (isFemaleVoiceName (gangTile) ? fem : mal).add (gangTile); }
+    gangAvail = (gangF[0].existsAsFile() ? 1u : 0u) | (gangF[1].existsAsFile() ? 2u : 0u) | (gangF[2].existsAsFile() ? 4u : 0u);
+    // POP CHOIR: Chor-Aufnahme (FLAC/WAV mit "Pop Choir" im Namen) im Stimmen-Ordner
+    File choirF;
+    if (dir.isDirectory())
+        for (const auto& e : RangedDirectoryIterator (dir, true, "*", File::findFiles | File::ignoreHiddenFiles))
+        {
+            const auto f = e.getFile();
+            if ((f.hasFileExtension ("flac") || f.hasFileExtension ("wav")) && voiceKey (f.getFileNameWithoutExtension()).contains ("popchoir")) { choirF = f; break; }
+        }
+    const String choirName = "female Pop Choir";
+    if (choirF.existsAsFile()) { byName[choirName.toLowerCase()] = choirF; fem.add (choirName); }
     // Reihenfolge: nummerierte Stimmen zuerst (Female 1, 2, 3 …), danach benannte (z. B. Female Child) alphabetisch
     auto voiceOrder = [] (StringArray& a)
     {
@@ -1034,9 +1103,10 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     // Bisherige Zuordnung bleibt, solange die Stimme in der richtigen Reihe sitzt (Einstellungen gültig).
     StringArray all; std::vector<File> filesBySlot ((size_t) km::harmony::kSlots);
     for (int i = 0; i < km::harmony::kSlots; ++i) all.add ({});
-    static constexpr int half = km::harmony::kSlots / 2;
-    // pro Reihe: Plätze 1–4 für die normalen (nummerierten) Stimmen, die letzten 2 für Sonderstimmen (Mädchen, Kiese, Stadion …)
-    static constexpr int kSpecialFrom = half - 3;
+    static constexpr int kVis = km::harmony::kVisible;
+    static constexpr int half = kVis / 2;
+    // pro Reihe: Plätze 1–4 für die normalen (nummerierten) Stimmen, die letzten 4 für Sonderstimmen (Mädchen, Kiese, Stadion …)
+    static constexpr int kSpecialFrom = half - 4;
     auto isSpecial = [] (const String& n) { return n.isNotEmpty() && ! CharacterFunctions::isDigit (n.getLastCharacter()); };
     auto rowOk = [&] (int slot, bool fem, const String& n)
     {
@@ -1044,7 +1114,7 @@ void KMVocalPushProcessor::scanHarmonyFolder()
         return isSpecial (n) == (slot % half >= kSpecialFrom);
     };
     StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
-    for (int i = 0; i < jmin (prev.size(), km::harmony::kSlots); ++i)
+    for (int i = 0; i < jmin (prev.size(), kVis); ++i)
         if (prev[i].isNotEmpty() && byName.count (prev[i].toLowerCase()) && rowOk (i, isFemaleVoiceName (prev[i]), prev[i])) all.set (i, prev[i]);
     auto place = [&] (const StringArray& names, int from, int to)
     {
@@ -1056,16 +1126,32 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     };
     auto split = [&] (const StringArray& names, bool special) { StringArray r; for (auto& n : names) if (isSpecial (n) == special) r.add (n); return r; };
     place (split (fem, false), 0, kSpecialFrom); place (split (fem, true), kSpecialFrom, half);
-    place (split (mal, false), half, half + kSpecialFrom); place (split (mal, true), half + kSpecialFrom, km::harmony::kSlots);
-    place (fem, 0, half); place (mal, half, km::harmony::kSlots);     // falls eine Gruppe mehr Stimmen hat als Plätze
+    place (split (mal, false), half, half + kSpecialFrom); place (split (mal, true), half + kSpecialFrom, kVis);
+    place (fem, 0, half); place (mal, half, kVis);     // falls eine Gruppe mehr Stimmen hat als Plätze
+    const int gs = gangTile.isNotEmpty() ? all.indexOf (gangTile) : -1;
+    const int cs = choirF.existsAsFile() ? all.indexOf (choirName) : -1;
+    if (gs >= 0)
+    {   // verdeckte Plätze für Mid / High
+        if (gangF[1].existsAsFile()) all.set (km::harmony::kGangMid, gangTile + " Mid");
+        if (gangF[2].existsAsFile()) all.set (km::harmony::kGangHigh, gangTile + " High");
+    }
     uint32_t fm = 0;
-    for (int i = 0; i < km::harmony::kSlots; ++i)
+    for (int i = 0; i < kVis; ++i)
         if (all[i].isNotEmpty()) { filesBySlot[(size_t) i] = byName[all[i].toLowerCase()]; if (isFemaleVoiceName (all[i])) fm |= 1u << i; }
+    if (gs >= 0) { filesBySlot[(size_t) km::harmony::kGangMid] = gangF[1]; filesBySlot[(size_t) km::harmony::kGangHigh] = gangF[2]; }
+    if (cs >= 0) filesBySlot[(size_t) cs] = File();          // keine KI-Stimme: spielt der POP CHOIR
+    for (int i = 0; i < km::harmony::kSlots; ++i)
+    {
+        const bool gang = gs >= 0 && (i == gs || i >= kVis);
+        slotKindA[(size_t) i] = gang ? km::harmony::vkGang : km::harmony::voiceKind (all[i].toLowerCase().toStdString());
+    }
+    gangSlotA = gs; choirSlotA = cs;
+    if (choirF.existsAsFile() && choirF != choirBankFile) loadChoirBank (choirF);
     femaleMask = fm;
     for (int i = 0; i < km::harmony::kSlots; ++i)
         slotWide[(size_t) i] = all[i].containsIgnoreCase ("stadium") || all[i].containsIgnoreCase ("stadion") || all[i].containsIgnoreCase ("choir") || all[i].containsIgnoreCase ("chor");
-    if (dir.isDirectory() && (fem.size() + mal.size()) > 0) apvts.state.setProperty ("harmonySlots", all.joinIntoString ("|"), nullptr);
-    uint32_t m = 0; for (int i = 0; i < all.size(); ++i) if (all[i].isNotEmpty()) m |= 1u << i;
+    if (dir.isDirectory() && (fem.size() + mal.size()) > 0) { StringArray vis; for (int i = 0; i < kVis; ++i) vis.add (all[i]); apvts.state.setProperty ("harmonySlots", vis.joinIntoString ("|"), nullptr); }
+    uint32_t m = 0; for (int i = 0; i < all.size(); ++i) if (all[i].isNotEmpty() && i != cs) m |= 1u << i;
     const ScopedLock sl (harmonyLock);
     slotNames = all; slotFiles = filesBySlot; contentFile = cv;
     slotMask = m;
@@ -1074,6 +1160,62 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     else if (! cv.existsAsFile()) harmonyErr = kmlang::tr ("contentvec.onnx is missing in the folder", "contentvec.onnx fehlt im Ordner");
     else if (harmonyErrFromScan) harmonyErr.clear();
     harmonyErrFromScan = ! dir.isDirectory() || (fem.isEmpty() && mal.isEmpty()) || ! cv.existsAsFile();
+}
+
+// Ein/Aus und Panorama einer Engine-Stimme (verdeckte GANGSHOUTS-Stimmen folgen der Kachel und ihren Low/Mid/High-Knöpfen)
+bool KMVocalPushProcessor::slotOnParam (int i)
+{
+    const int gs = gangSlotA.load(), cs = choirSlotA.load();
+    if (i == cs) return false;
+    if (i >= km::harmony::kVisible) return gs >= 0 && get (pid::hOn (gs)) > 0.5f && get (i == km::harmony::kGangMid ? pid::hGangM : pid::hGangH) > 0.5f;
+    if (i == gs) return get (pid::hOn (i)) > 0.5f && get (pid::hGangL) > 0.5f;
+    return get (pid::hOn (i)) > 0.5f;
+}
+float KMVocalPushProcessor::slotPanParam (int i)
+{
+    const float p = get (pid::hPan (paramSlot (i)));
+    if (i == km::harmony::kGangMid) return jlimit (-100.0f, 100.0f, p - 35.0f);      // die Gang steht etwas verteilt
+    if (i == km::harmony::kGangHigh) return jlimit (-100.0f, 100.0f, p + 35.0f);
+    return p;
+}
+// POP CHOIR-Samples im Hintergrund laden: ein Ton pro Halbton (F2..C5)
+void KMVocalPushProcessor::loadChoirBank (const File& f)
+{
+    if (choirLoading.load()) return;
+    if (choirLoader.joinable()) choirLoader.join();
+    choirBankFile = f; choirLoading = true;
+    choirLoader = std::thread ([this, f]
+    {
+        AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<AudioFormatReader> rd (fm.createReaderFor (f));
+        if (rd != nullptr && rd->sampleRate > 8000)
+        {
+            auto b = std::make_shared<km::choir::Bank>();
+            b->sr = rd->sampleRate; b->lo = 41; b->hi = 72;
+            const double dur = (double) rd->lengthInSamples / rd->sampleRate;
+            const int notes = b->hi - b->lo + 1;
+            const double grid = dur > 400.0 ? 20.0 : dur / notes, off = dur > 400.0 ? 0.25 : 0.0;   // Original-Aufnahme oder gepackte Datei
+            const int len = (int) (jmin (7.5, grid - off) * rd->sampleRate);
+            AudioBuffer<float> tmp (2, len);
+            bool ok = len > 1000;
+            for (int k = 0; ok && k < notes; ++k)
+            {
+                tmp.clear();
+                ok = rd->read (&tmp, 0, len, (int64) ((k * grid + off) * rd->sampleRate), true, true);
+                std::vector<int16_t> L ((size_t) len), R ((size_t) len);
+                const int nch = (int) rd->numChannels;
+                for (int i = 0; i < len; ++i)
+                {
+                    const float l = tmp.getSample (0, i), r = nch > 1 ? tmp.getSample (1, i) : l;
+                    L[(size_t) i] = (int16_t) jlimit (-32767, 32767, roundToInt (l * 32767.0f));
+                    R[(size_t) i] = (int16_t) jlimit (-32767, 32767, roundToInt (r * 32767.0f));
+                }
+                b->L.push_back (std::move (L)); b->R.push_back (std::move (R));
+            }
+            if (ok && b->valid()) std::atomic_store (&choirBank, std::shared_ptr<const km::choir::Bank> (b));
+        }
+        choirLoading = false;
+    });
 }
 
 // Der gewählte Stimmen-Ordner wird dauerhaft gemerkt (für alle Projekte, nicht nur im Projekt)
@@ -1175,7 +1317,20 @@ void KMVocalPushProcessor::migrateState (const XmlElement& xml)
             }
         StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
         if (prev.size() >= 6) { prev.insert (6, String()); apvts.state.setProperty ("harmonySlots", prev.joinIntoString ("|"), nullptr); }
-        apvts.state.setProperty ("slotRow", 7, nullptr);
+        apvts.state.setProperty ("slotRow", 7, nullptr); row = 7;
+    }
+    // 7 -> 8 Stimmen pro Reihe (4 Sonderstimmen): Männer-Plätze 7..13 rücken auf 8..14
+    if (row == 7)
+    {
+        if (xml.getChildByAttribute ("id", pid::hOn (7)) != nullptr)
+            for (auto& f : slotIds)
+            {
+                for (int i = 13; i >= 7; --i) setP (f (i + 1), get (f (i)));
+                if (auto* pp = apvts.getParameter (f (7))) pp->setValueNotifyingHost (pp->getDefaultValue());
+            }
+        StringArray prev = StringArray::fromTokens (apvts.state.getProperty ("harmonySlots", String()).toString(), "|", "");
+        if (prev.size() >= 7) { prev.insert (7, String()); apvts.state.setProperty ("harmonySlots", prev.joinIntoString ("|"), nullptr); }
+        apvts.state.setProperty ("slotRow", 8, nullptr);
     }
 }
 
@@ -1259,7 +1414,7 @@ void KMVocalPushProcessor::applyHarmonyPreset (const HarmonyPreset& hp)
     setP (pid::hMaster, hp.master); setP (pid::hFeeling, hp.feeling); setP (pid::hHumanize, hp.humanize);
     setP (pid::hReverbPlus, hp.reverb); setP (pid::hDoubler, hp.doubler); setP (pid::hLeadMute, hp.muteLead ? 1.0f : 0.0f);
     const auto names = harmonySlotNames();
-    for (int i = 0; i < km::harmony::kSlots; ++i)
+    for (int i = 0; i < km::harmony::kVisible; ++i)
     {
         const String key = voiceKey (i < names.size() ? names[i] : String());
         const HarmonyPresetVoice* v = nullptr;
@@ -1284,7 +1439,7 @@ bool KMVocalPushProcessor::saveHarmonyPreset (const String& name)
     x.setAttribute ("master", get (pid::hMaster)); x.setAttribute ("feeling", get (pid::hFeeling)); x.setAttribute ("humanize", get (pid::hHumanize));
     x.setAttribute ("reverb", get (pid::hReverbPlus)); x.setAttribute ("doubler", get (pid::hDoubler)); x.setAttribute ("muteLead", get (pid::hLeadMute) > 0.5f);
     const auto names = harmonySlotNames();
-    for (int i = 0; i < km::harmony::kSlots; ++i)
+    for (int i = 0; i < km::harmony::kVisible; ++i)
     {
         if (i >= names.size() || names[i].isEmpty() || get (pid::hOn (i)) < 0.5f) continue;
         auto* v = x.createNewChildElement ("Voice");

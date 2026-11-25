@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v18.7", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v19.0", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1633,6 +1633,12 @@ static String displayName (const String& n)
     // jedes Wort groß: "female child" -> "Female Child", "male stadium" -> "Male Stadium"
     StringArray w; w.addTokens (s, " ", ""); w.removeEmptyStrings();
     for (auto& x : w) x = x.substring (0, 1).toUpperCase() + x.substring (1);
+    {   // neue Sonderstimmen: eigene kurze Namen
+        const String all = w.joinIntoString (" ").toLowerCase();
+        if (all.contains ("pop choir") || all.contains ("popchoir")) return tr ("Pop Choir", "Pop-Chor");
+        if (all.contains ("gangshout")) return "Gangshouts";
+        if (all.contains ("whisper")) return tr ("Whisper", "Flüstern");
+    }
     if (kmlang::de() && w.size() >= 1)
     {   // deutsche Namen: Female -> Sängerin, Male -> Sänger, Sonderstimmen mit eigenem Namen
         const bool fem = w[0].equalsIgnoreCase ("female"), mal = w[0].equalsIgnoreCase ("male");
@@ -1667,6 +1673,8 @@ void HarmonyStage::update (const StringArray& n, float phase)
         const float v = proc.harmony.status.level[(size_t) i].load();
         lvl[(size_t) i] = jmax (v, lvl[(size_t) i] * 0.9f);
     }
+    if (const int gs = proc.gangSlot(); gs >= 0)
+        lvl[(size_t) gs] = jmax (lvl[(size_t) gs], lvl[(size_t) km::harmony::kGangMid], lvl[(size_t) km::harmony::kGangHigh]);
     repaint();
 }
 
@@ -1702,7 +1710,7 @@ Point<float> HarmonyStage::figurePos (int slot) const
 int HarmonyStage::hit (Point<float> p) const
 {
     int best = -1; float bd = 1e9f;
-    for (int i = km::harmony::kSlots - 1; i >= 0; --i)
+    for (int i = km::harmony::kVisible - 1; i >= 0; --i)
     {
         if (names[i].isEmpty() || param (proc, pid::hOn (i)) < 0.5f) continue;
         const auto f = figurePos (i); const float sc = figureScale (i);
@@ -1750,7 +1758,7 @@ void HarmonyStage::paint (Graphics& g)
 
     bool any = false;
     // hinten -> vorne zeichnen (vorne steht vor hinten)
-    std::array<int, km::harmony::kSlots> ord {}; for (int i = 0; i < km::harmony::kSlots; ++i) ord[(size_t) i] = i;
+    std::array<int, km::harmony::kVisible> ord {}; for (int i = 0; i < km::harmony::kVisible; ++i) ord[(size_t) i] = i;
     std::stable_sort (ord.begin(), ord.end(), [this] (int a, int b) { return param (proc, pid::hLvl (a)) < param (proc, pid::hLvl (b)); });
     for (int i : ord)
     {
@@ -1775,6 +1783,7 @@ void HarmonyStage::paint (Graphics& g)
         g.fillEllipse (f.x - 18 * sc, f.y + 3 * sc, 36 * sc, 8 * sc);
         // Figurentyp aus dem Namen: Kind, Stadionchor, Kiese (Cap + Tattoos), sonst Frau / Mann
         const String lo = names[i].toLowerCase();
+        const int special = i == proc.gangSlot() ? 1 : i == proc.choirSlot() ? 2 : proc.slotKind (i) == km::harmony::vkWhisper ? 3 : 0;
         const bool kids = lo.contains ("child") || lo.contains ("kind") || lo.contains ("boy") || lo.contains ("junge");
         const int kind = kids && (lo.contains ("choir") || lo.contains ("chor")) ? 4
                        : (lo.contains ("boy") || lo.contains ("junge") || (kids && ! fem)) ? 5
@@ -1855,7 +1864,60 @@ void HarmonyStage::paint (Graphics& g)
                 g.fillRoundedRectangle (x - 2 * s, y - 77.5f * s + bob, 15 * s, 3.2f * s, 1.5f * s);
             }
         };
-        if (kind == 2)
+        if (special == 1)
+        {   // GANGSHOUTS: so viele Rufer wie gewählt (TIEF = kräftig, MITTE = normal, HOCH = schlank), Faust in die Luft
+            const bool on3[3] = { param (proc, pid::hGangL) > 0.5f, param (proc, pid::hGangM) > 0.5f, param (proc, pid::hGangH) > 0.5f };
+            int cnt = 0; for (bool b : on3) cnt += b ? 1 : 0;
+            static const int order[3] = { 1, 0, 2 };       // MITTE links, TIEF Mitte, HOCH rechts (wie im Panorama)
+            int k = 0;
+            for (int o : order)
+            {
+                if (! on3[o]) continue;
+                const float off = cnt == 1 ? 0.0f : cnt == 2 ? (k == 0 ? -12.0f : 12.0f) : (k - 1) * 17.0f;
+                const float ps = sc * (o == 0 ? 1.0f : o == 1 ? 0.9f : 0.82f) * (cnt == 3 && k != 1 ? 0.92f : 1.0f);
+                const float px = f.x + off * sc, py = f.y - (cnt == 3 && k != 1 ? 3.0f * sc : 0.0f);
+                const Colour bc = o == 0 ? body.darker (0.15f) : o == 1 ? body : body.brighter (0.2f);
+                // erhobener Arm mit Faust (zuerst, damit der Körper davor liegt)
+                const float side = off <= 0.0f ? -1.0f : 1.0f;
+                g.setColour (bc.brighter (0.1f));
+                Path arm; arm.startNewSubPath (px + side * 10 * ps, py - 55 * ps + bob);
+                arm.lineTo (px + side * 17 * ps, py - 92 * ps + bob);
+                g.strokePath (arm, PathStrokeType (6.5f * ps, PathStrokeType::curved, PathStrokeType::rounded));
+                g.fillEllipse (px + side * 17 * ps - 5 * ps, py - 99 * ps + bob, 10 * ps, 10 * ps);
+                if (o == 0)
+                {   // TIEF: breite Schultern
+                    g.setColour (bc); g.fillRoundedRectangle (px - 17 * ps, py - 60 * ps + bob, 34 * ps, 14 * ps, 6 * ps);
+                }
+                person (px, py, ps * (o == 2 ? 0.95f : 1.0f), false, bc, false, false, false);
+                // offener Mund (Rufen)
+                g.setColour (Colours::black.withAlpha (0.65f));
+                g.fillEllipse (px - 2.5f * ps, py - 70 * ps + bob, 5 * ps, 4.5f * ps);
+                ++k;
+            }
+            if (cnt == 0) person (f.x, f.y, sc, false, body.withAlpha (0.35f), false, false, false);
+        }
+        else if (special == 2)
+        {   // POP CHOIR: fünf Sänger in zwei Reihen (hinten drei, vorne zwei), Notenmappen
+            const float s2 = sc * 0.62f;
+            for (int k = 0; k < 3; ++k) person (f.x + (k - 1) * 20 * sc, f.y - 9 * sc, s2 * 0.92f, k != 1, body.darker (0.35f), false, false, false);
+            for (int k = 0; k < 2; ++k)
+            {
+                const float px = f.x + (k == 0 ? -10.0f : 10.0f) * sc;
+                person (px, f.y, s2, k == 0, body, false, false, false);
+                g.setColour (Colour (0xff1c1c22)); g.fillRoundedRectangle (px - 7 * s2, f.y - 46 * s2 + bob, 14 * s2, 10 * s2, 1.5f * s2);   // Notenmappe
+            }
+        }
+        else if (special == 3)
+        {   // FLÜSTERN: Sängerin mit Finger vor den Lippen ("psst"), kleine Atemwölkchen
+            person (f.x, f.y, sc, fem, body, false, false, false);
+            g.setColour (body.brighter (0.15f));
+            Path arm; arm.startNewSubPath (f.x - 9 * sc, f.y - 52 * sc + bob); arm.lineTo (f.x - 3 * sc, f.y - 64 * sc + bob);
+            g.strokePath (arm, PathStrokeType (4.5f * sc, PathStrokeType::curved, PathStrokeType::rounded));
+            g.setColour (Colours::white.withAlpha (0.9f)); g.fillRoundedRectangle (f.x - 1.2f * sc, f.y - 76 * sc + bob, 2.4f * sc, 11 * sc, 1.2f * sc);   // Finger
+            g.setColour (Colours::white.withAlpha (0.25f + 0.4f * lv));
+            for (int k = 0; k < 3; ++k) g.drawEllipse (f.x + (10 + k * 7) * sc, f.y - (74 + k * 5) * sc + bob, (4 + k * 2) * sc, (4 + k * 2) * sc, 1.0f);
+        }
+        else if (kind == 2)
         {   // Stadionchor: drei Männer dicht beieinander (zwei leicht dahinter)
             person (f.x - 13 * sc, f.y - 4 * sc, sc * 0.86f, false, body.darker (0.35f), false, false, false);
             person (f.x + 13 * sc, f.y - 4 * sc, sc * 0.86f, false, body.darker (0.35f), false, false, false);
@@ -1908,7 +1970,8 @@ void HarmonyStage::paint (Graphics& g)
         else person (f.x, f.y, sc, fem, body, kind == 3, kind == 3, false);
         // Mikrofon
         g.setColour (Colour (0xff9aa0ad));
-        const float micH = (kind == 1 || kind == 5) ? 42.0f : kind == 4 ? 40.0f : 64.0f, micX = kind == 2 ? 26.0f : kind == 4 ? 24.0f : (kind == 1 || kind == 5) ? 13.0f : 16.0f;
+        const float micH = special == 2 ? 40.0f : (kind == 1 || kind == 5) ? 42.0f : kind == 4 ? 40.0f : 64.0f,
+                    micX = special == 1 ? 34.0f : special == 2 ? 34.0f : kind == 2 ? 26.0f : kind == 4 ? 24.0f : (kind == 1 || kind == 5) ? 13.0f : 16.0f;
         g.drawLine (f.x + micX * sc, f.y, f.x + micX * sc, f.y - micH * sc, 1.6f);
         g.fillEllipse (f.x + (micX - 5) * sc, f.y - (micH + 8) * sc, 10 * sc, 10 * sc);
         // Name
@@ -1970,7 +2033,7 @@ void HarmonyStage::itemDropped (const SourceDetails& d)
 {
     dropHover = false;
     const int slot = d.description.toString().fromFirstOccurrenceOf ("kmvoice:", false, false).getIntValue();
-    if (! isPositiveAndBelow (slot, km::harmony::kSlots)) return;
+    if (! isPositiveAndBelow (slot, km::harmony::kVisible)) return;
     const auto pos = d.localPosition.toFloat() + Point<float> (0.0f, 30.0f);      // Fallpunkt ~ Füße der Figur
     const auto r = getLocalBounds().toFloat();
     const float back = depthY (0.0f), front = depthY (1.0f);
@@ -2011,6 +2074,16 @@ VoiceTile::VoiceTile (KMVocalPushProcessor& p, int s)
     octave.setTooltip (tr ("Octave of the voice (without sidechain and with MIDI)", "Oktave der Stimme (ohne Sidechain und bei MIDI)"));
     interval.setTooltip (tr ("Interval to the lead vocal (KEY and CHORD DETECTOR)", "Intervall zur Leadstimme (TONART und CHORD DETECTOR)"));
     interval.setJustificationType (Justification::centred);
+    const String gid[3] = { pid::hGangL, pid::hGangM, pid::hGangH };
+    const String gtx[3] = { tr ("LOW", "TIEF"), tr ("MID", "MITTE"), tr ("HIGH", "HOCH") };
+    for (int k = 0; k < 3; ++k)
+    {
+        gangBtn[k].setButtonText (gtx[k]);
+        gangBtn[k].setClickingTogglesState (true);
+        gangBtn[k].setTooltip (tr ("Which shouters join in – several at once possible", "Welche Rufer mitmachen – mehrere gleichzeitig möglich"));
+        gangAtt[k] = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, gid[k], gangBtn[k]);
+        addChildComponent (gangBtn[k]);
+    }
 }
 
 void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel, float ad)
@@ -2029,6 +2102,16 @@ void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel, fl
     octave.setVisible (! scale); octave.setAlpha (a);
     interval.setVisible (scale); interval.setAlpha (a);
     midiNote.setVisible (mode == km::harmony::modeMidi); midiNote.setAlpha (a);
+    // Sonderstimmen ohne Intervall: Gangshouts (TIEF/MITTE/HOCH), Pop Choir (folgt den Akkorden), Flüstern (unisono)
+    const int sp = ! has ? 0 : slot == proc.gangSlot() ? 1 : slot == proc.choirSlot() ? 2 : proc.slotKind (slot) == km::harmony::vkWhisper ? 3 : 0;
+    if (sp != special) { special = sp; }
+    if (special != 0) { octave.setVisible (false); interval.setVisible (false); midiNote.setVisible (false); }
+    for (int k = 0; k < 3; ++k)
+    {
+        gangBtn[k].setVisible (special == 1);
+        gangBtn[k].setEnabled (proc.gangAvailable (k));
+        gangBtn[k].setAlpha (proc.gangAvailable (k) ? a : 0.25f);
+    }
     if (changedName) resized();
     repaint();
 }
@@ -2066,7 +2149,13 @@ void VoiceTile::paint (Graphics& g)
             g.setColour (col::gold); g.fillRoundedRectangle (mr.withWidth (mr.getWidth() * araDone), 2.0f);
         }
     }
-    if (on && note >= 0)
+    if (special >= 2 && name.isNotEmpty())
+    {   // Hinweis statt Intervall
+        g.setColour (on ? c.withAlpha (0.85f) : t.dim); g.setFont (font (9.0f, false));
+        const String hint = special == 2 ? (proc.choirLoaded() ? tr ("follows the chords", "folgt den Akkorden") : tr ("loading …", "lädt …")) : tr ("unison · no pitch", "unisono · ohne Ton");
+        g.drawText (hint, Rectangle<float> (r.getX() + 8, 28 + 36, r.getWidth() - 16, 22), Justification::centred);
+    }
+    if (on && note >= 0 && special == 0)
     {
         g.setColour (t.dim); g.setFont (font (8.5f, false));
         g.drawText (String (kNoteNames[note % 12]) + String (note / 12 - 1), Rectangle<float> (r.getX(), mr.getY() - 13, r.getWidth() - 6, 11), Justification::centredRight);
@@ -2082,6 +2171,10 @@ void VoiceTile::resized()
     // Oktave (OKTAVE/MIDI) bzw. Intervall (TONART/BEAT) in derselben Zeile; MIDI-Note darunter
     const auto row = r.removeFromTop (24);
     octave.setBounds (row); interval.setBounds (row);
+    {
+        auto gr = row; const int bw = (gr.getWidth() - 4) / 3;
+        for (int k = 0; k < 3; ++k) { gangBtn[k].setBounds (gr.removeFromLeft (k < 2 ? bw : gr.getWidth())); if (k < 2) gr.removeFromLeft (2); }
+    }
     r.removeFromTop (6);
     midiNote.setBounds (r.removeFromTop (24));
 }
@@ -2132,7 +2225,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
                                 "KOMPRESSION: jede Harmonie-Stimme hat ihren eigenen Kompressor – dein Lautstärke-Verhältnis bleibt, jede Stimme wird gleich komprimiert. Wenig = menschlich im Hintergrund, viel = poppig und vorne."));
     reverbPlus.setTooltip (tr ("REVERB+: big extra reverb on the choir only (not on the lead) – blend it in here.", "HALL+: großer Extra-Hall nur auf den Chor (nicht auf die Hauptstimme) – hier einblenden."));
     humanize.setTooltip (tr ("HUMANIZE: makes the choir humanly imperfect – 0 = exact. Works instantly.", "MENSCHLICH: macht den Chor menschlich unperfekt – 0 = exakt. Wirkt sofort."));
-    for (int i = 0; i < km::harmony::kSlots; ++i)
+    for (int i = 0; i < km::harmony::kVisible; ++i)
     {
         auto* t = tiles.add (new VoiceTile (p, i));
         t->onSelect = [this] (int s) { select (s); };
@@ -2235,7 +2328,7 @@ void HarmonyPage::resetMasksToKey()
 {
     // neue Tonart: alle Stimmen dürfen genau die Töne der Tonart singen
     const int m = KMVocalPushProcessor::scaleMask (KMVocalPushProcessor::keyTonic ((int) param (proc, pid::hKeyNote), (int) param (proc, pid::hKeyAcc)), param (proc, pid::hKeyMinor) > 0.5f);
-    for (int i = 0; i < km::harmony::kSlots; ++i) setParamGesture (proc, pid::hMask (i), (float) m);
+    for (int i = 0; i < km::harmony::kVisible; ++i) setParamGesture (proc, pid::hMask (i), (float) m);
 }
 
 void HarmonyPage::chooseFolder()
@@ -2353,17 +2446,17 @@ void HarmonyPage::resized()
     }
     // Kacheln: 2 Reihen à 6 Stimmen
     auto area = tilesCard.reduced (12).withTrimmedTop (34);
-    const int cols = km::harmony::kSlots / 2, rowGap = 10;
+    const int cols = km::harmony::kVisible / 2, rowGap = 10;
     const int rowH = (area.getHeight() - rowGap) / 2;
     // rechts die 2 Sonderstimmen pro Reihe, mit etwas Abstand und Trennlinie
     const int sepGap = 22;
     const int tw = (area.getWidth() - sepGap) / cols;
-    for (int i = 0; i < km::harmony::kSlots; ++i)
+    for (int i = 0; i < km::harmony::kVisible; ++i)
     {
         const int c = i % cols;
-        tiles[i]->setBounds (area.getX() + c * tw + (c >= cols - 3 ? sepGap : 0), area.getY() + (i / cols) * (rowH + rowGap), tw - 6, rowH);
+        tiles[i]->setBounds (area.getX() + c * tw + (c >= cols - 4 ? sepGap : 0), area.getY() + (i / cols) * (rowH + rowGap), tw - 6, rowH);
     }
-    specialSepX = area.getX() + (cols - 3) * tw + sepGap / 2 - 3;
+    specialSepX = area.getX() + (cols - 4) * tw + sepGap / 2 - 3;
     specialArea = { specialSepX + sepGap / 2, tilesCard.getY() + 12, area.getRight() - specialSepX - sepGap / 2, 18 };
 }
 
@@ -2534,7 +2627,7 @@ NoteKeys::NoteKeys (KMVocalPushProcessor& p) : proc (p)
     allBtn.onClick = [this]
     {
         if (slot < 0) return;
-        for (int i = 0; i < km::harmony::kSlots; ++i) setParamGesture (proc, pid::hMask (i), (float) mask);
+        for (int i = 0; i < km::harmony::kVisible; ++i) setParamGesture (proc, pid::hMask (i), (float) mask);
     };
     addAndMakeVisible (allBtn);
     setTooltip (tr ("Click a key: hear the note and allow or block it for the selected voice. Red strike-through = not sung.", "Klick auf eine Taste: Ton hören und für die ausgewählte Stimme erlauben oder sperren. Rot durchgestrichen = wird nicht gesungen."));
