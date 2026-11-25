@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v19.1", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v19.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2246,6 +2246,10 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     leadMuteBtn.setClickingTogglesState (true);
     leadMuteBtn.setTooltip (tr ("Mute the lead vocal – you only hear the choir (with reverb/delay)", "Hauptstimme stummschalten – man hört nur noch den Chor (mit Hall/Delay)"));
     addAndMakeVisible (leadMuteBtn);
+    clearBtn.setButtonText (tr ("CLEAR ALL", "ALLE RUNTER"));
+    clearBtn.setTooltip (tr ("Take all singers off the stage (switch all voices off)", "Alle Sänger von der Bühne nehmen (alle Stimmen aus)"));
+    clearBtn.onClick = [this] { for (int i = 0; i < km::harmony::kVisible; ++i) { setParamGesture (proc, pid::hOn (i), 0.0f); setParamGesture (proc, pid::hSolo (i), 0.0f); } };
+    addAndMakeVisible (clearBtn);
     for (int i = 0; i < 7; ++i)
     {
         auto* b = keyBtns.add (new TextButton (choices::hKeyNotes[i]));
@@ -2371,9 +2375,6 @@ void HarmonyPage::renderStatic (Graphics& g)
     g.setColour (t.text); g.setFont (font (11.0f));
     g.drawText (tr ("VOICES & CONTROL", "STIMMEN & STEUERUNG"), leftCard.getX() + 44, leftCard.getY() + 12, leftCard.getWidth() - 60, 18, Justification::centredLeft);
     g.drawText (tr ("STAGE  ·  STEREO IMAGE", "BÜHNE  ·  STEREOBILD"), stageCard.getX() + 44, stageCard.getY() + 12, 300, 18, Justification::centredLeft);
-    g.setColour (t.dim); g.setFont (font (9.5f, false));
-    g.drawText (tr ("Drag singers:  left / right = stereo image  ·  front = louder, back = quieter", "Sänger ziehen:  links / rechts = Stereobild  ·  vorne = lauter, hinten = leiser"),
-                stageCard.getRight() - 172 - 470, stageCard.getY() + 12, 460, 18, Justification::centredRight);
     g.setColour (t.text); g.setFont (font (11.0f));
     g.drawText (tr ("VOICES", "STIMMEN"), tilesCard.getX() + 44, tilesCard.getY() + 12, 300, 18, Justification::centredLeft);
     {   // Trennlinie: links die normalen Stimmen, rechts die Sonderstimmen
@@ -2450,6 +2451,7 @@ void HarmonyPage::resized()
         auto sa = stageCard.reduced (12).withTrimmedTop (26);
         araStrip.setBounds (sa.removeFromBottom (54));
         leadMuteBtn.setBounds (stageCard.getRight() - 12 - 150, stageCard.getY() + 8, 150, 22);
+        clearBtn.setBounds (leadMuteBtn.getX() - 8 - 110, stageCard.getY() + 8, 110, 22);
         sa.removeFromBottom (6);
         stage.setBounds (sa);
     }

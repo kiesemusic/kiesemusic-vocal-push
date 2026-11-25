@@ -338,7 +338,7 @@ private:
     int laidOutMode = -1;          // Fader-Länge hängt vom Modus ab (bei TONART brauchen die Tasten Platz)
     kmui::VisualScreen modeScreen { "" };
     HarmonyStage stage;
-    juce::TextButton leadMuteBtn;
+    juce::TextButton leadMuteBtn, clearBtn;
     juce::AudioProcessorValueTreeState::ButtonAttachment leadMuteAtt;
     NoteKeys noteKeys;
     AraStrip araStrip;

@@ -28,13 +28,13 @@ void Request::computeHashes()
         auto& j = slot[(size_t) s];
         if (! j.on) { j.hash = 0; continue; }
         juce::String k;
-        k << "KMH8|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
+        k << "KMH9|" << j.voiceFile.getFullPathName() << "|" << juce::String ((juce::int64) fileStamp (j.voiceFile))
           << "|" << contentFile.getFullPathName() << "|" << juce::String ((juce::int64) contentFile.getSize())
           << "|m" << mode;
         if (mode == modeKey) k << "|k" << keyTonic << (keyMinor ? "m" : "M") << "|i" << j.interval << "|nm" << (j.noteMask & 0xFFF);
         else if (mode == modeBeat) k << "|i" << j.interval << "|ch" << juce::String::toHexString ((juce::int64) chordHash);
         else k << "|o" << j.octave;
-        k << "|fe" << juce::roundToInt (feeling * 100.0f) << "|s" << s;
+        k << "|fe" << juce::roundToInt (feeling * 100.0f) << "|s" << s << "|vk" << km::harmony::voiceKind (j.name.toLowerCase().toStdString()) << "|gv2";
         j.hash = (uint64_t) k.hashCode64();
         if (j.hash == 0) j.hash = 1;
     }
@@ -55,10 +55,10 @@ static juce::File cacheDir()
     std::call_once (once, [d]
     {
         auto marker = d.getChildFile ("version.txt");
-        if (marker.loadFileAsString().trim() != "8")
+        if (marker.loadFileAsString().trim() != "9")
         {
             for (auto& f : d.findChildFiles (juce::File::findFiles, false, "*.kmh")) f.deleteFile();
-            d.createDirectory(); marker.replaceWithText ("8");
+            d.createDirectory(); marker.replaceWithText ("9");
         }
     });
     return d;
