@@ -55,8 +55,8 @@ namespace choices
     inline const juce::StringArray octMode { "MONO", "WIDE" };
     inline const juce::StringArray hOctave { "-1", "0", "+1" };
     inline const juce::StringArray hModes { "TONART", "CHORD DETECTOR", "MIDI" };
-    inline const juce::StringArray compTypes { "VELVET", "PUSH", "OPTO", "FUSION" };
-    inline constexpr int compEngine[4] = { 2, 0, 1, 3 };   // Auswahl -> Kompressor-Typ in der Kette
+    inline const juce::StringArray compTypes { "VELVET", "PUSH", "OPTO" };
+    inline constexpr int compEngine[3] = { 2, 0, 1 };   // Auswahl -> Kompressor-Typ in der Kette
     inline const juce::StringArray hxDivs { "1/2", "1/4.", "1/4", "1/4T", "1/8.", "1/8", "1/8T", "1/16" };
     inline const juce::StringArray hxModes { "RANDOM", "FEST" };
     inline const juce::StringArray hxRoles { "TERZ +", "TERZ -", "QUINTE +", "QUINTE -", "OKTAVE +", "OKTAVE -", "GRUNDTON" };

@@ -10,7 +10,6 @@
 #include "KMDynamics.h"
 #include "KMCompModes.h"
 #include "KMVelvet.h"
-#include "KMFusion.h"
 #include "KMHarmonicFx.h"
 #include "KMColor.h"
 #include "KMCreative.h"
@@ -25,7 +24,7 @@ struct ChainParams
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
     float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, depop = 0.0f, breath = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
     bool chainOn = true;
-    int   compType = 0;   // 0 = PUSH, 1 = OPTO, 2 = VELVET, 3 = FUSION (Auswahl-Reihenfolge im Plugin: VELVET, PUSH, OPTO, FUSION)
+    int   compType = 0;   // 0 = PUSH, 1 = OPTO, 2 = VELVET (Auswahl-Reihenfolge im Plugin: VELVET, PUSH, OPTO)
     int   satType = 0;  float satAmt = 0.0f;
     int   lofiType = 0; float lofiAmt = 0.7f;   // lofiType: 0 = PHONE ... 4 = COMMS
     float width = 0.0f;
@@ -51,11 +50,10 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        rider.prepare (fs); dePop.prepare (fs); breath.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs); opto.prepare (fs); velvet.prepare (fs); fusion.prepare (fs);
+        rider.prepare (fs); dePop.prepare (fs); breath.prepare (fs); deEss.prepare (fs); popDeEss.prepare (fs); deHarsh.prepare (fs); deReverb.prepare (fs); comp.prepare (fs); opto.prepare (fs); velvet.prepare (fs);
         for (auto& d : altDelay) d.prepare (compLatency() + 8);
         for (auto& d : pushDelay) d.prepare (compLatency() + 8);
         for (auto& d : velDelay) d.prepare (compLatency() + 8);
-        for (auto& d : fusDelay) d.prepare (compLatency() + 8);
         tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs);
         for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
         for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
@@ -66,15 +64,13 @@ public:
     }
     void reset()
     {
-        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); fusion.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); for (auto& d : fusDelay) d.reset(); tone.reset();
+        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); tone.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
     }
     int cleanLatency() const { return rider.latencySamples() + dePop.latencySamples(); }
-    int compLatency() const { return std::max ({ comp.latencySamples(), velvet.latencySamples(), fusion.latencySamples() }); }
-    // FUSION (Mix-Aware): Pegel des Sidechain-Signals pro Block
-    void setMixLevel (double db, bool present, int n) { fusion.setMixLevel (db, present, n); }
+    int compLatency() const { return std::max (comp.latencySamples(), velvet.latencySamples()); }
     int latencySamples() const { return compLatency() + cleanLatency(); }
     void setParams (const ChainParams& p) { target = p; }
 
@@ -82,7 +78,7 @@ public:
     {
         numCh = std::min (numCh, 2);
         const auto& p = target;
-        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; for (int t = 0; t < 4; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
+        if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; for (int t = 0; t < 3; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
         tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
 
         double inPk = 0;
@@ -119,8 +115,7 @@ public:
             // --- MAIN
             // Kompressor-Typ: alle laufen mit (warm), Umschalten blendet weich über; gleiche Latenz wie PUSH
             if (p.compType == 2 && typeW[2] <= 0.0) { velvet.prepare (fs); for (auto& d : velDelay) d.reset(); }   // VELVET frisch starten
-            if (p.compType == 3 && typeW[3] <= 0.0) { fusion.prepare (fs); for (auto& d : fusDelay) d.reset(); }  // FUSION frisch starten
-            for (int t = 0; t < 4; ++t) typeW[t] = std::clamp (typeW[t] + (p.compType == t ? fadeStep : -fadeStep), 0.0, 1.0);
+            for (int t = 0; t < 3; ++t) typeW[t] = std::clamp (typeW[t] + (p.compType == t ? fadeStep : -fadeStep), 0.0, 1.0);
             {
                 const int cl = compLatency();
                 double pl = l, pr = r, ol = l, orr = r, vl = l, vr = r;
@@ -139,15 +134,6 @@ public:
                     velDelay[0].push (vl); velDelay[1].push (vr);
                     outL += typeW[2] * velDelay[0].readInt (cl - velvet.latencySamples());
                     outR += typeW[2] * velDelay[1].readInt (cl - velvet.latencySamples());
-                }
-                if (typeW[3] > 0.0)
-                {
-                    double fl = l, fr = numCh < 2 ? l : r;
-                    fusion.setAmount (push);
-                    fusion.process (fl, fr);
-                    fusDelay[0].push (fl); fusDelay[1].push (fr);
-                    outL += typeW[3] * fusDelay[0].readInt (cl - fusion.latencySamples());
-                    outR += typeW[3] * fusDelay[1].readInt (cl - fusion.latencySamples());
                 }
                 l = outL; r = outR;
             }
@@ -181,8 +167,7 @@ public:
             if (numCh > 1) ch[1][i] = (float) r;
         }
 
-        if (p.compType == 3)      { const double fg = fusion.lastGain(); m.grDownDb = (float) fusion.reductionDb(); m.upDb = (float) std::max (0.0, fg); m.netDb = (float) fg; }
-        else if (p.compType == 2) { const double vg = velvet.lastGain(); m.grDownDb = (float) std::max (0.0, -vg); m.upDb = (float) std::max (0.0, vg); m.netDb = (float) vg; }
+        if (p.compType == 2)      { const double vg = velvet.lastGain(); m.grDownDb = (float) std::max (0.0, -vg); m.upDb = (float) std::max (0.0, vg); m.netDb = (float) vg; }
         else if (p.compType == 1) { m.grDownDb = (float) opto.reductionDb();  m.upDb = 0.0f; m.netDb = (float) opto.gainDb(); }
         else { m.grDownDb = (float) comp.downDb(); m.upDb = (float) comp.upDb(); m.netDb = (float) comp.netDb(); }
         m.riderDb = (float) rider.currentDb(); m.deessDb = (float) deEss.reductionDb(); m.popDb = (float) dePop.plosiveDb(); m.clickAct = (float) dePop.clickActivity();
@@ -197,9 +182,9 @@ private:
     double fs = 48000, smoothC = 0.001, fadeStep = 0.001, push = 0.5, gainDb = 0, mix = 1, cleanK = 1, colorK = 1, chainK = 1;
     bool snap = true;
     ChainParams target;
-    InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp; comp::Opto opto; Velvet velvet; Fusion fusion;
-    std::array<DelayLine, 2> pushDelay, velDelay, fusDelay;
-    std::array<DelayLine, 2> altDelay; double typeW[4] = { 1.0, 0.0, 0.0, 0.0 };
+    InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp; comp::Opto opto; Velvet velvet;
+    std::array<DelayLine, 2> pushDelay, velDelay;
+    std::array<DelayLine, 2> altDelay; double typeW[3] = { 1.0, 0.0, 0.0 };
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;
 };

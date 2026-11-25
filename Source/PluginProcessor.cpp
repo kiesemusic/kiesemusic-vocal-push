@@ -19,7 +19,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
 {
     apvts.state.setProperty ("darkMode", true, nullptr);
     apvts.state.setProperty ("slotRow", 7, nullptr);   // 7 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
-    apvts.state.setProperty ("compOrder", 2, nullptr); // Kompressor-Reihenfolge VELVET, PUSH, OPTO, FUSION
+    apvts.state.setProperty ("compOrder", 2, nullptr); // Kompressor-Reihenfolge VELVET, PUSH, OPTO
    #if KM_HAS_BURPS
     burpBank.parse (BinaryData::burps_bin, (size_t) BinaryData::burps_binSize);
    #endif
@@ -411,7 +411,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     blockPpq = ppq + buffer.getNumSamples() * bpm / 60.0 / baseRate;   // für Hosts ohne Position
 
     km::ChainParams p;
-    p.push = get (pid::push) / 100.0f; p.compType = choices::compEngine[jlimit (0, 3, (int) get (pid::compType))];   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
+    p.push = get (pid::push) / 100.0f; p.compType = choices::compEngine[jlimit (0, 2, (int) get (pid::compType))];   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
     p.body = get (pid::body) / 100.0f; p.outputDb = get (pid::output);   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
     p.cleanOn = get (pid::cleanOn) > 0.5f; p.colorOn = get (pid::colorOn) > 0.5f; p.spaceOn = get (pid::spaceOn) > 0.5f;
     p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
@@ -445,14 +445,6 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.bpm = bpm;
     core.setParams (p);
     post.setParams (p);
-    {   // FUSION (Mix-Aware): wie laut/dicht ist der Song gerade (Sidechain)?
-        double e = 0; const int n = scBuf.getNumSamples();
-        for (int c = 0; c < scBuf.getNumChannels(); ++c) { auto* d = scBuf.getReadPointer (c); for (int i = 0; i < n; ++i) e += (double) d[i] * d[i]; }
-        const double db = 10.0 * std::log10 (e / std::max (1, n * std::max (1, scBuf.getNumChannels())) + 1e-12);
-        const bool present = hasSc && n > 0 && db > -70.0;
-        core.setMixLevel (db, present, 2 * std::max (1, n));   // Kette läuft 2-fach überabgetastet
-        harmonyCore.setMixLevel (db, present, std::max (1, n));
-    }
 
     // NICHT DRÜCKEN: Rülpser vor der gesamten Effektkette einstreuen
     {
@@ -1129,7 +1121,7 @@ void KMVocalPushProcessor::migrateState (const XmlElement& xml)
     if (xml.getChildByAttribute ("id", pid::creative[0] + "On") == nullptr)
         for (int i = 0; i < km::cfCount; ++i) setP (pid::creative[i] + "On", get (pid::creative[i]) > 0.0f ? 1.0f : 0.0f);
     // früher 5 Stimmen pro Reihe, jetzt 6: Männer-Plätze 5..9 rücken auf 6..10 (Einstellungen bleiben erhalten)
-    // früher Reihenfolge PUSH, OPTO, VELVET – jetzt VELVET, PUSH, OPTO, FUSION
+    // früher Reihenfolge PUSH, OPTO, VELVET – jetzt VELVET, PUSH, OPTO
     if ((int) apvts.state.getProperty ("compOrder", 1) != 2)
     {
         if (xml.getChildByAttribute ("id", pid::compType) != nullptr)

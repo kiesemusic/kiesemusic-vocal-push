@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v18.1 (FUSION)", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v18.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -591,9 +591,8 @@ void ChainPage::renderStatic (Graphics& g)
     drawSubBox (g, boxDbl.toFloat(), tr ("DOUBLER", "VERDOPPLER"));
 
     g.setColour (th().dim); g.setFont (font (9.0f, false));
-    const int ct = choices::compEngine[jlimit (0, 3, (int) param (proc, pid::compType))];
-    g.drawText (ct == 3 ? tr ("DENSE  ·  DETAILED  ·  ALIVE", "DICHT  ·  DETAILREICH  ·  LEBENDIG")
-              : ct == 2 ? tr ("SILKY  ·  PRESENT  ·  NOBLE", "SEIDIG  ·  PRÄSENT  ·  EDEL") : ct == 1 ? tr ("SOFT  ·  SMOOTH  ·  MUSICAL", "WEICH  ·  GLATT  ·  MUSIKALISCH") : tr ("LOUD  ·  DENSE  ·  UPFRONT", "LAUT  ·  DICHT  ·  NACH VORNE"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
+    const int ct = choices::compEngine[jlimit (0, 2, (int) param (proc, pid::compType))];
+    g.drawText (ct == 2 ? tr ("SILKY  ·  PRESENT  ·  NOBLE", "SEIDIG  ·  PRÄSENT  ·  EDEL") : ct == 1 ? tr ("SOFT  ·  SMOOTH  ·  MUSICAL", "WEICH  ·  GLATT  ·  MUSIKALISCH") : tr ("LOUD  ·  DENSE  ·  UPFRONT", "LAUT  ·  DICHT  ·  NACH VORNE"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
 }
 
 void ChainPage::paint (Graphics& g)
@@ -694,8 +693,8 @@ void ChainPage::tick (float)
     if (const int ct = (int) param (proc, pid::compType); ct != shownComp)
     {
         shownComp = ct; cache.invalidate(); repaint();
-        const int et = choices::compEngine[jlimit (0, 3, ct)];
-        compSel.setTooltip (et == 3 ? tr ("FUSION:  dense · detailed · alive", "FUSION:  dicht · detailreich · lebendig") : et == 2 ? tr ("VELVET:  silky · present · noble", "SAMT:  seidig · präsent · edel")
+        const int et = choices::compEngine[jlimit (0, 2, ct)];
+        compSel.setTooltip (et == 2 ? tr ("VELVET:  silky · present · noble", "SAMT:  seidig · präsent · edel")
                           : et == 1 ? tr ("OPTO:  soft · smooth · musical", "OPTO:  weich · glatt · musikalisch")
                                     : tr ("PUSH:  loud · dense · upfront", "DRUCK:  laut · dicht · nach vorne"));
     }
