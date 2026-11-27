@@ -98,7 +98,8 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
 
     // HARMONY ENGINE
     bl (pid::harmonyOn, "Harmony On", false);
-    bl (pid::hfxOn, "Harmonic FX On", true);   // HARMONIE-FX komplett an/aus (aus = normales Echo/Hall der Kette wieder aktiv)   // startet aus: Plugin lädt schneller, KI-Stimmen erst bei Bedarf
+    bl (pid::hfxOn, "Harmonic FX On", true);
+    bl (pid::hxMuteLead, "Harmonic FX Mute Lead", false);   // nur den Effekt hören   // HARMONIE-FX komplett an/aus (aus = normales Echo/Hall der Kette wieder aktiv)   // startet aus: Plugin lädt schneller, KI-Stimmen erst bei Bedarf
     bl (pid::hLeadMute, "Lead Mute", false);
     ch (pid::hMode, "Harmony Mode", choices::hModes, 1);   // Standard: CHORD DETECTOR
     ch (pid::hKeyNote, "Harmony Key Note", choices::hKeyNotes, 2);
@@ -633,6 +634,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hr.future = false; hr.algo = choices::hxRevAlgo[jlimit (0, 2, (int) get (pid::hxRevType))]; hr.tailGlide = true;
         hr.eqLoF = get (pid::hxEqLoF); hr.eqLoG = get (pid::hxEqLoG); hr.eqMiF = get (pid::hxEqMiF); hr.eqMiG = get (pid::hxEqMiG); hr.eqHiF = get (pid::hxEqHiF); hr.eqHiG = get (pid::hxEqHiG); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
         post.setHarmonicFx (hc, hd, hr);
+        post.setFxOnly (get (pid::hxMuteLead) > 0.5f && get (pid::hfxOn) > 0.5f);
     }
     {
         const float* scMono = nullptr;

@@ -408,6 +408,7 @@ private:
     kmui::Toggle dlyOrbit, revOrbit;
     FreqRange dlyFilter; EqNodes revEq;
     kmui::MiniSlider dlyMix, dlyFb, dlyDuck, dlyOrbitRate, revMix, revSize, revGlide, revDuck, revOrbitRate;
+    juce::TextButton fxMuteBtn; juce::AudioProcessorValueTreeState::ButtonAttachment fxMuteAtt;
     km::hfx::Meters m;
     std::shared_ptr<const kmchord::Timeline> tl;
     static constexpr int kHist = 300;

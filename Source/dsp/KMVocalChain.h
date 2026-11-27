@@ -217,6 +217,7 @@ public:
     // HARMONIC FX (ARA EXTENDED): ersetzt Delay bzw. Hall durch die Harmonie-Versionen
     void setHarmonicFx (const hfx::Context& c, const hfx::DelayParams& d, const hfx::ReverbParams& r) { hfxAny = d.on || r.on; hfxOn = hfxAny || hfxTail > 0; hfx.setBlock (c, d, r); }
     const hfx::Meters& harmonicMeters() const { return hfx.meters(); }
+    void setFxOnly (bool b) { fxOnly = b; }
 
     // hL/hR (optional): Harmonien, werden nach Creative (gleich verzögert) dazugemischt – vor Delay und Hall
     // muteLead: Leadstimme hier stumm (nur der Chor geht in Delay/Hall weiter)
@@ -232,9 +233,9 @@ public:
         {
             double l = ch[0][i], r = numCh > 1 ? ch[1][i] : l;
             creative.process (l, r, numCh);
+            const double leadMono = numCh > 1 ? 0.5 * (l + r) : l;     // nur die Hauptstimme für HARMONIC FX (auch wenn sie stumm ist)
             leadGain += 0.0015 * ((muteLead ? 0.0 : 1.0) - leadGain);
             l *= leadGain; r *= leadGain;
-            const double leadMono = numCh > 1 ? 0.5 * (l + r) : l;     // nur die Hauptstimme für HARMONIC FX
             harmDelay[0].push (hL ? hL[i] : 0.0f); harmDelay[1].push (hR ? hR[i] : 0.0f);
             if (hL != nullptr || hasHarm)
             {
@@ -248,6 +249,8 @@ public:
             revFade = std::clamp (revFade + ((p.revOn && p.spaceOn && p.chainOn) ? fadeStep : -fadeStep), 0.0, 1.0);
             if (dlyFade > 0.0) delay.process (l, r, numCh, oL, oR, p.bpm, p.dlyDiv, p.dlyFb, p.dlyMix * dlyFade, p.dlyDuck, p.dlyWidth);
             if (revFade > 0.0) reverb.process (l, r, numCh, oL, oR, p.revMix * revFade, p.revDuck);
+            dryGain += 0.0015 * ((fxOnly && hfxOn ? 0.0 : 1.0) - dryGain);   // HARMONIC FX "MUTE LEAD": nur der Effekt
+            oL *= dryGain; oR *= dryGain;
             if (hfxOn && p.spaceOn && p.chainOn) { double hl = 0, hr = 0; hfx.process (leadMono, sc != nullptr ? sc[i] : 0.0, hl, hr); oL += hl; oR += numCh > 1 ? hr : 0.0; if (numCh < 2) oL += hr; }
 
             outG += outC * (dbToGain (p.outputDb) - outG);     // OUTPUT: Summe vor dem Limiter
@@ -274,7 +277,7 @@ private:
     ChainParams target;
     CreativeRack creative;
     TempoDelay delay; FdnReverb reverb; OutputLimiter limiter;
-    hfx::HarmonicFx hfx; bool hfxOn = false, hfxAny = false; int hfxTail = 0;
+    hfx::HarmonicFx hfx; bool hfxOn = false, hfxAny = false, fxOnly = false; int hfxTail = 0; double dryGain = 1.0;
     std::array<DelayLine, 2> harmDelay;
     bool hasHarm = false;
     double leadGain = 1.0;

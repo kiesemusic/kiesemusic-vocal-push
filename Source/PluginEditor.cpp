@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v19.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v19.3", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2770,7 +2770,8 @@ HarmonicFxPage::HarmonicFxPage (KMVocalPushProcessor& p)
       dlyMix (p.apvts, pid::hxDlyMix, tr ("MIX", "ANTEIL")), dlyFb (p.apvts, pid::hxDlyFb, tr ("FEEDBACK", "RÜCKKOPPLUNG")), dlyDuck (p.apvts, pid::hxDlyDuck, tr ("DUCKING", "ABSENKUNG")),
       dlyOrbitRate (p.apvts, pid::hxDlyOrbitRate, tr ("ORBIT SPEED", "KREIS-TEMPO")),
       revMix (p.apvts, pid::hxRevMix, tr ("MIX", "ANTEIL")), revSize (p.apvts, pid::hxRevSize, tr ("SIZE", "GRÖSSE")), revGlide (p.apvts, pid::hxRevGlideDiv, tr ("GLIDE", "GLEITEN")),
-      revDuck (p.apvts, pid::hxRevDuck, tr ("DUCKING", "ABSENKUNG")), revOrbitRate (p.apvts, pid::hxRevOrbitRate, tr ("ORBIT SPEED", "KREIS-TEMPO"))
+      revDuck (p.apvts, pid::hxRevDuck, tr ("DUCKING", "ABSENKUNG")), revOrbitRate (p.apvts, pid::hxRevOrbitRate, tr ("ORBIT SPEED", "KREIS-TEMPO")),
+      fxMuteAtt (p.apvts, pid::hxMuteLead, fxMuteBtn)
 {
     for (auto* c : std::initializer_list<Component*> { &chordScreen, &dlyScreen, &revScreen, &dlyPower, &revPower, &dlyMode, &dlyOct, &revType, &revVoicing,
                                                        &dlyOrbit, &revOrbit, &dlyFilter, &revEq, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate })
@@ -2801,6 +2802,10 @@ HarmonicFxPage::HarmonicFxPage (KMVocalPushProcessor& p)
     for (auto* c : { &dlyRoleL, &dlyRoleR }) c->setTooltip (tr ("Which harmony this side sings (FIXED mode)", "Welche Harmonie diese Seite singt (Modus FEST)"));
     dlyFilter.setTooltip (tr ("Low cut / high cut of the harmonic delay (double-click = default)", "Hochpass / Tiefpass des Harmonie-Echos (Doppelklick = Standard)"));
     revGlide.valueText = [] (double v) { return kmlang::item (choices::hxGlideDivs[jlimit (0, 5, roundToInt (v))]); };
+    fxMuteBtn.setButtonText (tr ("MUTE LEAD", "LEADSTIMME STUMM"));
+    fxMuteBtn.setClickingTogglesState (true);
+    fxMuteBtn.setTooltip (tr ("Mute everything else – you only hear the HARMONIC FX (echo + chord reverb)", "Alles andere stumm – man hört nur die HARMONIE-FX (Echo + Akkord-Hall)"));
+    addAndMakeVisible (fxMuteBtn);
     revType.setTooltip (tr ("CATHEDRAL: big, long hall  ·  VELVET PLATE: full, soft and airy  ·  PAD: a synth pad shaped by your singing",
                             "KATHEDRALE: großer, langer Hall  ·  SAMT-PLATTE: voll, weich und luftig  ·  FLÄCHE: eine Synthie-Fläche, geformt von deinem Gesang"));
 }
@@ -2814,6 +2819,7 @@ void HarmonicFxPage::resized()
     dlyCard = { 16, chordCard.getBottom() + 10, cw, bottom - chordCard.getBottom() - 10 };
     revCard = { dlyCard.getRight() + 16, dlyCard.getY(), cw, dlyCard.getHeight() };
     chordScreen.setBounds (chordCard.reduced (12).withTrimmedTop (24));
+    fxMuteBtn.setBounds (chordCard.getRight() - 12 - 150, chordCard.getY() + 6, 150, 20);
     dlyPower.setBounds (dlyCard.getRight() - 44, dlyCard.getY() + 10, 28, 28);
     revPower.setBounds (revCard.getRight() - 44, revCard.getY() + 10, 28, 28);
     const int screenH = 300;
