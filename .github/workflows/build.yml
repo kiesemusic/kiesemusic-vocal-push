@@ -45,7 +45,14 @@ jobs:
           ls -la build/ort/onnxruntime-pkg/*
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # mit Funktions-Landkarte (.map) und Symbolen (.pdb), damit Absturz-Adressen genau zugeordnet werden können
+            cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=/MAP /DEBUG /OPT:REF /OPT:ICF" "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/MAP /DEBUG /OPT:REF /OPT:ICF"
+          else
+            cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF
+          fi
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
@@ -87,3 +94,23 @@ jobs:
         with:
           name: KieseMusic-Vocal-Push-${{ matrix.name }}
           path: out
+
+      - name: Symbole sammeln (nur zur Fehlersuche, nicht zum Installieren)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p sym
+          find build -name "*.map" -path "*VST3*" -exec cp {} sym/ \;
+          find build -name "*.pdb" -path "*VST3*" -exec cp {} sym/ \; || true
+          python - "out/KieseMusic Vocal Push.vst3/Contents/x86_64-win/KieseMusic Vocal Push.vst3" <<'PY'
+          import struct,sys
+          d=open(sys.argv[1],'rb').read(); pe=struct.unpack_from('<I',d,0x3c)[0]
+          print('PE timestamp: 0x%08x'%struct.unpack_from('<I',d,pe+8)[0])
+          PY
+          ls -la sym
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Debug-Symbole
+          path: sym
