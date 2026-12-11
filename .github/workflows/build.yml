@@ -48,6 +48,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
+            export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"
             # mit Funktions-Landkarte (.map) und Symbolen (.pdb), damit Absturz-Adressen genau zugeordnet werden können
             cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=/MAP /DEBUG /OPT:REF /OPT:ICF" "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/MAP /DEBUG /OPT:REF /OPT:ICF"
           else
