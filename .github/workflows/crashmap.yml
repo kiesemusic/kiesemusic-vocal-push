@@ -1,0 +1,68 @@
+# Nur für die Fehlersuche: baut denselben Stand mit Linker-Map und zeigt die Funktion zu einer Absturz-Adresse.
+name: Crash Map
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit
+        required: true
+      offset:
+        description: Fehleroffset (hex)
+        required: true
+
+jobs:
+  map:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref }}
+      - name: ONNX Runtime laden
+        shell: bash
+        run: |
+          V=1.20.1
+          mkdir -p build/ortpkg build/ort/onnxruntime-pkg/include build/ort/onnxruntime-pkg/lib
+          curl -fL --retry 3 -o build/ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$V"
+          cd build/ortpkg && cmake -E tar xf ../ort.nupkg && cd ../..
+          cp build/ortpkg/build/native/include/*.h build/ort/onnxruntime-pkg/include/
+          cp build/ortpkg/runtimes/win-x64/native/onnxruntime.dll build/ort/onnxruntime-pkg/lib/
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DKM_COPY_AFTER_BUILD=OFF "-DCMAKE_MODULE_LINKER_FLAGS=/MAP" "-DCMAKE_SHARED_LINKER_FLAGS=/MAP"
+      - name: Build
+        run: cmake --build build --config Release --parallel 4 --target KMVocalPush_VST3
+      - name: Adresse auflösen
+        shell: bash
+        run: |
+          F=$(find build -name "KieseMusic Vocal Push.vst3" -type f | head -1)
+          echo "Binary: $F"
+          python - "$F" <<'PY'
+          import struct,sys
+          d=open(sys.argv[1],'rb').read(); pe=struct.unpack_from('<I',d,0x3c)[0]
+          print('PE timestamp: 0x%08x  size %d'%(struct.unpack_from('<I',d,pe+8)[0],len(d)))
+          PY
+          M=$(find build -name "*.map" | grep -i "vocal push" | head -1); [ -z "$M" ] && M=$(find build -name "*.map" | head -5)
+          echo "Maps: $(find build -name '*.map')"
+          python - "$M" "${{ github.event.inputs.offset }}" <<'PY'
+          import sys,re
+          path,off=sys.argv[1],int(sys.argv[2],16)
+          lines=open(path,errors='ignore').read().splitlines()
+          base=None; syms=[]
+          for l in lines:
+              m=re.match(r'\s*Preferred load address is ([0-9a-fA-F]+)',l)
+              if m: base=int(m.group(1),16)
+              m=re.match(r'\s*[0-9a-fA-F]{4}:[0-9a-fA-F]{8}\s+(\S+)\s+([0-9a-fA-F]{16})\s',l)
+              if m: syms.append((int(m.group(2),16),m.group(1)))
+          syms.sort(); tgt=base+off; prev=None
+          for i,(a,n) in enumerate(syms):
+              if a>tgt: break
+              prev=(a,n,i)
+          a,n,i=prev
+          print('Ziel 0x%x -> %s + 0x%x'%(off,n,tgt-a))
+          for a2,n2 in syms[max(0,i-3):i+4]: print('  0x%x %s'%(a2-base,n2))
+          PY
+          cp "$M" crash.map
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crash-map
+          path: crash.map
