@@ -71,6 +71,7 @@ public:
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
     }
+    InputRider& inputRider() { return rider; }
     int cleanLatency() const { return rider.latencySamples() + dePop.latencySamples(); }
     int compLatency() const { return std::max (comp.latencySamples(), velvet.latencySamples()); }
     int latencySamples() const { return compLatency() + cleanLatency(); }

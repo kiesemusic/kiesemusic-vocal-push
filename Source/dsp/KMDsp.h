@@ -5,6 +5,9 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#include <string>
+#include <atomic>
+#include <new>
 
 namespace km
 {
@@ -120,6 +123,9 @@ public:
         pos = 0;
     }
     void reset() { std::fill (buf.begin(), buf.end(), 0.0f); pos = 0; }
+    // Verwaltungsdaten stimmig? (falsch nur, wenn der Speicher von außen überschrieben wurde)
+    bool ok() const { return ! buf.empty() && (size_t) size == buf.size() && mask == size - 1 && pos >= 0 && pos <= mask; }
+    std::string diag() const { return "size " + std::to_string (size) + " mask " + std::to_string (mask) + " pos " + std::to_string (pos) + " buf " + std::to_string (buf.size()); }
 
     // Ohne prepare() ist der Puffer leer: dann nichts tun statt ungültigen Speicher anzufassen
     inline void push (double x) { if (buf.empty()) return; buf[(size_t) pos] = (float) x; pos = (pos + 1) & mask; }

@@ -33,6 +33,7 @@ public:
     inline void process (double& l, double& r, int numCh, double lift, double tame)
     {
         if (! ready) return;   // nicht vorbereitet (prepare() fehlt noch): Signal unverändert durchreichen
+        if (! delay[0].ok() || ! delay[1].ok()) heal();   // Speicher beschädigt: neu anlegen statt abzustürzen
         const double m = numCh > 1 ? 0.5 * (l + r) : l;
         pwFast += fastC * (m * m - pwFast);
         const double lvl = gainToDb (std::sqrt (pwFast));
@@ -53,8 +54,19 @@ public:
         if (numCh > 1) { delay[1].push (r); r = delay[1].readInt (look) * g; }
     }
     double currentDb() const { return gDb; }
+    // Diagnose: wurde der Speicher dieses Bausteins beschädigt? (wird einmal protokolliert)
+    std::atomic<bool> damaged { false }; std::string damageInfo;
 
 private:
+    void heal()
+    {
+        if (! damaged.load()) damageInfo = "fs " + std::to_string (fs) + " look " + std::to_string (look) + " | L " + delay[0].diag() + " | R " + delay[1].diag();
+        // alte (evtl. kaputte) Puffer nicht freigeben, nur ersetzen – das Freigeben könnte selbst abstürzen
+        for (auto& d : delay) new (&d) DelayLine();
+        new (&minFilter) SlidingMin();
+        prepare (fs);
+        damaged = true;
+    }
     double fs = 48000, fastC = 0, slowC = 0, attC = 0, relC = 0, pwFast = 1.0e-6, pwSlow = 1.0e-6, gDb = 0;
     int look = 0;
     bool ready = false;

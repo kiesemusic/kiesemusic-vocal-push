@@ -535,6 +535,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         const int numCh = (int) up.getNumChannels();
         float* chans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
         core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
+        if (core.inputRider().damaged.exchange (false))
+            harmonyLog ("Diagnose: Speicher der LEAD-Kette (Input Rider) war beschädigt und wurde neu angelegt – " + String (core.inputRider().damageInfo));
         oversampler->processSamplesDown (block);
     }
     else if (! warnedNotReady.exchange (true))
@@ -577,6 +579,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             harmonyCore.setParams (hpar);
             float* hc[2] = { harmonyCoreBuf.getWritePointer (0), harmonyCoreBuf.getWritePointer (1) };
             if (dspReady.load()) harmonyCore.process (hc, 2, nS, harmonyMeters);
+            if (harmonyCore.inputRider().damaged.exchange (false))
+                harmonyLog ("Diagnose: Speicher der HARMONIE-Kette (Input Rider) war beschädigt und wurde neu angelegt – " + String (harmonyCore.inputRider().damageInfo));
             else harmonyCoreBuf.clear();
             const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
             const int leadLat = roundToInt (os + core.latencySamples() / 2.0);
