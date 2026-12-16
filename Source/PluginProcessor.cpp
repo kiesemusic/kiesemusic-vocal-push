@@ -110,9 +110,6 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::hHumanize, "Harmony Humanize", 0, 100, 30, pct);
     fl (pid::hReverbPlus, "Harmony Reverb+", 0, 100, 0, pct);
     fl (pid::hComp, "Harmony Compression", 0, 100, 30, pct);
-    bl (pid::hGangL, "Gangshouts Low", false);
-    bl (pid::hGangM, "Gangshouts Mid", true);
-    bl (pid::hGangH, "Gangshouts High", false);
     for (int i = 0; i < km::harmony::kVisible; ++i)
     {
         const String n = "Voice " + String (i + 1) + " ";
@@ -142,6 +139,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     bl (pid::limiter, "Output Limiter", true);
     fl (pid::output,  "Output", -24, 6, 0, db);
     // CLEAN UP
+    bl (pid::mainOn, "Main On", true);                 // aus = keine Kompression aus dem Plugin
     bl (pid::cleanOn, "Clean Up On", true);
     fl (pid::lift,    "Lift Quiet Syllables", 0, 100, 0, pct);
     fl (pid::tame,    "Tame Loud Syllables",  0, 100, 0, pct);
@@ -439,6 +437,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.depop = get (pid::depop) / 100.0f; p.breath = get (pid::breath) / 100.0f;
     p.harshLo = get (pid::harshLo); p.harshHi = get (pid::harshHi);
     p.chainOn = get (pid::chainOn) > 0.5f;
+    p.compOn = get (pid::mainOn) > 0.5f;              // MAIN aus: Kompressor überbrücken (gleiche Laufzeit)
     p.satType = choices::satTypeToDsp ((int) get (pid::satType)); p.satAmt = get (pid::satAmt) / 100.0f;
     p.lofiType = (int) get (pid::lofiType); p.lofiAmt = get (pid::lofiAmt) / 100.0f; p.width = get (pid::width) / 100.0f;
     p.dlyOn = get (pid::dlyOn) > 0.5f; p.dlyType = (int) get (pid::dlyType); p.dlyDiv = (int) get (pid::dlyDiv);
@@ -1073,20 +1072,10 @@ void KMVocalPushProcessor::scanHarmonyFolder()
         byName[n.toLowerCase()] = f;
         (isFemaleVoiceName (n) ? fem : mal).add (n);
     }
-    // GANGSHOUTS: Low / Mid / High sind EINE Kachel (Hauptplatz = Low, Mid und High auf verdeckten Plätzen)
-    File gangF[3]; String gangTile;
+    // Gangshout-Modelle (aus einem früheren Test) werden ignoriert
     for (auto* grp : { &fem, &mal })
         for (int i = grp->size(); --i >= 0;)
-        {
-            const String k = voiceKey ((*grp)[i]);
-            if (! k.contains ("gangshout")) continue;
-            const int which = k.contains ("low") ? 0 : k.contains ("high") ? 2 : 1;
-            if (! gangF[which].existsAsFile()) gangF[which] = byName[(*grp)[i].toLowerCase()];
-            if (gangTile.isEmpty()) gangTile = isFemaleVoiceName ((*grp)[i]) ? "female Gangshouts" : "male Gangshouts";
-            byName.erase ((*grp)[i].toLowerCase()); grp->remove (i);
-        }
-    if (gangTile.isNotEmpty()) { byName[gangTile.toLowerCase()] = gangF[0]; (isFemaleVoiceName (gangTile) ? fem : mal).add (gangTile); }
-    gangAvail = (gangF[0].existsAsFile() ? 1u : 0u) | (gangF[1].existsAsFile() ? 2u : 0u) | (gangF[2].existsAsFile() ? 4u : 0u);
+            if (voiceKey ((*grp)[i]).contains ("gangshout")) { byName.erase ((*grp)[i].toLowerCase()); grp->remove (i); }
     // POP CHOIR: Chor-Aufnahme (FLAC/WAV mit "Pop Choir" im Namen) im Stimmen-Ordner
     File choirF;
     if (dir.isDirectory())
@@ -1141,24 +1130,14 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     place (split (fem, false), 0, kSpecialFrom); place (split (fem, true), kSpecialFrom, half);
     place (split (mal, false), half, half + kSpecialFrom); place (split (mal, true), half + kSpecialFrom, kVis);
     place (fem, 0, half); place (mal, half, kVis);     // falls eine Gruppe mehr Stimmen hat als Plätze
-    const int gs = gangTile.isNotEmpty() ? all.indexOf (gangTile) : -1;
     const int cs = choirF.existsAsFile() ? all.indexOf (choirName) : -1;
-    if (gs >= 0)
-    {   // verdeckte Plätze für Mid / High
-        if (gangF[1].existsAsFile()) all.set (km::harmony::kGangMid, gangTile + " Mid");
-        if (gangF[2].existsAsFile()) all.set (km::harmony::kGangHigh, gangTile + " High");
-    }
     uint32_t fm = 0;
     for (int i = 0; i < kVis; ++i)
         if (all[i].isNotEmpty()) { filesBySlot[(size_t) i] = byName[all[i].toLowerCase()]; if (isFemaleVoiceName (all[i])) fm |= 1u << i; }
-    if (gs >= 0) { filesBySlot[(size_t) km::harmony::kGangMid] = gangF[1]; filesBySlot[(size_t) km::harmony::kGangHigh] = gangF[2]; }
     if (cs >= 0) filesBySlot[(size_t) cs] = File();          // keine KI-Stimme: spielt der POP CHOIR
     for (int i = 0; i < km::harmony::kSlots; ++i)
-    {
-        const bool gang = gs >= 0 && (i == gs || i >= kVis);
-        slotKindA[(size_t) i] = gang ? km::harmony::vkGang : km::harmony::voiceKind (all[i].toLowerCase().toStdString());
-    }
-    gangSlotA = gs; choirSlotA = cs;
+        slotKindA[(size_t) i] = km::harmony::voiceKind (all[i].toLowerCase().toStdString());
+    choirSlotA = cs;
     if (choirF.existsAsFile() && choirF != choirBankFile) loadChoirBank (choirF);
     femaleMask = fm;
     for (int i = 0; i < km::harmony::kSlots; ++i)
@@ -1175,21 +1154,15 @@ void KMVocalPushProcessor::scanHarmonyFolder()
     harmonyErrFromScan = ! dir.isDirectory() || (fem.isEmpty() && mal.isEmpty()) || ! cv.existsAsFile();
 }
 
-// Ein/Aus und Panorama einer Engine-Stimme (verdeckte GANGSHOUTS-Stimmen folgen der Kachel und ihren Low/Mid/High-Knöpfen)
+// Ein/Aus und Panorama einer Engine-Stimme
 bool KMVocalPushProcessor::slotOnParam (int i)
 {
-    const int gs = gangSlotA.load(), cs = choirSlotA.load();
-    if (i == cs) return false;
-    if (i >= km::harmony::kVisible) return gs >= 0 && get (pid::hOn (gs)) > 0.5f && get (i == km::harmony::kGangMid ? pid::hGangM : pid::hGangH) > 0.5f;
-    if (i == gs) return get (pid::hOn (i)) > 0.5f && get (pid::hGangL) > 0.5f;
+    if (i == choirSlotA.load() || i < 0 || i >= km::harmony::kVisible) return false;
     return get (pid::hOn (i)) > 0.5f;
 }
 float KMVocalPushProcessor::slotPanParam (int i)
 {
-    const float p = get (pid::hPan (paramSlot (i)));
-    if (i == km::harmony::kGangMid) return jlimit (-100.0f, 100.0f, p - 35.0f);      // die Gang steht etwas verteilt
-    if (i == km::harmony::kGangHigh) return jlimit (-100.0f, 100.0f, p + 35.0f);
-    return p;
+    return get (pid::hPan (paramSlot (i)));
 }
 // POP CHOIR-Samples im Hintergrund laden: ein Ton pro Halbton (F2..C5)
 void KMVocalPushProcessor::loadChoirBank (const File& f)

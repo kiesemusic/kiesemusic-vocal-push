@@ -20,7 +20,7 @@ namespace pid
         satType = "satType", satAmt = "satAmt", lofiType = "lofiType", lofiAmt = "lofiAmt", width = "width",
         dlyOn = "dlyOn", dlyType = "dlyType", dlyDiv = "dlyDiv", dlyFb = "dlyFb", dlyMix = "dlyMix", dlyDuck = "dlyDuck", dlyWidth = "dlyWidth",
         revOn = "revOn", revType = "revType", revSize = "revSize", revMix = "revMix", revDuck = "revDuck",
-        cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn", satOn = "satOn", lofiOn = "lofiOn", dblOn = "dblOn",
+        mainOn = "mainOn", cleanOn = "cleanOn", colorOn = "colorOn", spaceOn = "spaceOn", satOn = "satOn", lofiOn = "lofiOn", dblOn = "dblOn",
         cOctave = "cOctave", cDouble = "cDouble", cChoir = "cChoir", cStadium = "cStadium", cMonster = "cMonster",
         cVinyl = "cVinyl", cGate = "cGate", cGlide = "cGlide", cRevDelay = "cRevDelay",
         cRevDiv = "cRevDiv", cGateDiv = "cGateDiv",
@@ -31,7 +31,7 @@ namespace pid
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
         burpOn = "dontPush", burpAmt = "dontPushAmount",
-        harmonyOn = "harmonyOn", hfxOn = "hfxOn", hGangL = "hGangL", hxMuteLead = "hxMuteLead", hGangM = "hGangM", hGangH = "hGangH", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
+        harmonyOn = "harmonyOn", hfxOn = "hfxOn", hxMuteLead = "hxMuteLead", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
@@ -199,9 +199,7 @@ public:
     static juce::String voiceKey (const juce::String& fileName);
     bool slotIsFemale (int i) const { return ((femaleMask.load() >> i) & 1u) != 0; }
     int slotKind (int i) const { return i >= 0 && i < km::harmony::kSlots ? slotKindA[(size_t) i].load() : 0; }
-    int gangSlot() const { return gangSlotA.load(); }                    // Platz der GANGSHOUTS-Kachel (-1 = keine)
     int choirSlot() const { return choirSlotA.load(); }                  // Platz des POP CHOIR (-1 = keiner)
-    bool gangAvailable (int k) const { return ((gangAvail.load() >> k) & 1u) != 0; }   // 0 Low, 1 Mid, 2 High
     bool choirLoaded() const { return std::atomic_load (&choirBank) != nullptr; }              // Name pro Slot ("" = frei)
     juce::String harmonyError() const { const juce::ScopedLock sl (harmonyLock); return harmonyErr; }
 
@@ -280,10 +278,9 @@ private:
     std::vector<juce::File> slotFiles;
     juce::File contentFile;
     std::atomic<uint32_t> slotMask { 0 }, femaleMask { 0 };
-    std::atomic<int> gangSlotA { -1 }, choirSlotA { -1 }; std::atomic<uint32_t> gangAvail { 0 };
+    std::atomic<int> choirSlotA { -1 };
     std::array<std::atomic<int>, km::harmony::kSlots> slotKindA {};
-    // Parameter einer (auch verdeckten) Stimme: verdeckte GANGSHOUTS-Stimmen folgen der Kachel
-    int paramSlot (int i) const { return i < km::harmony::kVisible ? i : juce::jmax (0, gangSlotA.load()); }
+    int paramSlot (int i) const { return juce::jlimit (0, km::harmony::kVisible - 1, i); }
     bool slotOnParam (int i);
     float slotPanParam (int i);
     // POP CHOIR: Samples (im Hintergrund geladen) und Klangerzeuger

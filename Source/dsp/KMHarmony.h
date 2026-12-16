@@ -39,14 +39,12 @@ struct VoiceModel
 namespace harmony
 {
     constexpr int kVisible = 16;    // sichtbare Plätze: 2 Reihen à 8 (oben Frauen, unten Männer): je 4 normale + 4 Sonderstimmen
-    constexpr int kSlots = 18;      // intern: + 2 verdeckte Plätze für die weiteren GANGSHOUTS-Stimmen (Mid / High)
-    constexpr int kGangMid = 16, kGangHigh = 17;
-    // Art der Stimme (aus dem Namen): normal singend, Flüstern (ohne Tonhöhe), Gangshouts (immer unisono mit der Lead)
-    enum VoiceKind { vkSing = 0, vkWhisper, vkGang };
+    constexpr int kSlots = kVisible;
+    // Art der Stimme (aus dem Namen): normal singend oder Flüstern (ohne Tonhöhe)
+    enum VoiceKind { vkSing = 0, vkWhisper };
     inline int voiceKind (const std::string& lowerName)
     {
         if (lowerName.find ("whisper") != std::string::npos || lowerName.find ("fluester") != std::string::npos || lowerName.find ("flüster") != std::string::npos) return vkWhisper;
-        if (lowerName.find ("gangshout") != std::string::npos || lowerName.find ("gang shout") != std::string::npos) return vkGang;
         return vkSing;
     }
     constexpr int kModelSr = 48000, kModelHop = 480, kCvHop = 160;   // 100 Bilder/s
@@ -802,15 +800,6 @@ private:
                 double target = -1;
                 leadVoiced[(size_t) f] = lv > 0 ? 1 : 0;
                 if (lv > 0 && sp.kind == vkWhisper) goto done;              // Flüstern: nie eine Tonhöhe, nur die Aussprache
-                if (lv > 0 && sp.kind == vkGang)
-                {   // Gangshouts: rufen statt singen – feste Ruf-Tonhöhe pro Stimme (TIEF/MITTE/HOCH), keine Melodie;
-                    // nur kleine Betonungen der Lead (Schlenker um ihre geglättete Kurve) kommen durch
-                    const double base = sl == kGangHigh ? 58.5 : sl == kGangMid ? 54.5 : 50.5;   // ca. 240 / 190 / 150 Hz
-                    const double lm = hzToMidi (lv);
-                    const double sm = leadSm[(size_t) f] > 0 ? leadSm[(size_t) f] : lm;
-                    target = base + std::clamp (0.35 * (lm - sm), -1.0, 1.0) + 0.15 * hashSigned (5100u + (uint32_t) sl, 1u);
-                    goto done;
-                }
                 if (lv > 0)
                 {
                     const double lm = hzToMidi (lv);

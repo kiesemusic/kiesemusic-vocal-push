@@ -7,7 +7,7 @@ using namespace juce;
 using namespace kmui;
 using kmlang::tr;
 
-// Unbekannte Parameter (z. B. verdeckte Gangshout-Plätze) liefern 0 statt eines ungültigen Zeigers
+// Unbekannte Parameter liefern 0 statt eines ungültigen Zeigers
 static float param (KMVocalPushProcessor& p, const String& id)
 {
     if (auto* v = p.apvts.getRawParameterValue (id)) return v->load();
@@ -43,7 +43,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v19.6", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v19.7", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -483,7 +483,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     : proc (p),
       push (p.apvts, pid::push, tr ("PUSH", "DRUCK"), 14.0f), gain (p.apvts, pid::gain, tr ("GAIN", "PEGEL")), tone (p.apvts, pid::tone, tr ("TONE", "KLANG")),
       body (p.apvts, pid::body, tr ("BODY", "FÜLLE")), mix (p.apvts, pid::mix, tr ("MIX", "ANTEIL")), limiter (p.apvts, pid::limiter, tr ("LIMITER", "BEGRENZER")), compSel (p.apvts, pid::compType, kmlang::items (choices::compTypes)),
-      cleanPower (p.apvts, pid::cleanOn),
+      mainPower (p.apvts, pid::mainOn), cleanPower (p.apvts, pid::cleanOn),
       lift (p.apvts, pid::lift, tr ("LIFT", "ANHEBEN")), tame (p.apvts, pid::tame, tr ("TAME", "BÄNDIGEN")),
       deess (p.apvts, pid::deess, tr ("DE-ESSER", "S-LAUTE")), breath (p.apvts, pid::breath, tr ("BREATH", "ATMER")), deharsh (p.apvts, pid::deharsh, tr ("DE-HARSH", "SCHÄRFE")), dereverb (p.apvts, pid::dereverb, tr ("DE-REVERB", "ENTHALLUNG")),
       depop (p.apvts, pid::depop, tr ("DE-POP", "PLOPP-SCHUTZ")),
@@ -498,7 +498,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
       revSize (p.apvts, pid::revSize, tr ("SIZE", "GRÖSSE")), revMix (p.apvts, pid::revMix, tr ("MIX", "ANTEIL")), revDuck (p.apvts, pid::revDuck, tr ("DUCKING", "ABSENKUNG"))
 {
     for (auto* c : std::initializer_list<Component*> { &push, &gain, &tone, &body, &mix, &limiter, &compSel, &meters,
-                                                       &cleanPower, &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen,
+                                                       &mainPower, &cleanPower, &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen,
                                                        &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop,
                                                        &satPower, &lofiPower, &dblPower, &satScreen, &lofiScreen, &satTypes, &lofiTypes, &satAmt, &lofiAmt, &width,
                                                        &spacePower, &dlyOn, &revOn, &dlyExt, &revExt, &dlyScreen, &revScreen, &dlyTypes, &revTypes, &dlyDiv,
@@ -719,6 +719,7 @@ void ChainPage::resized()
     cardDly   = { 968, top, 203, h };
     cardRev   = { 1181, top, 203, h };
 
+    mainPower.setBounds (cardMain.getX() + 4, 66, 24, 24);
     cleanPower.setBounds (cardDyn.getX() + 4, 66, 24, 24);
     spacePower.setBounds (cardDly.getX() + 4, 66, 24, 24);
 
@@ -836,6 +837,7 @@ void ChainPage::tick (float)
 
     const bool cOn = param (proc, pid::cleanOn) > 0.5f, sOn = param (proc, pid::spaceOn) > 0.5f;
     dim ({ &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen, &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop }, cOn);
+    dim ({ &push, &compSel }, param (proc, pid::mainOn) > 0.5f);
     dim ({ &satScreen, &satTypes, &satAmt }, param (proc, pid::satOn) > 0.5f);
     dim ({ &lofiScreen, &lofiTypes, &lofiAmt }, param (proc, pid::lofiOn) > 0.5f);
     dim ({ &width }, param (proc, pid::dblOn) > 0.5f);
@@ -1641,7 +1643,6 @@ static String displayName (const String& n)
     {   // neue Sonderstimmen: eigene kurze Namen
         const String all = w.joinIntoString (" ").toLowerCase();
         if (all.contains ("pop choir") || all.contains ("popchoir")) return tr ("Pop Choir", "Pop-Chor");
-        if (all.contains ("gangshout")) return "Gangshouts";
         if (all.contains ("whisper")) return tr ("Whisper", "Flüstern");
     }
     if (kmlang::de() && w.size() >= 1)
@@ -1680,8 +1681,6 @@ void HarmonyStage::update (const StringArray& n, float phase)
         const float v = proc.harmony.status.level[(size_t) i].load();
         lvl[(size_t) i] = jmax (v, lvl[(size_t) i] * 0.9f);
     }
-    if (const int gs = proc.gangSlot(); gs >= 0)
-        lvl[(size_t) gs] = jmax (lvl[(size_t) gs], lvl[(size_t) km::harmony::kGangMid], lvl[(size_t) km::harmony::kGangHigh]);
     repaint();
 }
 
@@ -1790,7 +1789,7 @@ void HarmonyStage::paint (Graphics& g)
         g.fillEllipse (f.x - 18 * sc, f.y + 3 * sc, 36 * sc, 8 * sc);
         // Figurentyp aus dem Namen: Kind, Stadionchor, Kiese (Cap + Tattoos), sonst Frau / Mann
         const String lo = names[i].toLowerCase();
-        const int special = i == proc.gangSlot() ? 1 : i == proc.choirSlot() ? 2 : proc.slotKind (i) == km::harmony::vkWhisper ? 3 : 0;
+        const int special = i == proc.choirSlot() ? 2 : proc.slotKind (i) == km::harmony::vkWhisper ? 3 : 0;
         const bool kids = lo.contains ("child") || lo.contains ("kind") || lo.contains ("boy") || lo.contains ("junge");
         const int kind = kids && (lo.contains ("choir") || lo.contains ("chor")) ? 4
                        : (lo.contains ("boy") || lo.contains ("junge") || (kids && ! fem)) ? 5
@@ -1871,39 +1870,7 @@ void HarmonyStage::paint (Graphics& g)
                 g.fillRoundedRectangle (x - 2 * s, y - 77.5f * s + bob, 15 * s, 3.2f * s, 1.5f * s);
             }
         };
-        if (special == 1)
-        {   // GANGSHOUTS: so viele Rufer wie gewählt (TIEF = kräftig, MITTE = normal, HOCH = schlank), Faust in die Luft
-            const bool on3[3] = { param (proc, pid::hGangL) > 0.5f, param (proc, pid::hGangM) > 0.5f, param (proc, pid::hGangH) > 0.5f };
-            int cnt = 0; for (bool b : on3) cnt += b ? 1 : 0;
-            static const int order[3] = { 1, 0, 2 };       // MITTE links, TIEF Mitte, HOCH rechts (wie im Panorama)
-            int k = 0;
-            for (int o : order)
-            {
-                if (! on3[o]) continue;
-                const float off = cnt == 1 ? 0.0f : cnt == 2 ? (k == 0 ? -12.0f : 12.0f) : (k - 1) * 17.0f;
-                const float ps = sc * (o == 0 ? 1.0f : o == 1 ? 0.9f : 0.82f) * (cnt == 3 && k != 1 ? 0.92f : 1.0f);
-                const float px = f.x + off * sc, py = f.y - (cnt == 3 && k != 1 ? 3.0f * sc : 0.0f);
-                const Colour bc = o == 0 ? body.darker (0.15f) : o == 1 ? body : body.brighter (0.2f);
-                // erhobener Arm mit Faust (zuerst, damit der Körper davor liegt)
-                const float side = off <= 0.0f ? -1.0f : 1.0f;
-                g.setColour (bc.brighter (0.1f));
-                Path arm; arm.startNewSubPath (px + side * 10 * ps, py - 55 * ps + bob);
-                arm.lineTo (px + side * 17 * ps, py - 92 * ps + bob);
-                g.strokePath (arm, PathStrokeType (6.5f * ps, PathStrokeType::curved, PathStrokeType::rounded));
-                g.fillEllipse (px + side * 17 * ps - 5 * ps, py - 99 * ps + bob, 10 * ps, 10 * ps);
-                if (o == 0)
-                {   // TIEF: breite Schultern
-                    g.setColour (bc); g.fillRoundedRectangle (px - 17 * ps, py - 60 * ps + bob, 34 * ps, 14 * ps, 6 * ps);
-                }
-                person (px, py, ps * (o == 2 ? 0.95f : 1.0f), false, bc, false, false, false);
-                // offener Mund (Rufen)
-                g.setColour (Colours::black.withAlpha (0.65f));
-                g.fillEllipse (px - 2.5f * ps, py - 70 * ps + bob, 5 * ps, 4.5f * ps);
-                ++k;
-            }
-            if (cnt == 0) person (f.x, f.y, sc, false, body.withAlpha (0.35f), false, false, false);
-        }
-        else if (special == 2)
+        if (special == 2)
         {   // POP CHOIR: fünf Sänger in zwei Reihen (hinten drei, vorne zwei), Notenmappen
             const float s2 = sc * 0.62f;
             for (int k = 0; k < 3; ++k) person (f.x + (k - 1) * 20 * sc, f.y - 9 * sc, s2 * 0.92f, k != 1, body.darker (0.35f), false, false, false);
@@ -2090,16 +2057,6 @@ VoiceTile::VoiceTile (KMVocalPushProcessor& p, int s)
     octave.setTooltip (tr ("Octave of the voice (without sidechain and with MIDI)", "Oktave der Stimme (ohne Sidechain und bei MIDI)"));
     interval.setTooltip (tr ("Interval to the lead vocal (KEY and CHORD DETECTOR)", "Intervall zur Leadstimme (TONART und CHORD DETECTOR)"));
     interval.setJustificationType (Justification::centred);
-    const String gid[3] = { pid::hGangL, pid::hGangM, pid::hGangH };
-    const String gtx[3] = { tr ("LOW", "TIEF"), tr ("MID", "MITTE"), tr ("HIGH", "HOCH") };
-    for (int k = 0; k < 3; ++k)
-    {
-        gangBtn[k].setButtonText (gtx[k]);
-        gangBtn[k].setClickingTogglesState (true);
-        gangBtn[k].setTooltip (tr ("Which shouters join in – several at once possible", "Welche Rufer mitmachen – mehrere gleichzeitig möglich"));
-        gangAtt[k] = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, gid[k], gangBtn[k]);
-        addChildComponent (gangBtn[k]);
-    }
 }
 
 void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel, float ad)
@@ -2119,16 +2076,10 @@ void VoiceTile::setVoice (const String& n, int m, float lv, int nt, bool sel, fl
     octave.setVisible (! scale); octave.setAlpha (a);
     interval.setVisible (scale); interval.setAlpha (a);
     midiNote.setVisible (mode == km::harmony::modeMidi); midiNote.setAlpha (a);
-    // Sonderstimmen ohne Intervall: Gangshouts (TIEF/MITTE/HOCH), Pop Choir (folgt den Akkorden), Flüstern (unisono)
-    const int sp = ! has ? 0 : slot == proc.gangSlot() ? 1 : slot == proc.choirSlot() ? 2 : proc.slotKind (slot) == km::harmony::vkWhisper ? 3 : 0;
+    // Sonderstimmen ohne Intervall: Pop Choir (folgt den Akkorden), Flüstern (unisono)
+    const int sp = ! has ? 0 : slot == proc.choirSlot() ? 2 : proc.slotKind (slot) == km::harmony::vkWhisper ? 3 : 0;
     if (sp != special) { special = sp; }
     if (special != 0) { octave.setVisible (false); interval.setVisible (false); midiNote.setVisible (false); }
-    for (int k = 0; k < 3; ++k)
-    {
-        gangBtn[k].setVisible (special == 1);
-        gangBtn[k].setEnabled (proc.gangAvailable (k));
-        gangBtn[k].setAlpha (proc.gangAvailable (k) ? a : 0.25f);
-    }
     if (changedName) resized();
     repaint();
 }
@@ -2188,10 +2139,6 @@ void VoiceTile::resized()
     // Oktave (OKTAVE/MIDI) bzw. Intervall (TONART/BEAT) in derselben Zeile; MIDI-Note darunter
     const auto row = r.removeFromTop (24);
     octave.setBounds (row); interval.setBounds (row);
-    {
-        auto gr = row; const int bw = (gr.getWidth() - 4) / 3;
-        for (int k = 0; k < 3; ++k) { gangBtn[k].setBounds (gr.removeFromLeft (k < 2 ? bw : gr.getWidth())); if (k < 2) gr.removeFromLeft (2); }
-    }
     r.removeFromTop (6);
     midiNote.setBounds (r.removeFromTop (24));
 }
@@ -2511,7 +2458,6 @@ void HarmonyPage::tick (float phase)
         if (km_)
         {
             int sel = stage.selected;
-            // Nur sichtbare Plätze: die verdeckten Gangshout-Plätze haben keine Schalter/Masken-Parameter
             if (sel < 0 || sel >= names.size() || sel >= km::harmony::kVisible || names[sel].isEmpty())
                 for (int i = 0; i < names.size() && i < km::harmony::kVisible; ++i) if (names[i].isNotEmpty() && param (proc, pid::hOn (i)) > 0.5f) { sel = i; break; }
             if (sel >= km::harmony::kVisible) sel = -1;
