@@ -303,6 +303,7 @@ void KMVocalPushProcessor::didBindToARA() noexcept
 
 void KMVocalPushProcessor::releaseResources()
 {
+    const SpinLock::ScopedLockType dl (dspLock);
     dspReady = false;
    #if JucePlugin_Enable_ARA
     releaseResourcesForARA();
@@ -311,6 +312,7 @@ void KMVocalPushProcessor::releaseResources()
 
 void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    const SpinLock::ScopedLockType dl (dspLock);   // Audio-Verarbeitung wartet, bis alles vorbereitet ist
     dspReady = false;   // bis alles vorbereitet ist, darf die Kette nicht laufen
    #if JucePlugin_Enable_ARA
     prepareToPlayForARA (sampleRate, samplesPerBlock, getMainBusNumOutputChannels(), getProcessingPrecision());
@@ -321,7 +323,8 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     baseRate = sampleRate;
     const auto numCh = (size_t) jmax (1, getTotalNumOutputChannels());
     oversampler = std::make_unique<dsp::Oversampling<float>> (numCh, 1, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
-    oversampler->initProcessing ((size_t) samplesPerBlock);
+    osCapacity = jmax (1, samplesPerBlock);
+    oversampler->initProcessing ((size_t) osCapacity);
     core.prepare (sampleRate * 2.0);
     harmonyCore.prepare (sampleRate); harmonyDbl.prepare (sampleRate);
     for (auto& d : araDbl) d.prepare (sampleRate);
@@ -353,6 +356,9 @@ void KMVocalPushProcessor::handleAsyncUpdate()
 
 void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer& midi)
 {
+    // Läuft gerade prepareToPlay/releaseResources (anderer Thread), diesen Block unverändert durchreichen
+    const SpinLock::ScopedTryLockType dl (dspLock);
+    if (! dl.isLocked()) return;
     // Sidechain (Beat) getrennt vom Hauptsignal
     auto buffer = getBusBuffer (fullBuffer, false, 0);
     const bool hasSc = getBusCount (true) > 1 && getBus (true, 1) != nullptr && getBus (true, 1)->isEnabled() && getBus (true, 1)->getNumberOfChannels() > 0;
@@ -516,6 +522,14 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     // CORE mit 2x Oversampling (nur wenn prepareToPlay vollständig gelaufen ist, sonst Signal unverändert durchreichen)
     if (dspReady.load() && oversampler != nullptr)
     {
+        // Größerer Block als angekündigt: Oversampler erweitern, sonst schreibt er über sein Pufferende hinaus
+        if (buffer.getNumSamples() > osCapacity)
+        {
+            osCapacity = buffer.getNumSamples();
+            oversampler->initProcessing ((size_t) osCapacity);
+            if (! warnedBigBlock.exchange (true))
+                harmonyLog ("Hinweis: Reaper schickte einen größeren Block (" + String (osCapacity) + " Samples) als angekündigt – Oversampler erweitert");
+        }
         dsp::AudioBlock<float> block (buffer);
         auto up = oversampler->processSamplesUp (block);
         const int numCh = (int) up.getNumChannels();

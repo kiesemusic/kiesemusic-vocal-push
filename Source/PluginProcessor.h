@@ -293,7 +293,9 @@ private:
 
     km::CoreChain core;
     std::atomic<bool> dspReady { false };     // true, sobald prepareToPlay die Kette vorbereitet hat
-    std::atomic<bool> warnedNotReady { false };
+    std::atomic<bool> warnedNotReady { false }, warnedBigBlock { false };
+    juce::SpinLock dspLock;                   // Vorbereitung und Audio-Verarbeitung laufen nie gleichzeitig
+    int osCapacity = 0;                       // Blockgröße, für die der Oversampler eingerichtet ist
     km::Doubler harmonyDbl;
     std::array<km::Doubler, km::harmony::kSlots> araDbl;
     std::array<km::VoiceComp, km::harmony::kSlots> araComp;           // ARA: Kompression pro Stimme              // ARA: breiter Doubler pro Stimme (Stadionchor)
