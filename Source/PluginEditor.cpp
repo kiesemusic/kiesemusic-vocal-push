@@ -7,7 +7,12 @@ using namespace juce;
 using namespace kmui;
 using kmlang::tr;
 
-static float param (KMVocalPushProcessor& p, const String& id) { return p.apvts.getRawParameterValue (id)->load(); }
+// Unbekannte Parameter (z. B. verdeckte Gangshout-Plätze) liefern 0 statt eines ungültigen Zeigers
+static float param (KMVocalPushProcessor& p, const String& id)
+{
+    if (auto* v = p.apvts.getRawParameterValue (id)) return v->load();
+    return 0.0f;
+}
 static const Image& kmLogo()
 {
     static Image img = []
@@ -38,7 +43,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v19.5", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v19.6", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2506,8 +2511,10 @@ void HarmonyPage::tick (float phase)
         if (km_)
         {
             int sel = stage.selected;
-            if (sel < 0 || sel >= names.size() || names[sel].isEmpty())
-                for (int i = 0; i < names.size(); ++i) if (names[i].isNotEmpty() && param (proc, pid::hOn (i)) > 0.5f) { sel = i; break; }
+            // Nur sichtbare Plätze: die verdeckten Gangshout-Plätze haben keine Schalter/Masken-Parameter
+            if (sel < 0 || sel >= names.size() || sel >= km::harmony::kVisible || names[sel].isEmpty())
+                for (int i = 0; i < names.size() && i < km::harmony::kVisible; ++i) if (names[i].isNotEmpty() && param (proc, pid::hOn (i)) > 0.5f) { sel = i; break; }
+            if (sel >= km::harmony::kVisible) sel = -1;
             if (sel != stage.selected && sel >= 0) select (sel);
             noteKeys.update (sel, sel >= 0 && sel < names.size() ? names[sel] : String(), sel >= 0 && proc.slotIsFemale (sel),
                              KMVocalPushProcessor::keyTonic (keyNote, keyAcc), keyMinorSel, sel >= 0 ? proc.currentNote (sel) : -1);
