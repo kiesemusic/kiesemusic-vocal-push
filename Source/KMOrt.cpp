@@ -163,12 +163,16 @@ namespace
         return true;
     }
 
+    // Ein Modell-Objekt wird von mehreren Threads geteilt (ARA-Hintergrund + Live-Engine jeder Instanz):
+    // Aufrufe nacheinander, und keine Zwischenwerte als Member (sonst Speicherbeschädigung)
     struct OrtContentModel : km::ContentModel
     {
         Session sess;
-        std::vector<int64_t> dims;
+        std::mutex runMx;
         bool run (const float* wav16k, int n, std::vector<float>& feats, int& t) override
         {
+            const std::lock_guard<std::mutex> lk (runMx);
+            std::vector<int64_t> dims;
             int64_t shape[2] = { 1, n };
             OrtValue* in = sess.tensor ((void*) wav16k, (size_t) n * sizeof (float), shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
             if (! in) return false;
@@ -188,9 +192,11 @@ namespace
     struct OrtVoiceModel : km::VoiceModel
     {
         Session sess;
-        std::vector<int64_t> dims;
+        std::mutex runMx;
         bool run (const float* phone, int T, const int64_t* pitch, const float* nsff0, const float* rnd, std::vector<float>& audio) override
         {
+            const std::lock_guard<std::mutex> lk (runMx);
+            std::vector<int64_t> dims;
             int64_t sPhone[3] = { 1, T, 768 }, sLen[1] = { 1 }, sT[2] = { 1, T }, sSid[1] = { 1 }, sRnd[3] = { 1, 192, T };
             int64_t len = T, sid = 0;
             OrtValue* in[6] = {

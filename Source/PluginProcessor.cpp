@@ -579,9 +579,9 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             harmonyCore.setParams (hpar);
             float* hc[2] = { harmonyCoreBuf.getWritePointer (0), harmonyCoreBuf.getWritePointer (1) };
             if (dspReady.load()) harmonyCore.process (hc, 2, nS, harmonyMeters);
+            else harmonyCoreBuf.clear();
             if (harmonyCore.inputRider().damaged.exchange (false))
                 harmonyLog ("Diagnose: Speicher der HARMONIE-Kette (Input Rider) war beschädigt und wurde neu angelegt – " + String (harmonyCore.inputRider().damageInfo));
-            else harmonyCoreBuf.clear();
             const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
             const int leadLat = roundToInt (os + core.latencySamples() / 2.0);
             const int R = araRing.getNumSamples();
