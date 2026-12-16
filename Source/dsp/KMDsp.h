@@ -121,7 +121,8 @@ public:
     }
     void reset() { std::fill (buf.begin(), buf.end(), 0.0f); pos = 0; }
 
-    inline void push (double x) { buf[(size_t) pos] = (float) x; pos = (pos + 1) & mask; }
+    // Ohne prepare() ist der Puffer leer: dann nichts tun statt ungültigen Speicher anzufassen
+    inline void push (double x) { if (buf.empty()) return; buf[(size_t) pos] = (float) x; pos = (pos + 1) & mask; }
 
     // Delay in Samples (>= 1, nach push() aufrufen)
     inline double read (double d) const
@@ -136,7 +137,7 @@ public:
         const double c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
         return ((c3 * f + c2) * f + c1) * f + y1;
     }
-    inline double readInt (int d) const { return at (pos - 1 - d); }  // exakt d Samples Verzögerung
+    inline double readInt (int d) const { return buf.empty() ? 0.0 : at (pos - 1 - d); }  // exakt d Samples Verzögerung
 
 private:
     inline double at (int i) const { return buf[(size_t) (i & mask)]; }
@@ -162,6 +163,7 @@ public:
 
     inline double process (double v)
     {
+        if (vals.empty()) return v;   // ohne prepare() kein Fenster: Eingang unverändert durchreichen
         while (tail != head && vals[(size_t) ((tail - 1) & (cap - 1))] >= v)
             tail = (tail - 1) & (cap - 1);
         vals[(size_t) tail] = v; idx[(size_t) tail] = n; tail = (tail + 1) & (cap - 1);

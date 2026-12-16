@@ -23,6 +23,7 @@ public:
         slowC = timeCoef (2000.0, fs);
         attC  = timeCoef (kLookMs / 4.0, fs);
         relC  = timeCoef (55.0, fs);
+        ready = true;
         reset();
     }
     void reset() { pwFast = pwSlow = 1.0e-6; gDb = 0.0; for (auto& d : delay) d.reset(); minFilter.reset(); }
@@ -31,6 +32,7 @@ public:
     // Stereo in place: Detektion auf dem aktuellen Sample, Gain auf das um 15 ms verzögerte Audio
     inline void process (double& l, double& r, int numCh, double lift, double tame)
     {
+        if (! ready) return;   // nicht vorbereitet (prepare() fehlt noch): Signal unverändert durchreichen
         const double m = numCh > 1 ? 0.5 * (l + r) : l;
         pwFast += fastC * (m * m - pwFast);
         const double lvl = gainToDb (std::sqrt (pwFast));
@@ -55,6 +57,7 @@ public:
 private:
     double fs = 48000, fastC = 0, slowC = 0, attC = 0, relC = 0, pwFast = 1.0e-6, pwSlow = 1.0e-6, gDb = 0;
     int look = 0;
+    bool ready = false;
     std::array<DelayLine, 2> delay;
     SlidingMin minFilter;
 };

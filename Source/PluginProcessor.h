@@ -295,6 +295,8 @@ private:
     std::atomic<int> harmonyLatency { 0 };
 
     km::CoreChain core;
+    std::atomic<bool> dspReady { false };     // true, sobald prepareToPlay die Kette vorbereitet hat
+    std::atomic<bool> warnedNotReady { false };
     km::Doubler harmonyDbl;
     std::array<km::Doubler, km::harmony::kSlots> araDbl;
     std::array<km::VoiceComp, km::harmony::kSlots> araComp;           // ARA: Kompression pro Stimme              // ARA: breiter Doubler pro Stimme (Stadionchor)

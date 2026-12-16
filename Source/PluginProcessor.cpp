@@ -305,6 +305,7 @@ void KMVocalPushProcessor::didBindToARA() noexcept
 
 void KMVocalPushProcessor::releaseResources()
 {
+    dspReady = false;
    #if JucePlugin_Enable_ARA
     releaseResourcesForARA();
    #endif
@@ -312,6 +313,7 @@ void KMVocalPushProcessor::releaseResources()
 
 void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    dspReady = false;   // bis alles vorbereitet ist, darf die Kette nicht laufen
    #if JucePlugin_Enable_ARA
     prepareToPlayForARA (sampleRate, samplesPerBlock, getMainBusNumOutputChannels(), getProcessingPrecision());
    #endif
@@ -340,6 +342,7 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     harmonyLatency = harmony.latencySamples();
     postLatency = post.latencySamples();
     setLatencySamples (totalLatency());
+    dspReady = true;
 }
 
 void KMVocalPushProcessor::handleAsyncUpdate()
@@ -511,13 +514,20 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         if (hl != harmonyLatency.load()) { harmonyLatency = hl; triggerAsyncUpdate(); }
     }
 
-    // CORE mit 2x Oversampling
-    dsp::AudioBlock<float> block (buffer);
-    auto up = oversampler->processSamplesUp (block);
-    const int numCh = (int) up.getNumChannels();
-    float* chans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
-    core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
-    oversampler->processSamplesDown (block);
+    // CORE mit 2x Oversampling (nur wenn prepareToPlay vollständig gelaufen ist, sonst Signal unverändert durchreichen)
+    if (dspReady.load() && oversampler != nullptr)
+    {
+        dsp::AudioBlock<float> block (buffer);
+        auto up = oversampler->processSamplesUp (block);
+        const int numCh = (int) up.getNumChannels();
+        float* chans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
+        core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
+        oversampler->processSamplesDown (block);
+    }
+    else if (! warnedNotReady.exchange (true))
+    {
+        harmonyLog ("Hinweis: Verarbeitung lief vor der Vorbereitung (prepareToPlay) – Signal wurde unverändert durchgereicht");
+    }
 
     // Akkord-Kontext (ARA/Chord Detector, Tonart, Tempo) für HARMONIC FX und POP CHOIR
     km::hfx::Context hc;
@@ -553,7 +563,8 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             hpar.compOn = false;                                     // Harmonien: eigene Kompression pro Stimme (Fader KOMPRESSION) statt PUSH
             harmonyCore.setParams (hpar);
             float* hc[2] = { harmonyCoreBuf.getWritePointer (0), harmonyCoreBuf.getWritePointer (1) };
-            harmonyCore.process (hc, 2, nS, harmonyMeters);
+            if (dspReady.load()) harmonyCore.process (hc, 2, nS, harmonyMeters);
+            else harmonyCoreBuf.clear();
             const double os = oversampler ? oversampler->getLatencyInSamples() : 0.0;
             const int leadLat = roundToInt (os + core.latencySamples() / 2.0);
             const int R = araRing.getNumSamples();
