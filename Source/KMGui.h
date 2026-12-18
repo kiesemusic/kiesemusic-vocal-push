@@ -172,7 +172,9 @@ public:
         if (hi - lo > 0.005f)
         {
             Path arc; arc.addCentredArc (c.x, c.y, R, R, 0, lo, hi, true);
-            g.setGradientFill (ColourGradient (col::gold, c.x - R, c.y + R, col::red, c.x + R, c.y - R, false));
+            const bool xtr = (bool) s.getProperties().getWithDefault ("extreme", false);   // EXTREME (PUSH 100 .. 200 %)
+            g.setGradientFill (xtr ? ColourGradient (col::red, c.x - R, c.y + R, Colour (0xffff2d55), c.x + R, c.y - R, false)
+                                   : ColourGradient (col::gold, c.x - R, c.y + R, col::red, c.x + R, c.y - R, false));
             g.strokePath (arc, PathStrokeType (strokeW, PathStrokeType::curved, PathStrokeType::rounded));
         }
 

@@ -139,7 +139,8 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     bl (pid::limiter, "Output Limiter", true);
     fl (pid::output,  "Output", -24, 6, 0, db);
     // CLEAN UP
-    bl (pid::mainOn, "Main On", true);                 // aus = keine Kompression aus dem Plugin
+    bl (pid::mainOn, "Main On", true);
+    bl (pid::pushX, "Push Extreme", false);           // "+": PUSH reicht von 100 bis 200 %                 // aus = keine Kompression aus dem Plugin
     bl (pid::cleanOn, "Clean Up On", true);
     fl (pid::lift,    "Lift Quiet Syllables", 0, 100, 0, pct);
     fl (pid::tame,    "Tame Loud Syllables",  0, 100, 0, pct);
@@ -209,6 +210,8 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         fl (pid::hxRevMix, "Chord Reverb Mix", 0, 100, 40, pct);
         fl (pid::hxRevSize, "Chord Reverb Size", 0, 100, 60, pct);
         fl (pid::hxRevDuck, "Chord Reverb Ducking", 0, 100, 30, pct);
+        fl (pid::hxRevVocal, "Chord Reverb Vocal Level", 0, 100, 100, pct);   // Stimm-Hall
+        fl (pid::hxRevSynth, "Chord Reverb Synth Level", 0, 100, 65, pct);    // Synth-Glide (GLIDE PAD)
         ch (pid::hxRevVoicing, "Chord Reverb Voicing", choices::hxVoicings, 0);
         ch (pid::hxRevGlideDiv, "Chord Reverb Glide", choices::hxGlideDivs, 1);
         ch (pid::hxRevType, "Chord Reverb Type", choices::hxRevTypes, 0);
@@ -434,7 +437,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     blockPpq = ppq + buffer.getNumSamples() * bpm / 60.0 / baseRate;   // für Hosts ohne Position
 
     km::ChainParams p;
-    p.push = get (pid::push) / 100.0f; p.compType = choices::compEngine[jlimit (0, 2, (int) get (pid::compType))];   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
+    p.push = get (pid::push) / 100.0f + (get (pid::pushX) > 0.5f ? 1.0f : 0.0f);   // EXTREME: 100 .. 200 % p.compType = choices::compEngine[jlimit (0, 2, (int) get (pid::compType))];   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
     p.body = get (pid::body) / 100.0f; p.outputDb = get (pid::output);   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
     p.cleanOn = get (pid::cleanOn) > 0.5f; p.colorOn = get (pid::colorOn) > 0.5f; p.spaceOn = get (pid::spaceOn) > 0.5f;
     p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
@@ -660,6 +663,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         hr.mix = get (pid::hxRevMix) / 100.0f; hr.size = get (pid::hxRevSize) / 100.0f; hr.duck = get (pid::hxRevDuck) / 100.0f;
         hr.voicing = (int) get (pid::hxRevVoicing); hr.character = 0; hr.glide = (float) (choices::hxGlideBeats[jlimit (0, 5, (int) get (pid::hxRevGlideDiv))] * 60.0 / jmax (30.0, bpm));
         hr.future = false; hr.algo = choices::hxRevAlgo[jlimit (0, 2, (int) get (pid::hxRevType))]; hr.tailGlide = true;
+        { const float v = get (pid::hxRevVocal) / 100.0f, s = get (pid::hxRevSynth) / 100.0f; hr.vocal = v * v; hr.synth = s * s; }   // gehörrichtige Fader
         hr.eqLoF = get (pid::hxEqLoF); hr.eqLoG = get (pid::hxEqLoG); hr.eqMiF = get (pid::hxEqMiF); hr.eqMiG = get (pid::hxEqMiG); hr.eqHiF = get (pid::hxEqHiF); hr.eqHiG = get (pid::hxEqHiG); hr.orbit = get (pid::hxRevOrbit) > 0.5f; hr.orbitRate = get (pid::hxRevOrbitRate);
         post.setHarmonicFx (hc, hd, hr);
         post.setFxOnly (get (pid::hxMuteLead) > 0.5f && get (pid::hfxOn) > 0.5f);

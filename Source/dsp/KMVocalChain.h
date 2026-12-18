@@ -61,6 +61,9 @@ public:
         for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
         smoothC = timeCoef (20.0, fs);
         fadeStep = 1.0 / (0.02 * fs);
+        lvlC = timeCoef (5000.0, fs); trimC = timeCoef (1500.0, fs);
+        levRmsC = timeCoef (25.0, fs); levRefC = timeCoef (4000.0, fs); levAtt = timeCoef (12.0, fs); levRel = timeCoef (300.0, fs);
+        levHp.highPass (fs, 150.0); levLp.lowPass (fs, 2500.0);
         snap = true;
         reset();
     }
@@ -72,6 +75,7 @@ public:
         for (auto& d : riderBypass) d.reset();
     }
     InputRider& inputRider() { return rider; }
+    double extremeRef() const { return ratio0; }
     int cleanLatency() const { return rider.latencySamples() + dePop.latencySamples(); }
     int compLatency() const { return std::max (comp.latencySamples(), velvet.latencySamples()); }
     int latencySamples() const { return compLatency() + cleanLatency(); }
@@ -121,9 +125,11 @@ public:
             for (int t = 0; t < 3; ++t) typeW[t] = std::clamp (typeW[t] + (p.compType == t ? fadeStep : -fadeStep), 0.0, 1.0);
             {
                 const int cl = compLatency();
+                // EXTREME (PUSH über 100 %): bis 100 % unverändert; darüber eine ruhige Nivellierstufe dahinter
+                const double pc = std::min (push, 1.0), ex = std::clamp (push - 1.0, 0.0, 1.0);
                 double pl = l, pr = r, ol = l, orr = r, vl = l, vr = r;
-                comp.process (pl, pr, numCh, push);
-                opto.process (ol, orr, push);
+                comp.process (pl, pr, numCh, pc);
+                opto.process (ol, orr, pc);
                 pushDelay[0].push (pl); pushDelay[1].push (pr);
                 altDelay[0].push (typeW[1] * ol);
                 altDelay[1].push (typeW[1] * orr);
@@ -132,11 +138,24 @@ public:
                 if (typeW[2] > 0.0)
                 {
                     if (numCh < 2) vr = vl;
-                    velvet.setAmount (push);
+                    velvet.setAmount (pc);
                     velvet.process (vl, vr);
                     velDelay[0].push (vl); velDelay[1].push (vr);
                     outL += typeW[2] * velDelay[0].readInt (cl - velvet.latencySamples());
                     outR += typeW[2] * velDelay[1].readInt (cl - velvet.latencySamples());
+                }
+                // EXTREME: ruhige Nivellierstufe (misst nur den Vokalbereich, Zischlaute/Plosive lösen nichts aus),
+                // danach träger Pegelabgleich auf die Lautstärke bei 100 %
+                if (ex > 0.0 || levG < 0.999) levelerProcess (outL, outR, ex);
+                {
+                    const double in2 = l * l + r * r, out2 = outL * outL + outR * outR;
+                    if (in2 > 2.0e-5) { inLvl += lvlC * (in2 - inLvl); preLvl += lvlC * (out2 - preLvl); }
+                    const double r0 = ratio0 > 0.0 ? ratio0 : kRatio0[std::clamp (p.compType, 0, 2)];
+                    double tg = 1.0;
+                    if (ex <= 0.0) { if (inLvl > 1.0e-6) ratio0 = ratio0 < 0.0 ? preLvl / inLvl : ratio0 + 0.5 * lvlC * (preLvl / inLvl - ratio0); }
+                    else if (preLvl > 1.0e-9 && inLvl > 1.0e-9) tg = std::clamp (std::sqrt (r0 * inLvl / preLvl) * dbToGain (0.5 * ex), 0.25, 4.0);
+                    trimG += trimC * (tg - trimG);
+                    outL *= trimG; outR *= trimG;
                 }
                 // Überbrücken (gleiche Laufzeit): verzögertes Eingangssignal statt Kompressor
                 bypDelay[0].push (l); bypDelay[1].push (r);
@@ -191,6 +210,27 @@ private:
     ChainParams target;
     InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp; comp::Opto opto; Velvet velvet;
     std::array<DelayLine, 2> pushDelay, velDelay, bypDelay; double compK = 1.0;
+    static constexpr double kRatio0[3] = { 3.5, 8.9, 2.0 };   // typischer Pegel 100 % / Eingang je Kompressor (falls direkt mit EXTREME gestartet)
+    // Nivellierstufe für EXTREME: RMS im Vokalbereich (150 Hz – 2,5 kHz), weiche Kennlinie, langsames Release
+    double levPw = 1.0e-9, levRef = -30.0, levGr = 0.0, levG = 1.0, inLvl = 0.0, preLvl = 0.0, ratio0 = -1.0, trimG = 1.0, lvlC = 0.0, trimC = 0.0;
+    double levRmsC = 0.0, levRefC = 0.0, levAtt = 0.0, levRel = 0.0;
+    Biquad levHp, levLp;
+    void levelerProcess (double& l, double& r, double ex)
+    {
+        const double m = 0.5 * (l + r);
+        const double sc = levLp.process (levHp.process (m, 0), 0);
+        levPw += levRmsC * (sc * sc - levPw);
+        const double x = 10.0 * std::log10 (levPw + 1.0e-12) + 3.0;
+        if (x > -50.0) levRef += levRefC * (x - levRef);              // typischer Pegel beim Singen (einige Sekunden)
+        const double T = levRef - 1.0 - 7.0 * ex, R = 1.0 + 5.0 * ex, W = 10.0, d = x - T;
+        double gr = 0.0;
+        if (2.0 * d > W) gr = d - d / R;
+        else if (2.0 * d > -W) gr = (1.0 - 1.0 / R) * (d + 0.5 * W) * (d + 0.5 * W) / (2.0 * W);
+        // Konsonanten und Pausen (wenig Vokal-Energie): Verstärkung einfrieren, sonst springt der nächste Vokal hoch
+        if (x > levRef - 6.0) levGr += (gr > levGr ? levAtt : levRel) * (gr - levGr);
+        levG = dbToGain (-levGr);
+        l *= levG; r *= levG;
+    }
     std::array<DelayLine, 2> altDelay; double typeW[3] = { 1.0, 0.0, 0.0 };
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;

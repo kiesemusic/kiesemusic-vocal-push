@@ -10,6 +10,7 @@
 #include "KMCreative.h"
 #include "KMChords.h"
 #include "KMChordVerb.h"
+#include "KMGlidePad.h"
 #include <array>
 #include <vector>
 #include <complex>
@@ -33,7 +34,8 @@ enum Role { rThirdUp = 0, rThirdDown, rFifthUp, rFifthDown, rOctUp, rOctDown, rR
 struct DelayParams { bool on = false; float mix = 0.35f, fb = 0.5f, duck = 0.4f, orbitRate = 0.08f, hp = 220.0f, lp = 7000.0f; int divL = 2, divR = 1, mode = 1, roleL = rThirdUp, roleR = rFifthDown, octaves = 1; bool orbit = false; };
 // voicing: 0 Dreiklang, 1 großer Akkord (Chor über ~2 Oktaven); algo: 0 Warm Hall, 1 Silk Plate, 2 Cathedral, 3 Silk Hall, 4 Velvet Plate, 5 Pad (Vocoder-Fläche)
 struct ReverbParams { bool on = false; float mix = 0.4f, size = 0.6f, glide = 0.35f, duck = 0.3f, orbitRate = 0.12f, hp = 90.0f, lp = 16000.0f, eqLoF = 150.0f, eqLoG = 0.0f, eqMiF = 1000.0f, eqMiG = 0.0f, eqHiF = 7000.0f, eqHiG = 0.0f;
-                      int voicing = 0, character = 0, algo = 0; bool future = false, orbit = false, tailGlide = true; };
+                      int voicing = 0, character = 0, algo = 0; bool future = false, orbit = false, tailGlide = true;
+                      float vocal = 1.0f, synth = 0.0f; };   // Pegel: Stimm-Hall / Synth-Glide (GLIDE PAD)
 struct Meters
 {
     int chord = -1, nextChord = -1; double nextChange = -1, songTime = 0; bool fromAra = false, live = false;
@@ -148,7 +150,7 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        hist.prepare ((int) (9.0 * fs)); pad.prepare (fs);
+        hist.prepare ((int) (9.0 * fs)); pad.prepare (fs); gpad.prepare (fs); padSize = -1;
         tracker.prepare (fs); trackL = tracker.lookaheadSamples();
         pStep = 64; pitchN = (int) (9.0 * fs / pStep) + 4; pitch.assign ((size_t) pitchN, 0.0f);
         for (auto& v : dv) { v.rd.fsN = fs; v.orbit.prepare (fs); }
@@ -164,7 +166,7 @@ public:
     }
     void reset()
     {
-        hist.reset(); pad.reset(); tracker.reset(); std::fill (pitch.begin(), pitch.end(), 0.0f);
+        hist.reset(); pad.reset(); gpad.reset(); padHave = false; padChord = -2; padNextChord = -2; tracker.reset(); std::fill (pitch.begin(), pitch.end(), 0.0f);
         for (auto& v : dv) { v.rd.reset(); v.orbit.reset(); }
         for (auto& rv : rvoice) { rv.rd.reset(); rv.orbit.reset(); for (auto& in : rv.inst) { in.hall.reset(); in.plate.reset(); in.sh[0].reset(); in.sh[1].reset(); in.own.fill (0); } }
         for (int s = 0; s < 2; ++s) { dHp[s].reset(); dLp[s].reset(); rHp[s].reset(); rLp[s].reset(); for (auto& t : tone) t[s].reset(); } for (auto& e : eq) e.reset();
@@ -361,6 +363,56 @@ private:
         }
         return out;
     }
+    // GLIDE PAD: eigene Stimmführung (Bass + 4 enge Oberstimmen, kleinste Bewegung, vollständiger Akkord)
+    using PadVoicing = std::array<int, cverb::GlidePad::kVoices>;
+    static PadVoicing padLead (int chord, const PadVoicing& prev, bool first)
+    {
+        const auto pcs = chordPcs (chord);
+        PadVoicing v = prev;
+        int b = 38; while (pcOf (b) != pcs[0]) ++b;
+        if (! first && std::abs (b + 12 - prev[0]) < std::abs (b - prev[0]) && b + 12 <= 50) b += 12;
+        v[0] = b;
+        std::array<std::array<int, 8>, 4> cand {}; std::array<int, 4> nc {};
+        for (int j = 0; j < 4; ++j)
+        {
+            const int ref = first ? 62 + j * 4 : prev[(size_t) j + 1];
+            for (int m = ref - 6; m <= ref + 6; ++m) for (int pc : pcs) if (pcOf (m) == pc && nc[(size_t) j] < 8) cand[(size_t) j][(size_t) nc[(size_t) j]++] = m;
+        }
+        int best = 1 << 30;
+        for (int i0 = 0; i0 < nc[0]; ++i0) for (int i1 = 0; i1 < nc[1]; ++i1) for (int i2 = 0; i2 < nc[2]; ++i2) for (int i3 = 0; i3 < nc[3]; ++i3)
+        {
+            const int nn[4] = { cand[0][(size_t) i0], cand[1][(size_t) i1], cand[2][(size_t) i2], cand[3][(size_t) i3] };
+            if (! (nn[0] < nn[1] && nn[1] < nn[2] && nn[2] < nn[3]) || nn[3] - nn[0] > 14) continue;
+            bool has[3] = { false, false, false };
+            for (int n : nn) for (int k = 0; k < 3; ++k) if (pcOf (n) == pcs[(size_t) k]) has[k] = true;
+            if (! (has[0] && has[1] && has[2])) continue;
+            int cost = 0;
+            for (int j = 0; j < 4; ++j) cost += std::abs (nn[j] - (first ? 62 + j * 4 : prev[(size_t) j + 1])) * (first ? 1 : 3);
+            if (first) cost += std::abs ((nn[0] + nn[3]) / 2 - 66);
+            if (cost < best) { best = cost; for (int j = 0; j < 4; ++j) v[(size_t) j + 1] = nn[j]; }
+        }
+        return v;
+    }
+    // Zieltöne des GLIDE PAD zur Zeit ts: weiche S-Kurve, kommt beim neuen Akkord an
+    void padTargets (double ts, std::array<double, cverb::GlidePad::kVoices>& n)
+    {
+        int cur = chordAt (ts);
+        if (cur < 0) cur = ctx.keyTonic * 2 + (ctx.keyMinor ? 1 : 0);
+        if (cur != padChord) { padV = padLead (cur, padV, ! padHave); padHave = true; padChord = cur; }
+        for (int j = 0; j < cverb::GlidePad::kVoices; ++j) n[(size_t) j] = padV[(size_t) j] + (j == 0 ? 12 : 0);
+        double tc; int nc;
+        if (nextChange (ts, tc, nc) && nc >= 0 && nc != cur)
+        {
+            const double start = tc - glideSecs() - leadIn(), end = tc - leadIn();
+            if (ts >= start)
+            {
+                if (padNextChord != nc || std::abs (padNextAt - tc) > 1e-3) { padNext = padLead (nc, padV, false); padNextChord = nc; padNextAt = tc; }
+                double a = std::clamp ((ts - start) / std::max (1e-3, end - start), 0.0, 1.0);
+                a = a * a * (3 - 2 * a); a = a * a * (3 - 2 * a);
+                for (int j = 0; j < cverb::GlidePad::kVoices; ++j) n[(size_t) j] += (padNext[(size_t) j] - padV[(size_t) j]) * a;
+            }
+        }
+    }
     double glideSecs() const { return std::max (0.05, (double) rp.glide) * (rp.character == 2 ? 2.5 : 1.0); }
     double leadIn() const { return rp.future ? 0.5 * 60.0 / std::max (40.0, ctx.bpm) : 0.0; }
     // Ziel-Noten zur Zeit ts (Glide kommt beim neuen Akkord an)
@@ -482,6 +534,17 @@ private:
                 sumL += vl * (1.0 - std::max (0.0, pan)); sumR += vr * (1.0 + std::min (0.0, pan));
             }
         }
+        // Pegel Stimm-Hall, dazu der Synth-Glide (GLIDE PAD) – geht danach mit durch EQ und Klangfarbe
+        sumL *= rp.vocal; sumR *= rp.vocal;
+        if (rp.synth > 0.001f || gpad.active())
+        {
+            if (std::abs (rp.size - padSize) > 1.0e-3f) { padSize = rp.size; gpad.setSize (padSize); }
+            std::array<double, cverb::GlidePad::kVoices> pn {};
+            padTargets (tsec, pn);
+            double pl = 0, pr = 0;
+            gpad.process (hist.at (rc), pn, pl, pr);
+            sumL += kPadGain * rp.synth * pl; sumR += kPadGain * rp.synth * pr;
+        }
         for (int j = nv; j < kMaxRevVoices; ++j) met.rLevel[(size_t) j] *= 0.99f;
         met.revVoices = nv;
         met.rAngle = (float) (2 * kPi * rp.orbitRate * tsec);
@@ -545,6 +608,8 @@ private:
     Voicing voicing { 59, 64, 67, 0, 0, 0 }, nextVoicing { 59, 64, 67, 0, 0, 0 };
     bool haveVoicing = false; int voicingN = 0; int voicingChord = -2, nextChord = -2, feedChord = -3, curInst = 0; double nextAt = -1;
     double leadAvg = 62; int lastLead = -1;
+    cverb::GlidePad gpad; float padSize = -1.0f; static constexpr double kPadGain = 0.178;
+    PadVoicing padV { 45, 61, 64, 69, 73 }, padNext { 45, 61, 64, 69, 73 }; int padChord = -2, padNextChord = -2; double padNextAt = -1; bool padHave = false;
     std::vector<float> scRing; int scPos = 0, scCnt = 0, liveQuiet = 0; chords::Decider liveDec; int liveChord = -1;
     double env = 0, duckA = 0, duckR = 0, dFade = 0, rFade = 0;
     int dActive = 0, rActive = 0;

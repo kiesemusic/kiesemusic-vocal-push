@@ -134,6 +134,8 @@ private:
     kmui::Segments compSel; int shownComp = -1;
     MainMeters meters;
     kmui::PowerButton mainPower;   // MAIN an/aus
+    juce::TextButton pushXBtn { "+" };   // EXTREME: PUSH 100 .. 200 %
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> pushXAtt; bool pushXShown = false;
     // CLEAN UP
     kmui::PowerButton cleanPower;
     kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, breathScreen { "BREATH" },
@@ -405,7 +407,7 @@ private:
     kmui::Segments dlyMode, dlyOct, revType, revVoicing;
     kmui::Toggle dlyOrbit, revOrbit;
     FreqRange dlyFilter; EqNodes revEq;
-    kmui::MiniSlider dlyMix, dlyFb, dlyDuck, dlyOrbitRate, revMix, revSize, revGlide, revDuck, revOrbitRate;
+    kmui::MiniSlider dlyMix, dlyFb, dlyDuck, dlyOrbitRate, revMix, revSize, revGlide, revDuck, revOrbitRate, revVocal, revSynth;
     juce::TextButton fxMuteBtn; juce::AudioProcessorValueTreeState::ButtonAttachment fxMuteAtt;
     km::hfx::Meters m;
     std::shared_ptr<const kmchord::Timeline> tl;

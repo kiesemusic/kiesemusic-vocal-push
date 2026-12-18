@@ -43,7 +43,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v20.0", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v20.1", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -505,6 +505,17 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
                                                        &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &revSize, &revMix, &revDuck })
         addAndMakeVisible (c);
 
+    // EXTREME: "+" über der Prozentanzeige – PUSH reicht dann von 100 bis 200 %
+    pushXBtn.setClickingTogglesState (true);
+    pushXBtn.setColour (TextButton::buttonColourId, Colours::transparentBlack);
+    pushXBtn.setColour (TextButton::buttonOnColourId, kmui::col::red);
+    pushXBtn.setColour (TextButton::textColourOffId, kmui::th().valueDim);
+    pushXBtn.setColour (TextButton::textColourOnId, Colours::white);
+    pushXBtn.setTooltip (tr ("EXTREME: PUSH goes from 100 to 200 % – for really heavy compression", "EXTREM: PUSH reicht von 100 bis 200 % – für richtig starke Kompression"));
+    pushXAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pid::pushX, pushXBtn);
+    addAndMakeVisible (pushXBtn);
+    push.slider.textFromValueFunction = [this] (double v) { return String (roundToInt (v) + (param (proc, pid::pushX) > 0.5f ? 100 : 0)) + " %"; };
+
     // Info zum Kompressor-Typ: nur die 3 Schlagworte des gewählten Typs (wird in tick() aktualisiert)
     lift.setTooltip (tr ("Makes quiet syllables louder", "Macht leise Silben lauter"));               tame.setTooltip (tr ("Makes loud syllables quieter", "Macht laute Silben leiser"));
     breath.setTooltip (tr ("Breaths automatically quieter (left) or emphasized (right)", "Atmer automatisch leiser (links) oder betonen (rechts)"));
@@ -728,6 +739,7 @@ void ChainPage::resized()
       limiter.setBounds (c.getRight() - 86, c.getY() + 12, 72, 22);
       compSel.setBounds (c.getX() + 14, c.getY() + 42, c.getWidth() - 28, 22);
       push.setBounds (c.getX() + (c.getWidth() - 220) / 2, c.getY() + 70, 220, 228);
+      pushXBtn.setBounds (push.getX() + 110 - 13, push.getY() + 56 - 13, 26, 26);
       auto lower = Rectangle<int> (c.getX() + 12, c.getY() + 320, c.getWidth() - 24, c.getHeight() - 332);
       meters.setBounds (lower.removeFromRight (100));
       const int kw = lower.getWidth() / 2, kh = lower.getHeight() / 2;
@@ -799,6 +811,10 @@ void ChainPage::resized()
 
 void ChainPage::tick (float)
 {
+    if (const bool x = param (proc, pid::pushX) > 0.5f; x != pushXShown)
+    {   // EXTREME: Bogen kräftiger, Anzeige 100 .. 200 %
+        pushXShown = x; push.slider.getProperties().set ("extreme", x); push.slider.updateText(); push.repaint();
+    }
     if (const int ct = (int) param (proc, pid::compType); ct != shownComp)
     {
         shownComp = ct; cache.invalidate(); repaint();
@@ -2724,10 +2740,11 @@ HarmonicFxPage::HarmonicFxPage (KMVocalPushProcessor& p)
       dlyOrbitRate (p.apvts, pid::hxDlyOrbitRate, tr ("ORBIT SPEED", "KREIS-TEMPO")),
       revMix (p.apvts, pid::hxRevMix, tr ("MIX", "ANTEIL")), revSize (p.apvts, pid::hxRevSize, tr ("SIZE", "GRÖSSE")), revGlide (p.apvts, pid::hxRevGlideDiv, tr ("GLIDE", "GLEITEN")),
       revDuck (p.apvts, pid::hxRevDuck, tr ("DUCKING", "ABSENKUNG")), revOrbitRate (p.apvts, pid::hxRevOrbitRate, tr ("ORBIT SPEED", "KREIS-TEMPO")),
+      revVocal (p.apvts, pid::hxRevVocal, tr ("VOCAL", "STIMME")), revSynth (p.apvts, pid::hxRevSynth, tr ("SYNTH", "SYNTH")),
       fxMuteAtt (p.apvts, pid::hxMuteLead, fxMuteBtn)
 {
     for (auto* c : std::initializer_list<Component*> { &chordScreen, &dlyScreen, &revScreen, &dlyPower, &revPower, &dlyMode, &dlyOct, &revType, &revVoicing,
-                                                       &dlyOrbit, &revOrbit, &dlyFilter, &revEq, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate })
+                                                       &dlyOrbit, &revOrbit, &dlyFilter, &revEq, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate, &revVocal, &revSynth })
         addAndMakeVisible (c);
     // Notenwert + Stimme sitzen direkt in den L/R-Lanes (über dem Bildschirm)
     auto combo = [&] (ComboBox& c, const StringArray& items, const String& id, std::unique_ptr<ComboBoxParameterAttachment>& att)
@@ -2749,6 +2766,8 @@ HarmonicFxPage::HarmonicFxPage (KMVocalPushProcessor& p)
     dlyOrbit.setTooltip (tr ("ORBIT: the repeats circle around your head (best on headphones)", "KREISEN: die Wiederholungen kreisen hörbar um den Kopf (am besten mit Kopfhörer)"));
     revOrbit.setTooltip (tr ("ORBIT: the reverb voices slowly circle around the lead", "KREISEN: die Hall-Stimmen kreisen langsam um die Hauptstimme"));
     revVoicing.setTooltip (tr ("TRIAD: the reverb sings the chord  ·  BIG CHORD: 6 voices over about 2 octaves, like a choir", "DREIKLANG: der Hall singt den Akkord  ·  GROSSER AKKORD: 6 Stimmen über rund 2 Oktaven, wie ein Chor"));
+    revVocal.setTooltip (tr ("Volume of the reverb made from your own voice", "Lautstärke des Halls aus deiner eigenen Stimme"));
+    revSynth.setTooltip (tr ("Volume of the smooth, gliding synth layer – it takes its colour from your voice and fades like a reverb", "Lautstärke der weichen, gleitenden Synth-Fläche – sie nimmt die Klangfarbe deiner Stimme an und klingt aus wie ein Hall"));
     revGlide.setTooltip (tr ("How long the reverb voices glide into the next chord, in note values of the song tempo (they always arrive in time)", "Wie lange die Hall-Stimmen in den nächsten Akkord gleiten, als Notenwert im Song-Tempo (sie kommen immer rechtzeitig an)"));
     dlyFb.setTooltip (tr ("Number of repeats", "Wie viele Wiederholungen"));
     for (auto* c : { &dlyDivL, &dlyDivR }) c->setTooltip (tr ("Note value of the repeats", "Notenwert der Wiederholungen"));
@@ -2808,8 +2827,8 @@ void HarmonicFxPage::resized()
         revType.setBounds (row.removeFromLeft (296)); row.removeFromLeft (14); revVoicing.setBounds (row.removeFromLeft (226)); row.removeFromLeft (16);
         revOrbit.setBounds (row.removeFromLeft (110));
         in.removeFromTop (30);
-        row = in.removeFromTop (34); const int ms = (row.getWidth() - 4 * 14) / 5;
-        for (auto* s : { &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate }) { s->setBounds (row.removeFromLeft (ms)); row.removeFromLeft (14); }
+        row = in.removeFromTop (34); const int ms = (row.getWidth() - 6 * 10) / 7;
+        for (auto* s : { &revVocal, &revSynth, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate }) { s->setBounds (row.removeFromLeft (ms)); row.removeFromLeft (10); }
     }
 }
 
@@ -2844,7 +2863,7 @@ void HarmonicFxPage::tick (float phase)
     const bool dOn = master && param (proc, pid::hxDlyExt) > 0.5f, rOn = master && param (proc, pid::hxRevExt) > 0.5f;
     auto dim = [] (std::initializer_list<Component*> cs, bool on) { for (auto* c : cs) { const float a = on ? 1.0f : 0.55f; if (std::abs (c->getAlpha() - a) > 0.01f) c->setAlpha (a); } };
     dim ({ &dlyScreen, &dlyDivL, &dlyDivR, &dlyRoleL, &dlyRoleR, &dlyMode, &dlyOct, &dlyOrbit, &dlyFilter, &dlyMix, &dlyFb, &dlyDuck, &dlyOrbitRate }, dOn);
-    dim ({ &revScreen, &revType, &revVoicing, &revOrbit, &revEq, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate }, rOn);
+    dim ({ &revScreen, &revType, &revVoicing, &revOrbit, &revEq, &revMix, &revSize, &revGlide, &revDuck, &revOrbitRate, &revVocal, &revSynth }, rOn);
     const bool fixed = (int) param (proc, pid::hxDlyMode) == 1;
     dlyRoleL.setEnabled (fixed); dlyRoleR.setEnabled (fixed); dlyOct.setEnabled (! fixed);
     dlyOrbitRate.setEnabled (param (proc, pid::hxDlyOrbit) > 0.5f); revOrbitRate.setEnabled (param (proc, pid::hxRevOrbit) > 0.5f);
