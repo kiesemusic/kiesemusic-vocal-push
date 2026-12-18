@@ -19,6 +19,8 @@
 namespace km
 {
 
+static constexpr double kPiD = 3.14159265358979323846;
+
 class Denoiser
 {
 public:
@@ -28,13 +30,13 @@ public:
         F = fs <= 50000.0 ? 2048 : (fs <= 100000.0 ? 4096 : 8192);
         H = F / 4; B = F / 2 + 1;
         win.assign ((size_t) F, 0.0f);
-        for (int i = 0; i < F; ++i) win[(size_t) i] = (float) std::sqrt (0.5 - 0.5 * std::cos (2.0 * M_PI * i / F));
+        for (int i = 0; i < F; ++i) win[(size_t) i] = (float) std::sqrt (0.5 - 0.5 * std::cos (2.0 * kPiD * i / F));
         // FFT-Tabellen
         bitrev.assign ((size_t) F, 0);
         int lg = 0; while ((1 << lg) < F) ++lg;
         for (int i = 0; i < F; ++i) { int r = 0; for (int b = 0; b < lg; ++b) if (i & (1 << b)) r |= 1 << (lg - 1 - b); bitrev[(size_t) i] = r; }
         tw.resize ((size_t) F / 2);
-        for (int i = 0; i < F / 2; ++i) tw[(size_t) i] = std::complex<float> ((float) std::cos (2.0 * M_PI * i / F), (float) -std::sin (2.0 * M_PI * i / F));
+        for (int i = 0; i < F / 2; ++i) tw[(size_t) i] = std::complex<float> ((float) std::cos (2.0 * kPiD * i / F), (float) -std::sin (2.0 * kPiD * i / F));
         Z.assign ((size_t) F, {}); A.assign ((size_t) F, {});
         inL.assign ((size_t) F, 0.0f); inR.assign ((size_t) F, 0.0f);
         accL.assign ((size_t) (2 * F), 0.0f); accR.assign ((size_t) (2 * F), 0.0f);
