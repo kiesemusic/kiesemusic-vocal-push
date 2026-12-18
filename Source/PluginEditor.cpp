@@ -43,7 +43,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v20.1", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v20.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -486,7 +486,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
       mainPower (p.apvts, pid::mainOn), cleanPower (p.apvts, pid::cleanOn),
       lift (p.apvts, pid::lift, tr ("LIFT", "ANHEBEN")), tame (p.apvts, pid::tame, tr ("TAME", "BÄNDIGEN")),
       deess (p.apvts, pid::deess, tr ("DE-ESSER", "S-LAUTE")), breath (p.apvts, pid::breath, tr ("BREATH", "ATMER")), deharsh (p.apvts, pid::deharsh, tr ("DE-HARSH", "SCHÄRFE")), dereverb (p.apvts, pid::dereverb, tr ("DE-REVERB", "ENTHALLUNG")),
-      depop (p.apvts, pid::depop, tr ("DE-POP", "PLOPP-SCHUTZ")),
+      depop (p.apvts, pid::depop, tr ("DE-POP", "PLOPP-SCHUTZ")), denoise (p.apvts, pid::denoise, tr ("DENOISE", "ENTRAUSCHER")),
       harshRange (p.apvts, km::DeHarsh::kBands),
       satPower (p.apvts, pid::satOn), lofiPower (p.apvts, pid::lofiOn), dblPower (p.apvts, pid::dblOn),
       satTypes (p.apvts, pid::satType, kmlang::items (choices::sat), 1), lofiTypes (p.apvts, pid::lofiType, kmlang::items (choices::lofi), 1),
@@ -499,7 +499,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
 {
     for (auto* c : std::initializer_list<Component*> { &push, &gain, &tone, &body, &mix, &limiter, &compSel, &meters,
                                                        &mainPower, &cleanPower, &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen,
-                                                       &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop,
+                                                       &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop, &denoise,
                                                        &satPower, &lofiPower, &dblPower, &satScreen, &lofiScreen, &satTypes, &lofiTypes, &satAmt, &lofiAmt, &width,
                                                        &spacePower, &dlyOn, &revOn, &dlyExt, &revExt, &dlyScreen, &revScreen, &dlyTypes, &revTypes, &dlyDiv,
                                                        &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &revSize, &revMix, &revDuck })
@@ -515,6 +515,26 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     pushXAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pid::pushX, pushXBtn);
     addAndMakeVisible (pushXBtn);
     push.slider.textFromValueFunction = [this] (double v) { return String (roundToInt (v) + (param (proc, pid::pushX) > 0.5f ? 100 : 0)) + " %"; };
+
+    // DELTA-Knöpfe: kehren das Modul um – man hört NUR, was herausgefiltert wird
+    {
+        const String ids[5] = { pid::dDeess, pid::dBreath, pid::dDereverb, pid::dDepop, pid::dDenoise };
+        for (int i = 0; i < 5; ++i)
+        {
+            auto& b = deltaBtn[(size_t) i];
+            b.setButtonText (String::fromUTF8 ("\xce\x94"));
+            b.setClickingTogglesState (true);
+            b.setColour (TextButton::buttonColourId, Colours::transparentBlack);
+            b.setColour (TextButton::buttonOnColourId, kmui::col::orange);
+            b.setColour (TextButton::textColourOffId, kmui::th().valueDim);
+            b.setColour (TextButton::textColourOnId, Colours::black);
+            b.setTooltip (tr ("DELTA: hear ONLY what this module removes (for checking)", "DELTA: NUR hören, was dieses Modul herausnimmt (zur Kontrolle)"));
+            deltaAtt[(size_t) i] = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, ids[i], b);
+            addAndMakeVisible (b);
+        }
+    }
+    denoise.setTooltip (tr ("Removes constant background noise (hum, hiss, buzz) – no gate, breaths stay natural",
+                            "Nimmt durchgehende Hintergrundgeräusche raus (Brummen, Rauschen, Surren) – kein Gate, Atmer bleiben natürlich"));
 
     // Info zum Kompressor-Typ: nur die 3 Schlagworte des gewählten Typs (wird in tick() aktualisiert)
     lift.setTooltip (tr ("Makes quiet syllables louder", "Macht leise Silben lauter"));               tame.setTooltip (tr ("Makes loud syllables quieter", "Macht laute Silben leiser"));
@@ -756,7 +776,9 @@ void ChainPage::resized()
       deessScreen.setBounds (c.getX(), y, c.getWidth(), sh); y += sh + 4;
       deess.setBounds (c.getX() + (c.getWidth() - 110) / 2, y, 110, kh); y += kh + 10;
       breathScreen.setBounds (c.getX(), y, c.getWidth(), sh); y += sh + 4;
-      breath.setBounds (c.getX() + (c.getWidth() - 110) / 2, y, 110, jmin (kh, cardDyn.getBottom() - y - 8)); }
+      breath.setBounds (c.getX() + (c.getWidth() - 110) / 2, y, 110, jmin (kh, cardDyn.getBottom() - y - 8));
+      deltaBtn[0].setBounds (deess.getRight() + 2, deess.getY() + 2, 22, 20);
+      deltaBtn[1].setBounds (breath.getRight() + 2, breath.getY() + 2, 22, 20); }
     // REPAIR: De-Harsh · De-Reverb · De-Pop
     { auto c = cardRes.reduced (12, 0); int y = cardRes.getY() + 44;
       const int kh = 104;
@@ -765,7 +787,10 @@ void ChainPage::resized()
       dereverbScreen.setBounds (c.getX(), y, c.getWidth(), 56); y += 60;
       dereverb.setBounds (c.getX() + (c.getWidth() - 110) / 2, y, 110, kh); y += kh + 8;
       depopScreen.setBounds (c.getX(), y, c.getWidth(), 40); y += 44;
-      depop.setBounds (c.getX() + (c.getWidth() - 110) / 2, y, 110, jmin (kh, cardRes.getBottom() - y - 8)); }
+      { const int half = c.getWidth() / 2, hh = jmin (kh, cardRes.getBottom() - y - 8);
+        depop.setBounds (c.getX(), y, half, hh); denoise.setBounds (c.getX() + half, y, c.getWidth() - half, hh);
+        deltaBtn[3].setBounds (depop.getRight() - 22, y, 22, 20); deltaBtn[4].setBounds (denoise.getRight() - 22, y, 22, 20); }
+      deltaBtn[2].setBounds (dereverb.getRight() + 2, dereverb.getY() + 2, 22, 20); }
     // COLOR: drei eigene Kästchen mit An/Aus
     { const int x = cardColor.getX() + 10, w = cardColor.getWidth() - 20;
       boxSat  = { x, cardColor.getY() + 12, w, 222 };
@@ -852,7 +877,8 @@ void ChainPage::tick (float)
     if (changed (pRev, revV * 1000 + revDuckV + param (proc, pid::revSize) + param (proc, pid::revType) * 1000, 0.1f)) revScreen.repaint();
 
     const bool cOn = param (proc, pid::cleanOn) > 0.5f, sOn = param (proc, pid::spaceOn) > 0.5f;
-    dim ({ &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen, &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop }, cOn);
+    dim ({ &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen, &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop, &denoise,
+           &deltaBtn[0], &deltaBtn[1], &deltaBtn[2], &deltaBtn[3], &deltaBtn[4] }, cOn);
     dim ({ &push, &compSel }, param (proc, pid::mainOn) > 0.5f);
     dim ({ &satScreen, &satTypes, &satAmt }, param (proc, pid::satOn) > 0.5f);
     dim ({ &lofiScreen, &lofiTypes, &lofiAmt }, param (proc, pid::lofiOn) > 0.5f);

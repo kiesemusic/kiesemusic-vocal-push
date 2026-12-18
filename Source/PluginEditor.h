@@ -141,7 +141,10 @@ private:
     kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, breathScreen { "BREATH" },
                        harshScreen { "DE-HARSH" }, dereverbScreen { "DE-REVERB" }, depopScreen { "PLOSIVE + KLICKS" };
     kmui::Knob lift, tame;
-    kmui::Knob deess, breath, deharsh, dereverb, depop;
+    kmui::Knob deess, breath, deharsh, dereverb, depop, denoise;
+    // Delta: nur hören, was das Modul herausnimmt (DE-ESSER, BREATH, DE-REVERB, DE-POP, ENTRAUSCHER)
+    std::array<juce::TextButton, 5> deltaBtn;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 5> deltaAtt;
     HarshRange harshRange;
     // COLOR
     kmui::PowerButton satPower, lofiPower, dblPower;

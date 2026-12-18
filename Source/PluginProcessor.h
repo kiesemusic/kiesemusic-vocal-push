@@ -4,6 +4,7 @@
 #include "KMAra.h"
 #include "dsp/KMVocalChain.h"
 #include "dsp/KMPopChoir.h"
+#include "dsp/KMDenoise.h"
 #include <thread>
 
 // Parameter-IDs
@@ -26,7 +27,8 @@ namespace pid
         cRevDiv = "cRevDiv", cGateDiv = "cGateDiv",
         cGlideLen = "cGlideLen", cMonsterL = "cMonsterL", cMonsterR = "cMonsterR", cGlideDepth = "cGlideDepth", cGlideStart = "cGlideStart", cGlideTempo = "cGlideTempo",
         cGlideLC = "cGlideLC", cGlideHC = "cGlideHC", cOctLC = "cOctLC", cOctHC = "cOctHC",
-        breath = "breath", depop = "depop",
+        breath = "breath", depop = "depop", denoise = "denoise",
+        dDeess = "deltaDeess", dBreath = "deltaBreath", dDereverb = "deltaDereverb", dDepop = "deltaDepop", dDenoise = "deltaDenoise",
         cOctMode = "cOctMode", cChoirNote = "cChoirNote",
         cPitchOn = "cPitchOn", cPitchMode = "cPitchMode", cPitchTime = "cPitchTime", cPitchDepth = "cPitchDepth", cPitchLevel = "cPitchLevel",
         chainOn = "chainOn", creativeOn = "creativeOn", harshLo = "harshLo", harshHi = "harshHi",
@@ -94,6 +96,7 @@ struct MeterBus
     std::array<std::atomic<float>, km::cfCount> creative {};
     std::atomic<float> pitch { 0 }, net { 0 }, pitchProgress { 0 };
     std::atomic<bool> choirLow { false };
+    std::atomic<float> denoiseDb { 0 }, denoiseBreath { 0 };
     std::atomic<float> burp { 0 }, popDb { 0 }, clickAct { 0 }, breathDb { 0 }, breathK { 0 };
     std::atomic<int>   latencyMs { 0 };
     std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {};
@@ -307,6 +310,9 @@ private:
     km::BurpBank burpBank;
     km::BurpStage burpStage;            // NICHT DRÜCKEN – ganz vorne, vor allen Effekten
     std::atomic<int> preLatency { 0 };
+    km::Denoiser denoiser;              // ENTRAUSCHER – ganz vorne (vor NICHT DRÜCKEN und den Harmonien)
+    juce::AudioBuffer<float> dnDelta, deltaRing; int deltaRingPos = 0; float deltaFade = 0.0f;   // Delta-Abhören (Entrauscher + CLEAN UP)
+    juce::AudioBuffer<float> coreDeltaRing; int coreDeltaPos = 0;
     km::ChainMeters chainMeters;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     double baseRate = 48000.0, blockPpq = 0.0;

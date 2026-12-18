@@ -237,76 +237,101 @@ private:
 // 4 Bänder (LR4-Weichen). Pro Band wird der Abklingvorgang nach jeder Silbe erkannt
 // (Pegel fällt unter die gehaltene Spitze) und beschleunigt abgesenkt – Direktschall bleibt.
 //==============================================================================
-// DE-POP: Plosive (P/B-Wummer unter 150 Hz) und Mundklicks (kurze Spitzen über 2,5 kHz) automatisch glätten.
-// 2 ms Lookahead; Bänder werden per Subtraktion getrennt (ohne Eingriff = exakt das Original).
+// DE-POP (v20.2): greift nur bei echten Plopps und Mundklicks ein, sonst bleibt die Stimme unverändert.
+//  Plopp (P/B): plötzlicher Tiefen-Stoß deutlich über dem üblichen Tiefenanteil dieser Stimme ->
+//               nur das Band unter 150 Hz wird leiser (Linkwitz-Riley-Weiche, phasenrichtig).
+//  Klick: Höhen-Spitze < 1,5 ms, die danach sofort abklingt (ein T/S klingt nach und bleibt unangetastet)
+//         -> kurze Reparatur (Tiefpass 4 kHz, ~2,5 ms) genau an der Stelle.
+// 14 ms Vorschau. delta() = genau das Entfernte.
 class DePop
 {
 public:
     void prepare (double sampleRate)
     {
-        fs = sampleRate; D = std::max (1, (int) std::round (0.006 * fs));
+        fs = sampleRate; D = std::max (1, (int) std::round (0.014 * fs));
         for (auto& d : line) d.prepare (D + 8);
-        hpA.highPass (fs, 170); hpB.highPass (fs, 170); lpA.lowPass (fs, 3000); lpB.lowPass (fs, 3000); detLow.lowPass (fs, 150); detHp.highPass (fs, 2500); detMid.highPass (fs, 300);
-        att = timeCoef (0.5, fs); rel = timeCoef (40.0, fs); fA = timeCoef (1.0, fs); fR = timeCoef (30.0, fs); sR = timeCoef (200.0, fs);
-        rmsC = timeCoef (15.0, fs); cAtt = timeCoef (0.3, fs); sR = timeCoef (300.0, fs); cRel = timeCoef (4.0, fs);
-        holdN = (int) (0.0025 * fs);
+        for (int c = 0; c < 2; ++c) { split[c].set (fs, 150.0); lpC[c].lowPass (fs, 4000.0); }
+        dLow.lowPass (fs, 150); dMidH.highPass (fs, 250); dMidL.lowPass (fs, 2500); dHf.highPass (fs, 3000);
+        lfF = timeCoef (1.5, fs); lfS = timeCoef (60.0, fs); vC = timeCoef (8.0, fs); baseC = timeCoef (2000.0, fs);
+        gAtt = timeCoef (1.0, fs); gRel = timeCoef (40.0, fs); hShort = timeCoef (0.25, fs); hBg = timeCoef (30.0, fs);
+        cUp = timeCoef (0.2, fs); cDn = timeCoef (0.8, fs);
         reset();
     }
     void reset()
     {
         for (auto& d : line) d.reset();
-        hpA.reset(); hpB.reset(); lpA.reset(); lpB.reset(); detLow.reset(); detHp.reset(); detMid.reset();
-        eLow = eHigh = sLow = rms = 0; gL = gC = 0; hold = 0; popDb = 0; clickFlash = 0;
+        for (int c = 0; c < 2; ++c) { split[c].reset(); lpC[c].reset(); }
+        dLow.reset(); dMidH.reset(); dMidL.reset(); dHf.reset();
+        eLf = eLs = eV = 0; base = 0.3; gP = 0; holdP = 0; hs = 0; bg = 1e-9; gC = 0; spikeLen = 0; spikePk = 0; waitN = -1; schedStart = -1; schedLen = 0;
+        popDb = 0; clickFlash = 0; dlt[0] = dlt[1] = 0;
     }
     int latencySamples() const { return D; }
 
     inline void process (double& l, double& r, int numCh, double amount)
     {
+        if (numCh < 2) r = l;
         line[0].push (l); line[1].push (r);
-        const double dl = line[0].readInt (D), dr = numCh > 1 ? line[1].readInt (D) : dl;
-        if (amount <= 0.001 && gL < 1e-4 && gC < 1e-4) { l = dl; r = dr; return; }
-
-        // Erkennung auf dem unverzögerten Signal
-        const double x = numCh > 1 ? 0.5 * (l + r) : l;
-        const double lo = std::abs (detLow.process (x, 0)), hi = detMid.process (x, 0);
-        eLow += (lo > eLow ? fA : fR) * (lo - eLow);
-        eHigh += (std::abs (hi) > eHigh ? fA : fR) * (std::abs (hi) - eHigh);
-        sLow += sR * (lo - sLow);                      // Langzeit-Bass der Stimme (300 ms)
-        const double ratio = eLow / (eHigh + 1e-6);
-        const double thr = 2.6 - 1.4 * amount;
-        double tL = 0.0;                                   // Anteil des Hochpass-Signals (0 = Original)
-        if (eLow > 0.006 && ratio > thr && eLow > sLow * 1.8)
-            tL = std::min (1.0, 0.45 + 0.55 * amount + 0.1 * (ratio / thr - 1.0));
-        gL += (tL > gL ? att : rel) * (tL - gL);
-
-        const double h = detHp.process (x, 0);
-        rms += rmsC * (h * h - rms);
-        const double k = 10.0 - 6.0 * amount;
-        if (std::abs (h) > 0.004 && h * h > k * k * (rms + 1e-9)) { hold = holdN; clickFlash = 1.0; }
-        const double tC = hold > 0 ? 0.6 + 0.4 * amount : 0.0;
-        if (hold > 0) --hold;
-        gC += (tC > gC ? cAtt : cRel) * (tC - gC);
-
-        // weiches Überblenden zu gefilterten Varianten nur während Plosiv/Klick (sonst exakt das Original)
+        const double dl = line[0].readInt (D), dr = line[1].readInt (D);
+        const double x = 0.5 * (l + r);
+        // --- P/B
+        const double lo = dLow.process (x, 0), mid = dMidL.process (dMidH.process (x, 0), 0);
+        eLf += lfF * (lo * lo - eLf); eLs += lfS * (lo * lo - eLs); eV += vC * (mid * mid - eV);
+        const double lv = eLf / (eV + 1e-12), rise = eLf / (eLs + 1e-12);
+        if (eV > 1e-6 && holdP == 0) base += baseC * (std::min (lv, 3.0) - base);
+        const double need = std::max (1.5, base * (8.0 - 4.0 * amount));
+        if (amount > 0.001 && eLf > 2e-6 && rise > 3.0 && lv > need) holdP = (int) (0.035 * fs);
+        const double tP = holdP > 0 ? std::min (1.0, 0.5 + 0.5 * amount) : 0.0;
+        if (holdP > 0) --holdP;
+        gP += (tP > gP ? gAtt : gRel) * (tP - gP);
+        // --- Klick
+        const double h = dHf.process (x, 0);
+        hs += hShort * (h * h - hs);
+        const double k = 16.0 - 8.0 * amount;
+        if (amount > 0.001 && hs > k * bg && hs > 1e-7) { ++spikeLen; spikePk = std::max (spikePk, hs); waitN = -1; }
+        else
+        {
+            if (spikeLen > 0 && spikeLen < (int) (0.0015 * fs)) { waitN = (int) (0.006 * fs); clickLen = spikeLen; }
+            spikeLen = 0;
+            bg += hBg * (hs - bg);
+        }
+        if (waitN > 0)
+        {
+            if (hs > 0.03 * spikePk) waitN = -1;
+            else if (--waitN == 0)
+            {
+                const int age = (int) (0.006 * fs) + clickLen;
+                schedStart = std::max (0, D - age - (int) (0.0005 * fs)); schedLen = clickLen + (int) (0.001 * fs); spikePk = 0; waitN = -1;
+            }
+        }
+        if (spikeLen == 0 && waitN < 0) spikePk *= 0.99;
+        double tC = 0.0;
+        if (schedStart >= 0) { if (schedStart == 0) { tC = amount; clickFlash = 1.0; if (--schedLen <= 0) schedStart = -1; } else --schedStart; }
+        gC += (tC > gC ? cUp : cDn) * (tC - gC);
         auto fix = [&] (double v, int c)
         {
-            const double hp = hpB.process (hpA.process (v, c), c);
-            double y = v + gL * (hp - v);
-            const double lp = lpB.process (lpA.process (y, c), c);
-            return y + gC * (lp - y);
+            double low, high; split[c].split (v, c, low, high);
+            const double y = high + (1.0 - 0.92 * gP) * low;
+            const double lp = lpC[c].process (y, 0);
+            const double o = y + gC * (lp - y);
+            dlt[c] = (high + low) - o;
+            return o;
         };
-        l = fix (dl, 0); r = numCh > 1 ? fix (dr, 1) : l;
-        popDb = -24.0 * gL;
+        l = fix (dl, 0); r = fix (dr, 1);
+        if (numCh < 2) dlt[1] = dlt[0];
+        popDb = gainToDb (1.0 - 0.92 * gP + 1e-6);
         clickFlash *= 0.9997;
     }
     double plosiveDb() const { return popDb; }
     double clickActivity() const { return clickFlash; }
+    double delta (int c) const { return dlt[c]; }
 private:
-    double fs = 48000, att = 0, rel = 0, fA = 0, fR = 0, sR = 0, rmsC = 0, cAtt = 0, cRel = 0;
-    double eLow = 0, eHigh = 0, sLow = 0, rms = 0, gL = 0, gC = 0, popDb = 0, clickFlash = 0;
-    int D = 96, hold = 0, holdN = 120;
+    double fs = 48000; int D = 672;
     std::array<DelayLine, 2> line;
-    Biquad hpA, hpB, lpA, lpB, detLow, detHp, detMid;
+    LR4 split[2]; Biquad lpC[2], dLow, dMidH, dMidL, dHf;
+    double lfF = 0, lfS = 0, vC = 0, baseC = 0, gAtt = 0, gRel = 0, hShort = 0, hBg = 0, cUp = 0, cDn = 0;
+    double eLf = 0, eLs = 0, eV = 0, base = 0.3, gP = 0, hs = 0, bg = 1e-9, gC = 0, spikePk = 0, popDb = 0, clickFlash = 0;
+    double dlt[2] = { 0, 0 };
+    int holdP = 0, spikeLen = 0, waitN = -1, clickLen = 0, schedStart = -1, schedLen = 0;
 };
 
 //==============================================================================
@@ -370,7 +395,7 @@ public:
 
     inline void process (double& l, double& r, int numCh, double amount)
     {
-        if (amount <= 0.001) { reduction = 0.0; return; }
+        if (amount <= 0.001) { reduction = 0.0; dl = dr = 0.0; return; }
         double bl[kB], br[kB];
         splitBands (l, 0, bl);
         if (numCh > 1) splitBands (r, 1, br); else std::copy (bl, bl + kB, br);
@@ -389,11 +414,12 @@ public:
         }
         reduction += 0.01 * (maxRed - reduction);
 
-        l = 0; r = 0;
-        for (int b = 0; b < kB; ++b) { l += bl[b] * g[(size_t) b]; r += br[b] * g[(size_t) b]; }
-        if (numCh < 2) r = l;
+        l = 0; r = 0; dl = 0; dr = 0;
+        for (int b = 0; b < kB; ++b) { l += bl[b] * g[(size_t) b]; r += br[b] * g[(size_t) b]; dl += bl[b] * (1.0 - g[(size_t) b]); dr += br[b] * (1.0 - g[(size_t) b]); }
+        if (numCh < 2) { r = l; dr = dl; }
     }
     double reductionDb() const { return reduction; }
+    double delta (int c) const { return c == 0 ? dl : dr; }   // genau das Entfernte (gleiche Phase wie die Ausgabe)
 
 private:
     inline void splitBands (double x, int ch, double* out)
@@ -410,7 +436,7 @@ private:
         out[0] = ll; out[1] = lh; out[2] = hl; out[3] = hh;
     }
 
-    double fs = 48000, fastAtt = 0, fastRel = 0, holdRel = 0, gSm = 0, reduction = 0;
+    double fs = 48000, fastAtt = 0, fastRel = 0, holdRel = 0, gSm = 0, reduction = 0, dl = 0, dr = 0;
     LR4 x0, x1, x2, apLow, apHigh, apLow2, apHigh2;
     std::array<double, kB> fast {}, hold {}, g {};
 };

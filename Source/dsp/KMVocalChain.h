@@ -1,4 +1,4 @@
-// KieseMusic Vocal Push – Signalkette v8
+// KieseMusic Vocal Push – Signalkette v8 (v20.2: Konsonanten-Schutz, neuer DE-POP, Delta, Gain-Match)
 //
 // CORE (2x Oversampling):
 //  IN ─┬─ [CLEAN UP: Rider ─ De-Ess ─ De-Harsh ─ De-Reverb] ─ PUSH (Up+Down, Lookahead) ─ GAIN
@@ -24,6 +24,7 @@ struct ChainParams
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
     float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, depop = 0.0f, breath = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
     bool chainOn = true;
+    bool  dDepop = false, dBreath = false, dDeess = false, dDereverb = false;   // Delta: nur das hören, was das Modul herausnimmt
     bool  compOn = true;  // false = Kompressor überbrücken (Harmonien haben eigene Kompression pro Stimme)
     int   compType = 0;   // 0 = PUSH, 1 = OPTO, 2 = VELVET (Auswahl-Reihenfolge im Plugin: VELVET, PUSH, OPTO)
     int   satType = 0;  float satAmt = 0.0f;
@@ -45,6 +46,71 @@ struct ChainMeters
 };
 
 //==============================================================================
+// KONSONANTEN-SCHUTZ (v20.2): Der Kompressor regelt auf die Vokale; kurze Konsonanten rutschen sonst durch
+// (P knallt) oder werden weggedrückt (T, Zischlaute). Hier bekommen Konsonanten das trockene Signal mal der
+// Verstärkung, die der Kompressor gerade dem Vokal gibt – also dasselbe Verhältnis wie im Original.
+// Erkennung auf dem unverzögerten Signal (= Vorschau um die Kompressor-Latenz), Anwendung auf das verzögerte.
+class ConsonantGuard
+{
+public:
+    void prepare (double sampleRate)
+    {
+        fs = sampleRate;
+        vHp.highPass (fs, 200); vLp.lowPass (fs, 2500); hHp.highPass (fs, 3500); lLp.lowPass (fs, 150);
+        oHp.highPass (fs, 200); oLp.lowPass (fs, 2500); dHp.highPass (fs, 200); dLp.lowPass (fs, 2500);
+        for (int c = 0; c < 2; ++c) { pHp1[c].highPass (fs, 160); pHp2[c].highPass (fs, 160); }
+        c2 = timeCoef (2.0, fs); c5 = timeCoef (5.0, fs); c40 = timeCoef (40.0, fs); cg = timeCoef (8.0, fs);
+        cwA = timeCoef (1.0, fs); cwR = timeCoef (25.0, fs); pwR = timeCoef (30.0, fs);
+        vDec = std::pow (10.0, -0.6 / fs);
+        reset();
+    }
+    void reset()
+    {
+        vHp.reset(); vLp.reset(); hHp.reset(); lLp.reset(); oHp.reset(); oLp.reset(); dHp.reset(); dLp.reset();
+        for (int c = 0; c < 2; ++c) { pHp1[c].reset(); pHp2[c].reset(); }
+        eV = eH = eL = eF = eS = 0; cwE = pwE = 0; eo = ed = 0; g = 1.0; vRef = 1e-6;
+    }
+    // l/r: Eingang des Kompressors (unverzögert) · dl/dr: dasselbe Signal zeitgleich mit dem Kompressor-Ausgang · ol/orr: Kompressor-Ausgang (wird angepasst)
+    inline void process (double l, double r, double dl, double dr, double& ol, double& orr, int numCh)
+    {
+        if (numCh < 2) { r = l; dr = dl; }
+        // Erkennung (Vorschau)
+        const double x = 0.5 * (l + r);
+        const double xv = vLp.process (vHp.process (x, 0), 0), xh = hHp.process (x, 0), xl = lLp.process (x, 0);
+        eV += c5 * (xv * xv - eV); eH += c2 * (xh * xh - eH); eL += c2 * (xl * xl - eL);
+        eF += c2 * (x * x - eF); eS += c40 * (x * x - eS);
+        const double hv = eH / (eV + 1e-12), lv = eL / (eV + 1e-12), tr = eF / (eS + 1e-12);
+        const bool audible = eF > 1e-6;
+        double c = 0.0, pp = 0.0;
+        if (audible) c = std::clamp ((10.0 * std::log10 (hv + 1e-12) + 6.0) / 8.0, 0.0, 1.0);          // Zisch/T/K
+        if (audible && tr > 8.0 && hv > 0.15) c = std::max (c, std::clamp ((tr - 8.0) / 8.0, 0.0, 1.0));    // Stoß
+        if (audible && lv > 2.0 && tr > 4.0) pp = std::clamp ((lv - 2.0) / 3.0, 0.0, 1.0);                  // P/B
+        c = std::max (c, pp);
+        cwE += (c > cwE ? cwA : cwR) * (c - cwE);
+        pwE += (pp > pwE ? cwA : pwR) * (pp - pwE);
+        // Vokal-Verstärkung des Kompressors (nur nahe am Vokal-Spitzenpegel gemessen, an Konsonanten gehalten)
+        const double dm = 0.5 * (dl + dr), om = 0.5 * (ol + orr);
+        const double dv = dLp.process (dHp.process (dm, 0), 0), ov = oLp.process (oHp.process (om, 0), 0);
+        ed += c5 * (dv * dv - ed); eo += c5 * (ov * ov - eo);
+        if (ed > vRef) vRef = ed; else vRef *= vDec;
+        if (cwE < 0.3 && ed > vRef * 0.01) { const double t = std::sqrt ((eo + 1e-14) / (ed + 1e-14)); g += cg * (std::clamp (t, 0.05, 30.0) - g); }
+        if (cwE < 1e-4) return;
+        auto fix = [&] (double d, double o, int ch)
+        {
+            const double hp = pHp2[ch].process (pHp1[ch].process (d, 0), 0);
+            const double cons = (d + 0.75 * pwE * (hp - d)) * g;
+            return o + cwE * (cons - o);
+        };
+        ol = fix (dl, ol, 0);
+        orr = numCh > 1 ? fix (dr, orr, 1) : ol;
+    }
+private:
+    double fs = 48000, c2 = 0, c5 = 0, c40 = 0, cg = 0, cwA = 0, cwR = 0, pwR = 0, vDec = 1;
+    double eV = 0, eH = 0, eL = 0, eF = 0, eS = 0, cwE = 0, pwE = 0, eo = 0, ed = 0, g = 1, vRef = 1e-6;
+    Biquad vHp, vLp, hHp, lLp, oHp, oLp, dHp, dLp, pHp1[2], pHp2[2];
+};
+
+//==============================================================================
 class CoreChain
 {
 public:
@@ -61,9 +127,13 @@ public:
         for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
         smoothC = timeCoef (20.0, fs);
         fadeStep = 1.0 / (0.02 * fs);
-        lvlC = timeCoef (5000.0, fs); trimC = timeCoef (1500.0, fs);
+        lvlC = timeCoef (5000.0, fs); trimC = timeCoef (700.0, fs);
         levRmsC = timeCoef (25.0, fs); levRefC = timeCoef (4000.0, fs); levAtt = timeCoef (12.0, fs); levRel = timeCoef (300.0, fs);
         levHp.highPass (fs, 150.0); levLp.lowPass (fs, 2500.0);
+        gmC = timeCoef (2000.0, fs);
+        for (auto& d : popDeltaDly) d.prepare (rider.latencySamples() + 8);
+        for (auto& d : deltaDly) d.prepare (compLatency() + 8);
+        cons.prepare (fs);
         snap = true;
         reset();
     }
@@ -73,7 +143,11 @@ public:
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
+        for (auto& d : popDeltaDly) d.reset();
+        for (auto& d : deltaDly) d.reset();
+        cons.reset(); gmPre = gmPost = 0.0; deltaK = 0.0; levInit = false; levRef = -30.0; levGr = 0.0; levG = 1.0; trimG = 1.0;
     }
+    bool deltaActive() const { return deltaK > 0.0 || target.dDepop || target.dBreath || target.dDeess || target.dDereverb; }
     InputRider& inputRider() { return rider; }
     double extremeRef() const { return ratio0; }
     int cleanLatency() const { return rider.latencySamples() + dePop.latencySamples(); }
@@ -110,12 +184,18 @@ public:
                 ul = riderBypass[0].readInt (cleanLatency()); ur = riderBypass[1].readInt (cleanLatency());
                 double cl = l, cr = r;
                 dePop.process (cl, cr, numCh, p.depop);          // Plosive & Klicks zuerst
+                // Delta DE-POP: liegt vor dem Rider -> um dessen Vorschau verzögern
+                popDeltaDly[0].push (p.dDepop ? dePop.delta (0) : 0.0); popDeltaDly[1].push (p.dDepop ? dePop.delta (1) : 0.0);
+                double dlt0 = popDeltaDly[0].readInt (rider.latencySamples()), dlt1 = popDeltaDly[1].readInt (rider.latencySamples());
+                if (rider.latencySamples() <= 0) { dlt0 = p.dDepop ? dePop.delta (0) : 0.0; dlt1 = p.dDepop ? dePop.delta (1) : 0.0; }
                 rider.process (cl, cr, numCh, p.lift, p.tame);
-                breath.process (cl, cr, numCh, p.breath);
-                deEss.process (cl, cr, numCh, p.deess);
+                { const double a = cl, b = cr; breath.process (cl, cr, numCh, p.breath); if (p.dBreath) { dlt0 += a - cl; dlt1 += b - cr; } }
+                { const double a = cl, b = cr; deEss.process (cl, cr, numCh, p.deess);   if (p.dDeess)  { dlt0 += a - cl; dlt1 += b - cr; } }
                 deHarsh.setRange (p.harshLo, p.harshHi);
                 deHarsh.process (cl, cr, numCh, p.deharsh);
                 deReverb.process (cl, cr, numCh, p.dereverb);
+                if (p.dDereverb) { dlt0 += deReverb.delta (0); dlt1 += deReverb.delta (1); }
+                deltaDly[0].push (cleanK * dlt0); deltaDly[1].push (cleanK * (numCh > 1 ? dlt1 : dlt0));
                 l = ul + cleanK * (cl - ul); r = ur + cleanK * (cr - ur);
             }
 
@@ -146,21 +226,24 @@ public:
                 }
                 // EXTREME: ruhige Nivellierstufe (misst nur den Vokalbereich, Zischlaute/Plosive lösen nichts aus),
                 // danach träger Pegelabgleich auf die Lautstärke bei 100 %
-                if (ex > 0.0 || levG < 0.999) levelerProcess (outL, outR, ex);
+                // GAIN-MATCH für EXTREME: gleiche Lautheit wie bei 100 % (Vergleich direkt vor/nach der Nivellierstufe)
                 {
-                    const double in2 = l * l + r * r, out2 = outL * outL + outR * outR;
-                    if (in2 > 2.0e-5) { inLvl += lvlC * (in2 - inLvl); preLvl += lvlC * (out2 - preLvl); }
-                    const double r0 = ratio0 > 0.0 ? ratio0 : kRatio0[std::clamp (p.compType, 0, 2)];
-                    double tg = 1.0;
-                    if (ex <= 0.0) { if (inLvl > 1.0e-6) ratio0 = ratio0 < 0.0 ? preLvl / inLvl : ratio0 + 0.5 * lvlC * (preLvl / inLvl - ratio0); }
-                    else if (preLvl > 1.0e-9 && inLvl > 1.0e-9) tg = std::clamp (std::sqrt (r0 * inLvl / preLvl) * dbToGain (0.5 * ex), 0.25, 4.0);
-                    trimG += trimC * (tg - trimG);
+                    const double pre2 = outL * outL + outR * outR;
+                    if (ex > 0.0 || levG < 0.999) levelerProcess (outL, outR, ex);
                     outL *= trimG; outR *= trimG;
+                    const double out2 = outL * outL + outR * outR;
+                    if (l * l + r * r > 2.0e-5) { gmPre += gmC * (pre2 - gmPre); gmPost += gmC * (out2 - gmPost); }
+                    // Regelschleife: Lautheit nach dem Abgleich = Lautheit bei 100 %
+                    if (ex > 0.0 && gmPost > 1.0e-12) trimG = std::clamp (trimG + trimC * trimG * (std::sqrt (gmPre / gmPost) - 1.0), 1.0, 10.0);
+                    else trimG += trimC * (1.0 - trimG);
                 }
                 // Überbrücken (gleiche Laufzeit): verzögertes Eingangssignal statt Kompressor
                 bypDelay[0].push (l); bypDelay[1].push (r);
                 compK = std::clamp (compK + (p.compOn ? fadeStep : -fadeStep), 0.0, 1.0);
                 const double bl = bypDelay[0].readInt (cl), br = bypDelay[1].readInt (cl);
+                // KONSONANTEN-SCHUTZ: an Konsonanten bekommt die Stimme die Verstärkung des umgebenden Vokals
+                // (natürliches Verhältnis wie im Original), P/B-Stöße dabei sanft entschärft
+                cons.process (l, r, bl, br, outL, outR, numCh);
                 l = bl + compK * (outL - bl); r = br + compK * (outR - br);
             }
             const double g = dbToGain (gainDb);
@@ -188,6 +271,13 @@ public:
             const double wet = mix * chainK;
             l = dL + wet * (l - dL);
             r = dR + wet * (r - dR);
+            // DELTA: statt der Kette nur das, was die gewählten CLEAN-UP-Module herausnehmen (zeitrichtig)
+            {
+                const bool dOn = p.dDepop || p.dBreath || p.dDeess || p.dDereverb;
+                deltaK = std::clamp (deltaK + (dOn ? fadeStep : -fadeStep), 0.0, 1.0);
+                const double xl = deltaDly[0].readInt (compLatency()), xr = deltaDly[1].readInt (compLatency());
+                if (deltaK > 0.0) { l += deltaK * (xl - l); r += deltaK * (xr - r); }
+            }
 
             ch[0][i] = (float) l;
             if (numCh > 1) ch[1][i] = (float) r;
@@ -209,11 +299,12 @@ private:
     bool snap = true;
     ChainParams target;
     InputRider rider; DePop dePop; BreathControl breath; DeEsser deEss, popDeEss; DeHarsh deHarsh; DeReverb deReverb; PushCompressor comp; comp::Opto opto; Velvet velvet;
-    std::array<DelayLine, 2> pushDelay, velDelay, bypDelay; double compK = 1.0;
+    std::array<DelayLine, 2> pushDelay, velDelay, bypDelay, popDeltaDly, deltaDly; double compK = 1.0, deltaK = 0.0, gmPre = 0.0, gmPost = 0.0, gmC = 0.0;
+    ConsonantGuard cons;
     static constexpr double kRatio0[3] = { 3.5, 8.9, 2.0 };   // typischer Pegel 100 % / Eingang je Kompressor (falls direkt mit EXTREME gestartet)
     // Nivellierstufe für EXTREME: RMS im Vokalbereich (150 Hz – 2,5 kHz), weiche Kennlinie, langsames Release
     double levPw = 1.0e-9, levRef = -30.0, levGr = 0.0, levG = 1.0, inLvl = 0.0, preLvl = 0.0, ratio0 = -1.0, trimG = 1.0, lvlC = 0.0, trimC = 0.0;
-    double levRmsC = 0.0, levRefC = 0.0, levAtt = 0.0, levRel = 0.0;
+    double levRmsC = 0.0, levRefC = 0.0, levAtt = 0.0, levRel = 0.0; bool levInit = false;
     Biquad levHp, levLp;
     void levelerProcess (double& l, double& r, double ex)
     {
@@ -221,7 +312,7 @@ private:
         const double sc = levLp.process (levHp.process (m, 0), 0);
         levPw += levRmsC * (sc * sc - levPw);
         const double x = 10.0 * std::log10 (levPw + 1.0e-12) + 3.0;
-        if (x > -50.0) levRef += levRefC * (x - levRef);              // typischer Pegel beim Singen (einige Sekunden)
+        if (x > -50.0) { if (! levInit) { levRef = x; levInit = true; } levRef += levRefC * (x - levRef); }   // typischer Pegel beim Singen (einige Sekunden)
         const double T = levRef - 1.0 - 7.0 * ex, R = 1.0 + 5.0 * ex, W = 10.0, d = x - T;
         double gr = 0.0;
         if (2.0 * d > W) gr = d - d / R;

@@ -148,6 +148,9 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::deharsh, "De-Harsh", 0, 100, 0, pct);
     fl (pid::dereverb,"De-Reverb", 0, 100, 0, pct);
     fl (pid::depop,   "De-Pop (Plosives & Clicks)", 0, 100, 0, pct);
+    fl (pid::denoise, "Denoiser", 0, 100, 0, pct);
+    bl (pid::dDeess, "Delta De-Esser", false); bl (pid::dBreath, "Delta Breath", false); bl (pid::dDereverb, "Delta De-Reverb", false);
+    bl (pid::dDepop, "Delta De-Pop", false); bl (pid::dDenoise, "Delta Denoiser", false);
     L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::breath, 1 }, "Breath", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return std::abs (v) < 0.5f ? String ("0") : (v < 0 ? String::fromUTF8 ("LEISER ") : String ("LAUTER ")) + String (roundToInt (std::abs (v))); })));
     auto hz = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"; };
@@ -340,7 +343,11 @@ void KMVocalPushProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     burpBank.prepare (sampleRate);
     burpStage.setBank (&burpBank);
     burpStage.prepare (sampleRate);
-    preLatency = burpStage.latencySamples();
+    denoiser.prepare (sampleRate);
+    dnDelta.setSize (2, jmax (1, samplesPerBlock) * 2); dnDelta.clear();
+    { int rs = 1; while (rs < (int) (sampleRate * 4.0) + samplesPerBlock) rs <<= 1;
+      deltaRing.setSize (2, rs); deltaRing.clear(); deltaRingPos = 0; coreDeltaRing.setSize (2, rs); coreDeltaRing.clear(); coreDeltaPos = 0; deltaFade = 0.0f; }
+    preLatency = burpStage.latencySamples() + denoiser.latencySamples();
     harmony.prepare (sampleRate, samplesPerBlock);
     harmonyBuf.setSize (2, jmax (1, samplesPerBlock) * 2);
     harmonyLatency = harmony.latencySamples();
@@ -444,6 +451,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.lift = get (pid::lift) / 100.0f;   p.tame = get (pid::tame) / 100.0f;
     p.deess = get (pid::deess) / 100.0f; p.deharsh = get (pid::deharsh) / 100.0f; p.dereverb = get (pid::dereverb) / 100.0f;
     p.depop = get (pid::depop) / 100.0f; p.breath = get (pid::breath) / 100.0f;
+    p.dDeess = get (pid::dDeess) > 0.5f; p.dBreath = get (pid::dBreath) > 0.5f; p.dDereverb = get (pid::dDereverb) > 0.5f; p.dDepop = get (pid::dDepop) > 0.5f;
     p.harshLo = get (pid::harshLo); p.harshHi = get (pid::harshHi);
     p.chainOn = get (pid::chainOn) > 0.5f;
     p.compOn = get (pid::mainOn) > 0.5f;              // MAIN aus: Kompressor überbrücken (gleiche Laufzeit)
@@ -474,11 +482,27 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     core.setParams (p);
     post.setParams (p);
 
+    // ENTRAUSCHER: ganz vorne, damit auch Harmonien und alles Weitere das saubere Signal bekommen
+    const bool dnDeltaOn = get (pid::dDenoise) > 0.5f;
+    if (deltaRing.getNumSamples() > 0)
+    {
+        const int nn = buffer.getNumSamples();
+        if (dnDelta.getNumSamples() < nn) dnDelta.setSize (2, nn, false, false, true);
+        float* dl = dnDelta.getWritePointer (0); float* dr = dnDelta.getWritePointer (1);
+        denoiser.process (buffer.getWritePointer (0), buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr, nn,
+                          get (pid::denoise) / 100.0f, get (pid::cleanOn) > 0.5f, dl, dr);
+        if (buffer.getNumChannels() < 2) dnDelta.copyFrom (1, 0, dnDelta, 0, 0, nn);
+        const int R = deltaRing.getNumSamples();
+        auto* wl = deltaRing.getWritePointer (0); auto* wr = deltaRing.getWritePointer (1);
+        for (int i = 0; i < nn; ++i) { wl[deltaRingPos] = dnDeltaOn ? dl[i] : 0.0f; wr[deltaRingPos] = dnDeltaOn ? dr[i] : 0.0f; deltaRingPos = (deltaRingPos + 1) & (R - 1); }
+        meters.denoiseDb = (float) denoiser.reductionDb(); meters.denoiseBreath = (float) denoiser.breathiness();
+    }
+
     // NICHT DRÜCKEN: Rülpser vor der gesamten Effektkette einstreuen
     {
         float* pre[2] = { buffer.getWritePointer (0), buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr };
         burpStage.process (pre, jmin (buffer.getNumChannels(), 2), buffer.getNumSamples(), get (pid::burpOn) > 0.5f, get (pid::burpAmt) / 100.0f);
-        const int bl = burpStage.latencySamples();
+        const int bl = burpStage.latencySamples() + denoiser.latencySamples();
         if (bl != preLatency.load()) { preLatency = bl; triggerAsyncUpdate(); }
     }
 
@@ -542,6 +566,15 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             harmonyLog ("Diagnose: Speicher der LEAD-Kette (Input Rider) war beschädigt und wurde neu angelegt – " + String (core.inputRider().damageInfo));
         oversampler->processSamplesDown (block);
     }
+    // DELTA (CLEAN UP): die Kette liefert jetzt nur das Herausgenommene -> merken, am Ende ohne Hall/Effekte ausgeben
+    const bool coreDeltaOn = p.dDeess || p.dBreath || p.dDereverb || p.dDepop;
+    if (coreDeltaRing.getNumSamples() > 0)
+    {
+        const int nn = buffer.getNumSamples(), R = coreDeltaRing.getNumSamples();
+        auto* wl = coreDeltaRing.getWritePointer (0); auto* wr = coreDeltaRing.getWritePointer (1);
+        const float* bl = buffer.getReadPointer (0); const float* br = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : bl;
+        for (int i = 0; i < nn; ++i) { wl[coreDeltaPos] = coreDeltaOn ? bl[i] : 0.0f; wr[coreDeltaPos] = coreDeltaOn ? br[i] : 0.0f; coreDeltaPos = (coreDeltaPos + 1) & (R - 1); }
+    }
     else if (! warnedNotReady.exchange (true))
     {
         harmonyLog ("Hinweis: Verarbeitung lief vor der Vorbereitung (prepareToPlay) – Signal wurde unverändert durchgereicht");
@@ -579,6 +612,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             harmonyCoreBuf.copyFrom (0, 0, hsL, nS); harmonyCoreBuf.copyFrom (1, 0, hsR, nS);
             auto hpar = p; hpar.dblOn = false; hpar.width = 0.0f;   // Ketten-Doubler nur auf die Hauptstimme
             hpar.compOn = false;                                     // Harmonien: eigene Kompression pro Stimme (Fader KOMPRESSION) statt PUSH
+            hpar.dDeess = hpar.dBreath = hpar.dDereverb = hpar.dDepop = false;
             harmonyCore.setParams (hpar);
             float* hc[2] = { harmonyCoreBuf.getWritePointer (0), harmonyCoreBuf.getWritePointer (1) };
             if (dspReady.load()) harmonyCore.process (hc, 2, nS, harmonyMeters);
@@ -678,6 +712,29 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             scMono = d;
         }
         post.process (base, jmin (buffer.getNumChannels(), 2), nS, chainMeters, hmL, hmR, (get (pid::hLeadMute) > 0.5f || anySoloOn) && get (pid::harmonyOn) > 0.5f, scMono);
+    }
+
+    // DELTA-Abhören: statt des fertigen Signals nur das, was Entrauscher / CLEAN-UP-Module herausnehmen (zeitrichtig)
+    {
+        const bool anyDelta = dnDeltaOn || coreDeltaOn;
+        if ((anyDelta || deltaFade > 0.0f) && deltaRing.getNumSamples() > nS && coreDeltaRing.getNumSamples() > nS)
+        {
+            const int R = deltaRing.getNumSamples(), RC = coreDeltaRing.getNumSamples();
+            const int dnD = jlimit (0, R - nS - 1, totalLatency() - denoiser.latencySamples());
+            const int cdD = jlimit (0, RC - nS - 1, post.latencySamples());
+            const float step = 1.0f / (0.02f * (float) baseRate);
+            const float* rl = deltaRing.getReadPointer (0); const float* rr = deltaRing.getReadPointer (1);
+            const float* cl = coreDeltaRing.getReadPointer (0); const float* cr = coreDeltaRing.getReadPointer (1);
+            float* ol = buffer.getWritePointer (0); float* orr = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
+            for (int i = 0; i < nS; ++i)
+            {
+                deltaFade = jlimit (0.0f, 1.0f, deltaFade + (anyDelta ? step : -step));
+                const int a = (deltaRingPos - nS + i - dnD + 2 * R) & (R - 1), b = (coreDeltaPos - nS + i - cdD + 2 * RC) & (RC - 1);
+                const float xl = rl[a] + cl[b], xr = rr[a] + cr[b];
+                ol[i] += deltaFade * (xl - ol[i]);
+                if (orr != nullptr) orr[i] += deltaFade * (xr - orr[i]);
+            }
+        }
     }
 
     // Latenz geändert (Reverse Hall an/aus)? -> Host informieren (Message-Thread)
@@ -848,6 +905,9 @@ bool KMVocalPushProcessor::loadUserPreset (const File& file)
             // ältere Projekte kennen die ON-Schalter der Creative-Effekte noch nicht: Effekte mit Pegel > 0 einschalten
             apvts.replaceState (ValueTree::fromXml (*xml));
             migrateState (*xml);
+            // Delta-Abhören ist nur zur Kontrolle: nach dem Laden immer aus
+            for (auto* id : { &pid::dDeess, &pid::dBreath, &pid::dDereverb, &pid::dDepop, &pid::dDenoise })
+                if (auto* prm = apvts.getParameter (*id)) prm->setValueNotifyingHost (0.0f);
             scanHarmonyFolder();   // gespeicherte Stimmen-Plätze übernehmen
             setDarkMode (dark);                      // Darstellung bleibt wie gewählt
             return true;
@@ -1349,6 +1409,9 @@ void KMVocalPushProcessor::setStateInformation (const void* data, int sizeInByte
         {
             apvts.replaceState (ValueTree::fromXml (*xml));
             migrateState (*xml);
+            // Delta-Abhören ist nur zur Kontrolle: nach dem Laden immer aus
+            for (auto* id : { &pid::dDeess, &pid::dBreath, &pid::dDereverb, &pid::dDepop, &pid::dDenoise })
+                if (auto* prm = apvts.getParameter (*id)) prm->setValueNotifyingHost (0.0f);
             scanHarmonyFolder();   // gespeicherte Stimmen-Plätze übernehmen
             const String hf = apvts.state.getProperty ("harmonyFolder", String()).toString();
             // Ordner aus dem Projekt nur übernehmen, wenn es ihn auf diesem Rechner gibt – sonst bleibt der gemerkte
