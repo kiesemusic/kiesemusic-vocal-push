@@ -31,17 +31,24 @@ class Opto
 {
 public:
     void prepare (double f) { fs = f; rmsC = timeCoef (12.0, fs); attC = timeCoef (10.0, fs); fastRel = timeCoef (60.0, fs);
-                              slowMin = 500.0; memC = timeCoef (1500.0, fs); avgC = timeCoef (1500.0, fs); hp.highPass (fs, 90.0); env = 0; pw = 1e-9; mem = 0; grAvg = 0; gainNow = 0; }
+                              slowMin = 500.0; memC = timeCoef (1500.0, fs); avgC = timeCoef (1500.0, fs); hp.highPass (fs, 90.0); env = 0; pw = 1e-9; mem = 0; grAvg = 0; gainNow = 0;
+                              refUp = timeCoef (50.0, fs); refDn = timeCoef (3000.0, fs); ref = -60.0; }
+    // LÜCKEN-HALTEN (v20.3): liegt das Signal deutlich unter dem Gesangspegel (Pause, Atmer, Wortanfang),
+    // erholt sich die Verstärkung nicht -> T/D/P und Atmer bleiben im natürlichen Verhältnis zum Vokal
+    bool gapHold = false;
     inline void process (double& l, double& r, double amt)
     {
         const double s = 0.5 * (hp.process (l, 0) + hp.process (r, 1));
         pw += rmsC * (s * s - pw);
-        const double tgt = softKneeGain (gainToDb (std::sqrt (pw) * 1.41), -24.0 - 22.0 * amt, 4.0 + 3.0 * amt, 14.0);
+        const double xDb = gainToDb (std::sqrt (pw) * 1.41);
+        const double tgt = softKneeGain (xDb, -24.0 - 22.0 * amt, 4.0 + 3.0 * amt, 14.0);
+        ref += (xDb > ref ? refUp : refDn) * (xDb - ref);
+        const double hold = gapHold ? std::clamp ((ref - 10.0 - xDb) / 6.0, 0.0, 1.0) : 0.0;
         // "Zelle lädt sich auf": je länger komprimiert wurde, desto langsamer das Release
         mem += memC * ((tgt < -1.0 ? 1.0 : 0.0) - mem);
         const double slowC = timeCoef (slowMin + 2500.0 * mem, fs);
         if (tgt < env) env += attC * (tgt - env);
-        else env += (env < tgt - 3.0 ? fastRel : slowC) * (tgt - env);   // erste 3 dB schnell, Rest langsam
+        else env += (1.0 - hold) * (env < tgt - 3.0 ? fastRel : slowC) * (tgt - env);   // erste 3 dB schnell, Rest langsam
         if (pw > 3.0e-5) grAvg += avgC * (-env - grAvg);           // mittlere Reduktion beim Singen -> Make-up
         gainNow = env + grAvg + mkOpto (amt);
         const double g = dbToGain (gainNow);
@@ -51,6 +58,7 @@ public:
     double reductionDb() const { return -env; }
 private:
     double fs = 48000, rmsC = 0, attC = 0, fastRel = 0, slowMin = 500, memC = 0, env = 0, pw = 1e-9, mem = 0, avgC = 0, grAvg = 0, gainNow = 0;
+    double refUp = 0, refDn = 0, ref = -60.0;
     Biquad hp;
 };
 

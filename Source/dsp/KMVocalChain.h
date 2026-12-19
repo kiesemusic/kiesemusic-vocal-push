@@ -24,7 +24,8 @@ struct ChainParams
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
     float deess = 0.0f, deharsh = 0.0f, dereverb = 0.0f, depop = 0.0f, breath = 0.0f, harshLo = 1000.0f, harshHi = 15000.0f;
     bool chainOn = true;
-    bool  dDepop = false, dBreath = false, dDeess = false, dDereverb = false;   // Delta: nur das hören, was das Modul herausnimmt
+    bool  dDepop = false, dBreath = false, dDeess = false, dDereverb = false;
+    bool  gapHold = true;   // Kompressor erholt sich nicht in Lücken (T/D/P, Atmer bleiben natürlich)   // Delta: nur das hören, was das Modul herausnimmt
     bool  compOn = true;  // false = Kompressor überbrücken (Harmonien haben eigene Kompression pro Stimme)
     int   compType = 0;   // 0 = PUSH, 1 = OPTO, 2 = VELVET (Auswahl-Reihenfolge im Plugin: VELVET, PUSH, OPTO)
     int   satType = 0;  float satAmt = 0.0f;
@@ -208,6 +209,7 @@ public:
                 // EXTREME (PUSH über 100 %): bis 100 % unverändert; darüber eine ruhige Nivellierstufe dahinter
                 const double pc = std::min (push, 1.0), ex = std::clamp (push - 1.0, 0.0, 1.0);
                 double pl = l, pr = r, ol = l, orr = r, vl = l, vr = r;
+                comp.gapHold = p.gapHold; opto.gapHold = p.gapHold;
                 comp.process (pl, pr, numCh, pc);
                 opto.process (ol, orr, pc);
                 pushDelay[0].push (pl); pushDelay[1].push (pr);

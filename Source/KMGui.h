@@ -354,36 +354,97 @@ private:
 };
 
 // Horizontaler Fader mit Titel links und gut lesbarem Wert rechts (z. B. OUTPUT im Header)
-class HFader : public Component
+class HFader : public Component, public SettableTooltipClient
 {
 public:
+    // Fein einstellbar: Ziehen ist relativ (kein Springen beim Klicken), 0,05 dB pro Pixel, mit Shift 10x feiner,
+    // Mausrad = 0,1-Schritte, Klick auf die Zahl = Wert eintippen, Doppelklick = Standardwert
     HFader (AudioProcessorValueTreeState& s, const String& paramId, const String& title) : name (title)
     {
         slider.setSliderStyle (Slider::LinearHorizontal);
         slider.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
         slider.setRepaintsOnMouseActivity (true);
+        slider.setInterceptsMouseClicks (false, false);
         auto* p = s.getParameter (paramId);
-        slider.setDoubleClickReturnValue (true, (double) p->convertFrom0to1 (p->getDefaultValue()));
+        param = p;
+        defaultValue = (double) p->convertFrom0to1 (p->getDefaultValue());
         addAndMakeVisible (slider);
         att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (s, paramId, slider);
         slider.onValueChange = [this] { repaint(); };
+        editor.setJustification (Justification::centredRight);
+        editor.setInputRestrictions (8, "-+0123456789.,");
+        editor.onReturnKey = [this] { commitText(); };
+        editor.onEscapeKey = [this] { editor.setVisible (false); };
+        editor.onFocusLost = [this] { commitText(); };
+        addChildComponent (editor);
     }
-    void setTooltip (const String& t) { slider.setTooltip (t); }
+    void setTooltip (const String& t) override { SettableTooltipClient::setTooltip (t); }
     void paint (Graphics& g) override
     {
         const auto& t = th();
         auto r = getLocalBounds().toFloat();
         g.setColour (t.well); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-        g.setColour (t.wellBorder); g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
+        g.setColour (dragging ? col::orange : t.wellBorder); g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
         g.setColour (t.dim); g.setFont (font (10.5f));
         g.drawText (name, r.withWidth (64).withTrimmedLeft (12), Justification::centredLeft);
-        g.setColour (t.text); g.setFont (font (12.0f));
-        g.drawText (slider.getTextFromValue (slider.getValue()), r.withLeft (r.getRight() - 72).withTrimmedRight (12), Justification::centredRight);
+        if (! editor.isVisible())
+        {
+            g.setColour (t.text); g.setFont (font (12.0f));
+            g.drawText (slider.getTextFromValue (slider.getValue()), valueArea().toFloat(), Justification::centredRight);
+        }
     }
-    void resized() override { slider.setBounds (getLocalBounds().withTrimmedLeft (66).withTrimmedRight (74)); }
+    void resized() override
+    {
+        slider.setBounds (getLocalBounds().withTrimmedLeft (66).withTrimmedRight (74));
+        editor.setBounds (valueArea().reduced (0, 4));
+    }
+    void mouseDown (const MouseEvent& e) override
+    {
+        if (valueArea().contains (e.getPosition()) && ! e.mods.isPopupMenu())
+        {
+            editor.setText (String (slider.getValue(), 1), false);
+            editor.setVisible (true); editor.grabKeyboardFocus (); editor.selectAll(); repaint();
+            return;
+        }
+        startValue = slider.getValue(); dragging = true; lastShift = e.mods.isShiftDown(); dragOrigin = e.position;
+        repaint();
+    }
+    void mouseDrag (const MouseEvent& e) override
+    {
+        if (! dragging) return;
+        if (e.mods.isShiftDown() != lastShift) { startValue = slider.getValue(); dragOrigin = e.position; lastShift = e.mods.isShiftDown(); }
+        const auto d = e.position - dragOrigin;
+        const double perPx = lastShift ? 0.005 : 0.05;                 // dB (bzw. Einheiten) pro Pixel
+        setVal (startValue + (d.x - d.y) * perPx * (slider.getMaximum() - slider.getMinimum()) / 30.0);
+    }
+    void mouseUp (const MouseEvent&) override
+    {
+        dragging = false; repaint();
+    }
+    void mouseDoubleClick (const MouseEvent& e) override { if (! valueArea().contains (e.getPosition())) setVal (defaultValue); }
+    void mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w) override
+    {
+        const double step = slider.getInterval() > 0.0 ? slider.getInterval() : 0.1;
+        const double dir = (w.deltaY + w.deltaX) * (w.isReversed ? -1.0f : 1.0f);
+        if (std::abs (dir) > 1.0e-4) setVal (slider.getValue() + (dir > 0 ? step : -step));
+    }
     Slider slider;
 private:
+    Rectangle<int> valueArea() const { return getLocalBounds().withLeft (getWidth() - 72).withTrimmedRight (12); }
+    void setVal (double v) { slider.setValue (jlimit (slider.getMinimum(), slider.getMaximum(), v), sendNotificationSync); }
+    void commitText()
+    {
+        if (! editor.isVisible()) return;
+        const auto txt = editor.getText().replaceCharacter (',', '.').trim();
+        if (txt.isNotEmpty()) setVal (txt.getDoubleValue());
+        editor.setVisible (false); repaint();
+    }
     String name;
+    RangedAudioParameter* param = nullptr;
+    double defaultValue = 0.0, startValue = 0.0;
+    Point<float> dragOrigin;
+    bool dragging = false, lastShift = false;
+    TextEditor editor;
     std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
 };
 

@@ -154,6 +154,7 @@ private:
     // SPACE
     kmui::PowerButton spacePower;
     kmui::Toggle dlyOn, revOn, dlyExt, revExt;     // ARA EXTENDED: Harmonie-Versionen (Reiter HARMONIC FX)
+    juce::Label dlyHfxNote, revHfxNote;            // Hinweis: Modul durch HARMONIC FX ersetzt
 public:
     std::function<void()> onOpenHfx;
 private:

@@ -98,7 +98,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
 
     // HARMONY ENGINE
     bl (pid::harmonyOn, "Harmony On", false);
-    bl (pid::hfxOn, "Harmonic FX On", true);
+    bl (pid::hfxOn, "Harmonic FX On", false);         // beim Öffnen: nur VOCAL CHAIN an
     bl (pid::hxMuteLead, "Harmonic FX Mute Lead", false);   // nur den Effekt hören   // HARMONIE-FX komplett an/aus (aus = normales Echo/Hall der Kette wieder aktiv)   // startet aus: Plugin lädt schneller, KI-Stimmen erst bei Bedarf
     bl (pid::hLeadMute, "Lead Mute", false);
     ch (pid::hMode, "Harmony Mode", choices::hModes, 1);   // Standard: CHORD DETECTOR
@@ -566,6 +566,10 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             harmonyLog ("Diagnose: Speicher der LEAD-Kette (Input Rider) war beschädigt und wurde neu angelegt – " + String (core.inputRider().damageInfo));
         oversampler->processSamplesDown (block);
     }
+    else if (! warnedNotReady.exchange (true))
+    {
+        harmonyLog ("Hinweis: Verarbeitung lief vor der Vorbereitung (prepareToPlay) – Signal wurde unverändert durchgereicht");
+    }
     // DELTA (CLEAN UP): die Kette liefert jetzt nur das Herausgenommene -> merken, am Ende ohne Hall/Effekte ausgeben
     const bool coreDeltaOn = p.dDeess || p.dBreath || p.dDereverb || p.dDepop;
     if (coreDeltaRing.getNumSamples() > 0)
@@ -574,10 +578,6 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         auto* wl = coreDeltaRing.getWritePointer (0); auto* wr = coreDeltaRing.getWritePointer (1);
         const float* bl = buffer.getReadPointer (0); const float* br = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : bl;
         for (int i = 0; i < nn; ++i) { wl[coreDeltaPos] = coreDeltaOn ? bl[i] : 0.0f; wr[coreDeltaPos] = coreDeltaOn ? br[i] : 0.0f; coreDeltaPos = (coreDeltaPos + 1) & (R - 1); }
-    }
-    else if (! warnedNotReady.exchange (true))
-    {
-        harmonyLog ("Hinweis: Verarbeitung lief vor der Vorbereitung (prepareToPlay) – Signal wurde unverändert durchgereicht");
     }
 
     // Akkord-Kontext (ARA/Chord Detector, Tonart, Tempo) für HARMONIC FX und POP CHOIR

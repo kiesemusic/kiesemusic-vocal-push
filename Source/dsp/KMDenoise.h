@@ -204,7 +204,7 @@ private:
         {
             const double gam = pw[(size_t) b] / nUse[(size_t) b];
             const double xi = std::max (0.94 * Gprev[(size_t) b] * Gprev[(size_t) b] * gamPrev[(size_t) b] + 0.06 * std::max (gam - 1.0, 0.0), 1e-3);
-            G[(size_t) b] = std::max (gMin, xi / (1.0 + xi));
+            G[(size_t) b] = std::max (gMin, std::sqrt (xi / (1.0 + xi)));   // sanftere Kurve: Stimme wird praktisch nicht angetastet
             gamPrev[(size_t) b] = gam; Gprev[(size_t) b] = G[(size_t) b];
         }
         // ATMER: über dem Rauschen (800 Hz – 6 kHz), aber ohne Tonhöhe
@@ -240,6 +240,7 @@ private:
             double s = 0, w = 0;
             for (int d = -sw; d <= sw; ++d) { const int c = std::clamp (b + d, 0, B - 1); const double ww = sw + 1 - std::abs (d); s += ww * G[(size_t) c]; w += ww; }
             Gf[(size_t) b] = s / w;
+            if (pw[(size_t) b] > 4.0 * nUse[(size_t) b]) Gf[(size_t) b] = std::max (Gf[(size_t) b], G[(size_t) b]);   // klare Stimm-Linien nicht von Nachbarn mit runterziehen
         }
         const double up = 1.0 - 0.6 * brS, dn = 0.3 - 0.18 * brS;
         for (int b = 0; b < B; ++b) Gs[(size_t) b] += (Gf[(size_t) b] > Gs[(size_t) b] ? up : dn) * (Gf[(size_t) b] - Gs[(size_t) b]);

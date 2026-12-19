@@ -43,7 +43,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v20.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v20.3", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -546,8 +546,21 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     dlyWidth.setTooltip (tr ("Stereo width of the delay (50 % = normal)", "Stereobreite des Delays (50 % = normal)"));
     dlyExt.setTooltip (tr ("ARA EXTENDED: harmonic delay instead of the normal delay – settings in the HARMONIC FX tab", "ARA ERWEITERT: Harmonie-Echo statt normalem Echo – Einstellungen im Reiter HARMONIE-FX"));
     revExt.setTooltip (tr ("ARA EXTENDED: chord reverb instead of the normal reverb – settings in the HARMONIC FX tab", "ARA ERWEITERT: Akkord-Hall statt normalem Hall – Einstellungen im Reiter HARMONIE-FX"));
-    dlyExt.onClick = [this] { if (dlyExt.getToggleState() && onOpenHfx) onOpenHfx(); };
-    revExt.onClick = [this] { if (revExt.getToggleState() && onOpenHfx) onOpenHfx(); };
+    // ARA EXTENDED gibt es auf der Hauptseite nicht mehr: ist das Harmonie-Delay/-Hall (HARMONIC FX) an,
+    // ist das jeweilige Modul hier einfach deaktiviert – mit kurzem Hinweis an der Stelle des alten Knopfs
+    dlyExt.setVisible (false); revExt.setVisible (false);
+    for (auto* l : { &dlyHfxNote, &revHfxNote })
+    {
+        l->setJustificationType (Justification::centred);
+        l->setFont (font (10.0f));
+        l->setColour (Label::textColourId, kmui::col::orange);
+        l->setInterceptsMouseClicks (true, false);
+        addChildComponent (*l);
+    }
+    dlyHfxNote.setText (tr ("OFF – HARMONIC FX DELAY ACTIVE", "AUS – HARMONIC-FX-ECHO AKTIV"), dontSendNotification);
+    revHfxNote.setText (tr ("OFF – HARMONIC FX REVERB ACTIVE", "AUS – HARMONIC-FX-HALL AKTIV"), dontSendNotification);
+    dlyHfxNote.setTooltip (tr ("The harmonic delay in the HARMONIC FX tab replaces this delay", "Das Harmonie-Echo im Reiter HARMONIC FX ersetzt dieses Echo"));
+    revHfxNote.setTooltip (tr ("The chord reverb in the HARMONIC FX tab replaces this reverb", "Der Akkord-Hall im Reiter HARMONIC FX ersetzt diesen Hall"));
 
     riderScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
@@ -815,7 +828,7 @@ void ChainPage::resized()
     // DELAY
     { auto c = cardDly.reduced (12, 0); int y = cardDly.getY() + 42;
       dlyOn.setBounds (cardDly.getRight() - 58, cardDly.getY() + 12, 46, 22);
-      dlyExt.setBounds (c.getX(), y, c.getWidth(), 22); y += 28;
+      dlyExt.setBounds (c.getX(), y, c.getWidth(), 22); dlyHfxNote.setBounds (dlyExt.getBounds()); y += 28;
       dlyScreen.setBounds (c.getX(), y, c.getWidth(), 64); y += 70;
       dlyTypes.setBounds (c.getX() - 2, y, c.getWidth() + 4, 60); y += 66;
       dlyDiv.setBounds (c.getX() + 24, y, c.getWidth() - 48, 24); y += 32;
@@ -825,7 +838,7 @@ void ChainPage::resized()
     // REVERB
     { auto c = cardRev.reduced (12, 0); int y = cardRev.getY() + 42;
       revOn.setBounds (cardRev.getRight() - 58, cardRev.getY() + 12, 46, 22);
-      revExt.setBounds (c.getX(), y, c.getWidth(), 22); y += 28;
+      revExt.setBounds (c.getX(), y, c.getWidth(), 22); revHfxNote.setBounds (revExt.getBounds()); y += 28;
       revScreen.setBounds (c.getX(), y, c.getWidth(), 64); y += 70;
       revTypes.setBounds (c.getX() - 2, y, c.getWidth() + 4, 60); y += 72;
       const int big = (cardRev.getBottom() - y - 12) * 55 / 100;
@@ -883,10 +896,16 @@ void ChainPage::tick (float)
     dim ({ &satScreen, &satTypes, &satAmt }, param (proc, pid::satOn) > 0.5f);
     dim ({ &lofiScreen, &lofiTypes, &lofiAmt }, param (proc, pid::lofiOn) > 0.5f);
     dim ({ &width }, param (proc, pid::dblOn) > 0.5f);
-    const bool dX = param (proc, pid::hxDlyExt) > 0.5f, rX = param (proc, pid::hxRevExt) > 0.5f;   // ARA EXTENDED ersetzt das normale Delay/den Hall
+    // HARMONIC FX (Delay bzw. Hall dort an) ersetzt das jeweilige Modul hier -> deaktiviert
+    const bool hfx = param (proc, pid::hfxOn) > 0.5f;
+    const bool dX = hfx && param (proc, pid::hxDlyExt) > 0.5f, rX = hfx && param (proc, pid::hxRevExt) > 0.5f;
     dim ({ &dlyScreen, &dlyTypes, &dlyDiv, &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &dlyOn }, sOn && param (proc, pid::dlyOn) > 0.5f && ! dX);
     dim ({ &revScreen, &revTypes, &revSize, &revMix, &revDuck, &revOn }, sOn && param (proc, pid::revOn) > 0.5f && ! rX);
-    const bool divEnabled = (int) param (proc, pid::dlyType) != km::TempoDelay::Slapback;
+    for (auto* c : std::initializer_list<Component*> { &dlyScreen, &dlyTypes, &dlyFb, &dlyMix, &dlyDuck, &dlyWidth, &dlyOn }) if (c->isEnabled() == dX) c->setEnabled (! dX);
+    for (auto* c : std::initializer_list<Component*> { &revScreen, &revTypes, &revSize, &revMix, &revDuck, &revOn }) if (c->isEnabled() == rX) c->setEnabled (! rX);
+    if (dlyHfxNote.isVisible() != dX) dlyHfxNote.setVisible (dX);
+    if (revHfxNote.isVisible() != rX) revHfxNote.setVisible (rX);
+    const bool divEnabled = ! dX && (int) param (proc, pid::dlyType) != km::TempoDelay::Slapback;
     if (dlyDiv.isEnabled() != divEnabled) dlyDiv.setEnabled (divEnabled);
 }
 
@@ -1346,11 +1365,18 @@ void SecretOverlay::showGadget()
 }
 void SecretOverlay::resized()
 {
-    const int cw = gadget ? 300 : 340, ch = gadget ? 250 : 150;
+    // deutlich größer dargestellt (Panel wird hochskaliert, damit alles mitwächst)
+    const float sc = jlimit (1.0f, 1.7f, jmin (getWidth() / 560.0f, getHeight() / 440.0f));
+    const int cw = gadget ? roundToInt (300 * sc) : 520, ch = gadget ? roundToInt (250 * sc) : 230;
     card = Rectangle<int> (cw, ch).withCentre (getLocalBounds().getCentre());
-    if (panel != nullptr) panel->setBounds (card.withSizeKeepingCentre (260, 210));
-    auto br = card.reduced (24).removeFromBottom (32);
-    no.setBounds (br.removeFromRight (110)); br.removeFromRight (12); yes.setBounds (br.removeFromRight (110));
+    if (panel != nullptr)
+    {
+        panel->setBounds (0, 0, 260, 210);
+        const auto c = card.getCentre().toFloat();
+        panel->setTransform (AffineTransform::scale (sc).translated (c.x - 130.0f * sc, c.y - 105.0f * sc));
+    }
+    auto br = card.reduced (30).removeFromBottom (48);
+    no.setBounds (br.removeFromRight (170)); br.removeFromRight (16); yes.setBounds (br.removeFromRight (170));
 }
 void SecretOverlay::paint (Graphics& g)
 {
@@ -1361,10 +1387,10 @@ void SecretOverlay::paint (Graphics& g)
     g.setColour (Colour (0xffff3b2a).withAlpha (0.6f)); g.drawRoundedRectangle (card.toFloat().reduced (0.5f), 12.0f, 1.2f);
     if (! gadget)
     {
-        g.setColour (Colours::white); g.setFont (font (14.0f));
-        g.drawText ("KieseMusic Vocal Push", card.withHeight (44).translated (0, 12), Justification::centred);
-        g.setColour (Colours::white.withAlpha (0.8f)); g.setFont (font (12.0f, false));
-        g.drawText (tr ("Are you sure you want this?", "Bist du dir sicher, dass du das willst?"), card.withHeight (30).translated (0, 52), Justification::centred);
+        g.setColour (Colours::white); g.setFont (font (22.0f));
+        g.drawText ("KieseMusic Vocal Push", card.withHeight (56).translated (0, 22), Justification::centred);
+        g.setColour (Colours::white.withAlpha (0.85f)); g.setFont (font (18.0f, false));
+        g.drawText (tr ("Are you sure you want this?", "Bist du dir sicher, dass du das willst?"), card.withHeight (40).translated (0, 84), Justification::centred);
     }
 }
 void SecretOverlay::mouseDown (const MouseEvent& e)
@@ -1427,7 +1453,8 @@ KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel&
     pageCreative.onClick = [this] { showPage (1); };
     themeBtn.onClick = [this] { toggleTheme(); };
     themeBtn.setTooltip (tr ("Light / Dark Mode", "Hell / Dunkel"));
-    output.setTooltip (tr ("Overall level at the end of the chain (before the limiter) – prevents clipping with many effects", "Gesamtlautstaerke am Ende der Kette (vor dem Limiter) - gegen Uebersteuerung bei vielen Effekten"));
+    output.setTooltip (tr ("Overall level at the end of the chain (before the limiter). Drag = fine (Shift = extra fine), mouse wheel = 0.1 dB steps, click the number to type a value, double-click = 0 dB",
+                           "Gesamtlautstärke am Ende der Kette (vor dem Limiter). Ziehen = fein (mit Shift extra fein), Mausrad = 0,1-dB-Schritte, Klick auf die Zahl = Wert eintippen, Doppelklick = 0 dB"));
     showPage (0);
     presetBox.setJustificationType (Justification::centred);
     presetBox.onChange = [this] { presetChosen(); };

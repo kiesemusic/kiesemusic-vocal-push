@@ -478,6 +478,7 @@ public:
     }
 
     int latencySamples() const { return look; }
+    bool gapHold = false;
 
     // Statische Kennlinien (dB)
     static double downGain (double xDb, double push)
@@ -525,7 +526,9 @@ public:
 
         const double held = minFilter.process (target);
         const double relMs = 32.0 - 17.0 * push;                          // 32 .. 15 ms
-        env += (held < env ? attC : timeCoef (relMs, fs)) * (held - env);
+        // LÜCKEN-HALTEN (v20.3): deutlich unter dem Gesangspegel erholt sich die Verstärkung nicht
+        const double hold = gapHold ? std::clamp ((inRefDb - 6.0 - inDb) / 6.0, 0.0, 1.0) : 0.0;
+        env += (held < env ? attC : (1.0 - hold) * timeCoef (relMs, fs)) * (held - env);
 
         upDisp += upDispC * (up - upDisp);
         downDisp = std::min (0.0, env - upDisp);
