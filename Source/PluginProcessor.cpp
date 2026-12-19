@@ -589,6 +589,9 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             {
                 hc.playing = pos->getIsPlaying();
                 if (auto ts = pos->getTimeInSeconds()) hc.t0 = *ts; else hc.t0 = (double) pos->getTimeInSamples().orFallback (0) / baseRate;
+                // Das Signal, das jetzt bei HARMONIC FX ankommt, ist durch Entrauscher, Kette und Harmonien schon verzögert:
+                // Akkord für genau diese Stelle nehmen (sonst kommen die Akkordwechsel um die Plugin-Latenz zu früh)
+                hc.t0 -= (double) jmax (0, totalLatency() - postLatency.load()) / baseRate;
             }
         if (auto tl = std::atomic_load (&chordTlAudio); tl != nullptr && hc.playing)
         {
