@@ -529,7 +529,13 @@ private:
             for (int s = 0; s < harmony::kSlots; ++s)
             {
                 auto& w = wk[(size_t) s];
-                if (p.slot[(size_t) s].on && ! w.model && loadVoice && std::chrono::steady_clock::now() > w.retryAt) { status.loading = true; w.model = loadVoice (s); status.loading = false; if (! w.model) w.retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3); }
+                if (p.slot[(size_t) s].on && ! w.model && loadVoice && std::chrono::steady_clock::now() > w.retryAt)
+                {   // Stimmen nacheinander mit kurzer Pause laden (keine Lastspitze, wenn viele Stimmen gleichzeitig eingeschaltet werden)
+                    status.loading = true; w.model = loadVoice (s); status.loading = false;
+                    if (! w.model) w.retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (3);
+                    else std::this_thread::sleep_for (std::chrono::milliseconds (150));
+                    if (! workerRun) break;
+                }
                 if (! p.slot[(size_t) s].on && w.model) { w.model.reset(); w.tail.clear(); w.gain = -1; }
                 if (w.model) ++loaded;
             }

@@ -102,12 +102,12 @@ namespace
             OrtSessionOptions* so = nullptr;
             if (takeError (api->CreateSessionOptions (&so)).isNotEmpty()) return nullptr;
             const int phys = juce::SystemStats::getNumPhysicalCpus() > 0 ? juce::SystemStats::getNumPhysicalCpus() : juce::SystemStats::getNumCpus() / 2;
-            const int threads = juce::jlimit (1, 8, phys);
+            const int threads = juce::jlimit (1, 4, phys);   // v20.5+: höchstens 4 Rechenkerne pro Stimme (weniger Lastspitzen beim Laden vieler Stimmen)
             cpuThreads = threads;
             api->SetIntraOpNumThreads (so, threads);
             api->SetInterOpNumThreads (so, 1);
             api->AddSessionConfigEntry (so, "session.intra_op.allow_spinning", "0");   // DAW nicht ausbremsen
-            api->SetSessionGraphOptimizationLevel (so, ORT_ENABLE_ALL);
+            api->SetSessionGraphOptimizationLevel (so, ORT_ENABLE_EXTENDED);   // schonenderes Laden (weniger Umbau des Modells im Speicher)
             if (gpu)
             {
                 api->DisableMemPattern (so);
