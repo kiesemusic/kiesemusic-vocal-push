@@ -21,6 +21,10 @@ namespace
     OrtEnv* env = nullptr;
     void* libHandle = nullptr;
     std::mutex initMx;
+    // v20.8: Auf manchen Rechnern (z. B. Intel i9-14900KF) stürzt die KI-Bibliothek ab, wenn mehrere Modelle GLEICHZEITIG
+    // rechnen, geladen oder freigegeben werden. Darum läuft das im ganzen Plugin streng nacheinander – dafür bekommt
+    // das jeweils rechnende Modell mehr Prozessorkerne.
+    std::mutex ortMx;
     // Grafikkarte (Windows: DirectML) – Funktion wird aus der Runtime geholt, wenn vorhanden
     using AppendDml = OrtStatus* (ORT_API_CALL*) (OrtSessionOptions*, int);
     AppendDml appendDml = nullptr;
@@ -94,7 +98,7 @@ namespace
         OrtMemoryInfo* mem = nullptr;
         ~Session()
         {
-            if (s) api->ReleaseSession (s);
+            if (s) { const std::lock_guard<std::mutex> lk (ortMx); api->ReleaseSession (s); }
             if (mem) api->ReleaseMemoryInfo (mem);
         }
         OrtSessionOptions* makeOptions (bool gpu)
@@ -102,7 +106,7 @@ namespace
             OrtSessionOptions* so = nullptr;
             if (takeError (api->CreateSessionOptions (&so)).isNotEmpty()) return nullptr;
             const int phys = juce::SystemStats::getNumPhysicalCpus() > 0 ? juce::SystemStats::getNumPhysicalCpus() : juce::SystemStats::getNumCpus() / 2;
-            const int threads = juce::jlimit (1, 4, phys);   // v20.5+: höchstens 4 Rechenkerne pro Stimme (weniger Lastspitzen beim Laden vieler Stimmen)
+            const int threads = juce::jlimit (1, 8, phys);   // es rechnet immer nur ein Modell gleichzeitig -> darf mehr Kerne nutzen
             cpuThreads = threads;
             api->SetIntraOpNumThreads (so, threads);
             api->SetInterOpNumThreads (so, 1);
@@ -126,9 +130,11 @@ namespace
                 if (so == nullptr) continue;
                #if JUCE_WINDOWS
                 const juce::String path = f.getFullPathName();
-                auto st = api->CreateSession (env, path.toWideCharPointer(), so, &s);
+                OrtStatus* st = nullptr;
+                { const std::lock_guard<std::mutex> lk (ortMx); st = api->CreateSession (env, path.toWideCharPointer(), so, &s); }
                #else
-                auto st = api->CreateSession (env, f.getFullPathName().toRawUTF8(), so, &s);
+                OrtStatus* st = nullptr;
+                { const std::lock_guard<std::mutex> lk (ortMx); st = api->CreateSession (env, f.getFullPathName().toRawUTF8(), so, &s); }
                #endif
                 api->ReleaseSessionOptions (so);
                 if (auto e = takeError (st); e.isNotEmpty()) { err = e; s = nullptr; continue; }
@@ -171,7 +177,7 @@ namespace
         std::mutex runMx;
         bool run (const float* wav16k, int n, std::vector<float>& feats, int& t) override
         {
-            const std::lock_guard<std::mutex> lk (runMx);
+            const std::lock_guard<std::mutex> lk (ortMx);   // im ganzen Plugin immer nur ein Modell gleichzeitig
             std::vector<int64_t> dims;
             int64_t shape[2] = { 1, n };
             OrtValue* in = sess.tensor ((void*) wav16k, (size_t) n * sizeof (float), shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
@@ -195,7 +201,7 @@ namespace
         std::mutex runMx;
         bool run (const float* phone, int T, const int64_t* pitch, const float* nsff0, const float* rnd, std::vector<float>& audio) override
         {
-            const std::lock_guard<std::mutex> lk (runMx);
+            const std::lock_guard<std::mutex> lk (ortMx);   // im ganzen Plugin immer nur ein Modell gleichzeitig
             std::vector<int64_t> dims;
             int64_t sPhone[3] = { 1, T, 768 }, sLen[1] = { 1 }, sT[2] = { 1, T }, sSid[1] = { 1 }, sRnd[3] = { 1, 192, T };
             int64_t len = T, sid = 0;

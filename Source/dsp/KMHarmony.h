@@ -793,8 +793,7 @@ private:
         for (long long k = s * hop; k < (s + C) * hop; k += 2) { const double v = ringAt (monoRing, k); if (std::abs (v) > 1e-3) { leadRms += v * v; ++leadN; } }
         leadRms = leadN > 0 ? std::sqrt (leadRms / leadN) : 0.0;
 
-        // v20.7: erst für alle Stimmen die Tonhöhen vorbereiten, dann die KI-Modelle GLEICHZEITIG rechnen lassen
-        // (jede Stimme mit wenigen Kernen -> viel schneller als nacheinander, ohne Lastspitze beim Laden)
+        // erst für alle Stimmen die Tonhöhen vorbereiten, dann die KI-Modelle nacheinander rechnen lassen
         std::array<char, kSlots> act {}, okRun {};
         for (int sl = 0; sl < kSlots; ++sl)
         {
@@ -917,15 +916,7 @@ private:
                 okRun[(size_t) sl] = w.model->run (phone.data(), W, pitchS[(size_t) sl].data(), f0S[(size_t) sl].data(), rndS[(size_t) sl].data(), a48S[(size_t) sl]) ? 1 : 0;
             };
             std::vector<int> todo; for (int sl = 0; sl < kSlots; ++sl) if (act[(size_t) sl]) todo.push_back (sl);
-            std::vector<std::thread> th;
-            if (todo.size() > 1)
-            {
-                try { for (size_t i = 1; i < todo.size(); ++i) th.emplace_back (runOne, todo[i]); }
-                catch (...) { }                                     // kein Thread möglich: Rest unten nacheinander
-            }
-            if (! todo.empty()) runOne (todo[0]);
-            for (size_t i = th.size() + 1; i < todo.size(); ++i) runOne (todo[i]);
-            for (auto& t : th) t.join();
+            for (int sl : todo) runOne (sl);   // v20.8: nacheinander (gleichzeitiges Rechnen ließ die KI-Bibliothek abstürzen)
         }
         for (int sl = 0; sl < kSlots; ++sl)
         {
