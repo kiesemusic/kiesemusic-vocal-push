@@ -288,6 +288,9 @@ int KMVocalPushProcessor::totalLatency() const
 
 KMVocalPushProcessor::~KMVocalPushProcessor()
 {
+    // v20.5: Harmonie-Rechenthread ZUERST beenden. Er benutzt Teile dieses Objekts (Stimmenliste, Sperren, Protokoll),
+    // die sonst schon abgebaut wären, während er noch läuft -> Speicherbeschädigung und spätere Abstürze
+    harmony.shutdown();
     cancelPendingUpdate();
     if (choirLoader.joinable()) choirLoader.join();
     araTimer.reset();

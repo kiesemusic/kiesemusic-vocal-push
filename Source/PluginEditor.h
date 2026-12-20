@@ -473,6 +473,17 @@ public:
 
     void paint (juce::Graphics&) override {}
     void resized() override;
+    // v20.5: Oberfläche mit dem Software-Renderer zeichnen statt mit Direct2D (d2d1.dll stürzte auf manchen Rechnern ab)
+    void parentHierarchyChanged() override { useSoftwareRenderer(); }
+    void visibilityChanged() override { useSoftwareRenderer(); }
+    void useSoftwareRenderer()
+    {
+        if (auto* peer = getPeer())
+        {
+            const int i = peer->getAvailableRenderingEngines().indexOf ("Software Renderer");
+            if (i >= 0 && peer->getCurrentRenderingEngine() != i) peer->setCurrentRenderingEngine (i);
+        }
+    }
 
     static constexpr int W = 1400, H = 760;
 

@@ -13,11 +13,13 @@ class InputRider
 {
 public:
     static constexpr double kLookMs = 15.0;
+    // v20.5: Verzögerungspuffer liegen fest im Objekt (kein Zeiger auf extra Speicher) und jeder Index wird
+    // mit einer festen Maske begrenzt -> hier kann niemals außerhalb des eigenen Speichers geschrieben werden
+    static constexpr int kBuf = 16384, kMask = kBuf - 1;   // reicht für 15 ms bis 384 kHz
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        look = (int) std::round (kLookMs * 0.001 * fs);
-        for (auto& d : delay) d.prepare (look + 8);
+        look = std::clamp ((int) std::round (kLookMs * 0.001 * fs), 1, kBuf - 16);
         minFilter.prepare (look);
         fastC = timeCoef (8.0, fs);
         slowC = timeCoef (2000.0, fs);
@@ -26,21 +28,22 @@ public:
         ready = true;
         reset();
     }
-    void reset() { pwFast = pwSlow = 1.0e-6; gDb = 0.0; for (auto& d : delay) d.reset(); minFilter.reset(); }
+    void reset() { pwFast = pwSlow = 1.0e-6; gDb = 0.0; bufL.fill (0.0f); bufR.fill (0.0f); wp = 0; minFilter.reset(); }
     int latencySamples() const { return look; }
 
     // Stereo in place: Detektion auf dem aktuellen Sample, Gain auf das um 15 ms verzögerte Audio
     inline void process (double& l, double& r, int numCh, double lift, double tame)
     {
         if (! ready) return;   // nicht vorbereitet (prepare() fehlt noch): Signal unverändert durchreichen
-        if (! delay[0].ok() || ! delay[1].ok()) heal();   // Speicher beschädigt: neu anlegen statt abzustürzen
         const double m = numCh > 1 ? 0.5 * (l + r) : l;
         pwFast += fastC * (m * m - pwFast);
+        if (! std::isfinite (pwFast)) pwFast = 1.0e-6;
         const double lvl = gainToDb (std::sqrt (pwFast));
         double target = 0.0;
         if (lvl > -55.0)
         {
             pwSlow += slowC * (m * m - pwSlow);
+            if (! std::isfinite (pwSlow)) pwSlow = 1.0e-6;
             const double ref = gainToDb (std::sqrt (pwSlow));
             const double d = lvl - ref;
             if (d < 0.0) target = std::min (-d * 1.6 * lift, 20.0 * lift);
@@ -49,28 +52,23 @@ public:
         // Minimum über das Lookahead-Fenster: Absenkungen greifen rechtzeitig, Anhebungen stoppen vor lauten Silben
         const double held = minFilter.process (target);
         gDb += (held < gDb ? attC : relC) * (held - gDb);
+        if (! std::isfinite (gDb)) gDb = 0.0;
         const double g = dbToGain (gDb);
-        delay[0].push (l); l = delay[0].readInt (look) * g;
-        if (numCh > 1) { delay[1].push (r); r = delay[1].readInt (look) * g; }
+        const int w = wp & kMask, rd = (wp - look) & kMask;
+        bufL[(size_t) w] = (float) l; bufR[(size_t) w] = (float) r;
+        l = bufL[(size_t) rd] * g;
+        if (numCh > 1) r = bufR[(size_t) rd] * g;
+        wp = (wp + 1) & kMask;
     }
     double currentDb() const { return gDb; }
-    // Diagnose: wurde der Speicher dieses Bausteins beschädigt? (wird einmal protokolliert)
+    // Diagnose (früher: Speicher beschädigt) – bleibt für die Protokoll-Abfrage bestehen
     std::atomic<bool> damaged { false }; std::string damageInfo;
 
 private:
-    void heal()
-    {
-        if (! damaged.load()) damageInfo = "fs " + std::to_string (fs) + " look " + std::to_string (look) + " | L " + delay[0].diag() + " | R " + delay[1].diag();
-        // alte (evtl. kaputte) Puffer nicht freigeben, nur ersetzen – das Freigeben könnte selbst abstürzen
-        for (auto& d : delay) new (&d) DelayLine();
-        new (&minFilter) SlidingMin();
-        prepare (fs);
-        damaged = true;
-    }
     double fs = 48000, fastC = 0, slowC = 0, attC = 0, relC = 0, pwFast = 1.0e-6, pwSlow = 1.0e-6, gDb = 0;
-    int look = 0;
+    int look = 0, wp = 0;
     bool ready = false;
-    std::array<DelayLine, 2> delay;
+    std::array<float, kBuf> bufL {}, bufR {};
     SlidingMin minFilter;
 };
 

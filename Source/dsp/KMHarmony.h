@@ -261,6 +261,7 @@ public:
     Status status;
 
     ~HarmonyEngine() { stopWorker(); }
+    void shutdown() { stopWorker(); }   // Rechen-Thread beenden, bevor der Besitzer abgebaut wird
 
     void prepare (double sampleRate, int /*maxBlock*/)
     {
