@@ -179,6 +179,8 @@ public:
     void rescanHarmony();
     void setHarmonyUseGpu (bool gpu);
     bool harmonyUseGpu() const;
+    void setHarmonySpeed (int level);   // KI-TEMPO 0..2, gilt pro Rechner
+    int harmonySpeed() const;
     void harmonyLog (const juce::String& line);                                    // Ordner neu einlesen (sucht auch selbst in Dokumente/Desktop/Downloads)
     km::HarmonyEngine harmony;
     void setHarmonyFolder (const juce::File& dir, bool remember = true);   // Ordner mit contentvec.onnx + Stimmen (wird dauerhaft gemerkt)

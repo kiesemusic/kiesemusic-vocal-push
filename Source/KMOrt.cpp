@@ -30,6 +30,7 @@ namespace
     AppendDml appendDml = nullptr;
     std::atomic<bool> gpuInUse { false }, wantGpu { true };
     std::atomic<int> cpuThreads { 1 };
+    std::atomic<int> powerLevel { 1 };
     juce::String loadedFrom;
 
     void* openLib (const juce::File& f, juce::String& err)
@@ -106,7 +107,8 @@ namespace
             OrtSessionOptions* so = nullptr;
             if (takeError (api->CreateSessionOptions (&so)).isNotEmpty()) return nullptr;
             const int phys = juce::SystemStats::getNumPhysicalCpus() > 0 ? juce::SystemStats::getNumPhysicalCpus() : juce::SystemStats::getNumCpus() / 2;
-            const int threads = juce::jlimit (1, 8, phys);   // es rechnet immer nur ein Modell gleichzeitig -> darf mehr Kerne nutzen
+            const int want = powerLevel.load() <= 0 ? 2 : (powerLevel.load() == 1 ? 4 : 8);   // KI-TEMPO: SCHONEND / NORMAL / SCHNELL
+            const int threads = juce::jlimit (1, want, phys);
             cpuThreads = threads;
             api->SetIntraOpNumThreads (so, threads);
             api->SetInterOpNumThreads (so, 1);
@@ -262,6 +264,8 @@ bool ensureRuntime (juce::String& error)
 }
 
 void setPreferGpu (bool gpu) { wantGpu = gpu; gpuInUse = false; }
+void setCpuPower (int level) { powerLevel = juce::jlimit (0, 2, level); }
+int cpuPower() { return powerLevel.load(); }
 bool preferGpu() { return wantGpu.load(); }
 bool gpuAvailable() { return appendDml != nullptr; }
 
@@ -295,6 +299,8 @@ namespace kmort
 {
 juce::String backendInfo() { return "-"; }
 void setPreferGpu (bool) {}
+void setCpuPower (int) {}
+int cpuPower() { return 1; }
 bool preferGpu() { return false; }
 bool gpuAvailable() { return false; }
 bool ensureRuntime (juce::String& error) { error = "Dieses Plugin wurde ohne ONNX Runtime gebaut"; return false; }
@@ -312,7 +318,7 @@ namespace
     std::mutex cacheMx;
     std::map<juce::String, std::weak_ptr<km::ContentModel>> contentCache;
     std::map<juce::String, std::weak_ptr<km::VoiceModel>> voiceCache;
-    juce::String cacheKey (const juce::File& f) { return f.getFullPathName() + (preferGpu() ? "|G" : "|C"); }
+    juce::String cacheKey (const juce::File& f) { return f.getFullPathName() + (preferGpu() ? "|G" : "|C") + juce::String (cpuPower()); }
 }
 
 std::shared_ptr<km::ContentModel> cachedContent (const juce::File& onnx, juce::String& error)

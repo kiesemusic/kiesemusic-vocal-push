@@ -43,7 +43,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v20.8", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v20.9", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2246,6 +2246,14 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
     helpBtn.onClick = [this] { showChordHelp(); };
     for (auto* c : std::initializer_list<Component*> { &helpBtn, &folderBtn, &modeSel, &master, &feeling, &humanize, &reverbPlus, &doubler, &compression, &modeScreen, &stage, &araStrip }) addAndMakeVisible (c);
     folderBtn.setButtonText (tr ("VOICES FOLDER", "STIMMEN-ORDNER"));
+    speedSel.addItem (tr ("AI: GENTLE", "KI: SCHONEND"), 1);
+    speedSel.addItem (tr ("AI: NORMAL", "KI: NORMAL"), 2);
+    speedSel.addItem (tr ("AI: FAST", "KI: SCHNELL"), 3);
+    speedSel.setSelectedId (proc.harmonySpeed() + 1, dontSendNotification);
+    speedSel.onChange = [this] { proc.setHarmonySpeed (speedSel.getSelectedId() - 1); };
+    speedSel.setTooltip (tr ("How many processor cores an AI voice may use (saved per computer). GENTLE: slower, but most stable – recommended if the plugin crashes while voices load. FAST: quickest.",
+                             "Wie viele Prozessorkerne eine KI-Stimme benutzen darf (gilt für diesen Rechner). SCHONEND: langsamer, aber am stabilsten – empfohlen, falls das Plugin beim Laden der Stimmen abstürzt. SCHNELL: am schnellsten."));
+    addAndMakeVisible (speedSel);
     folderBtn.onClick = [this] { chooseFolder(); };
     presetBtn.setButtonText (tr ("PRESETS", "VORLAGEN") + String::fromUTF8 ("  ▾"));
     presetBtn.setTooltip (tr ("HARMONY presets: voices, levels, positions, intervals and the 5 faders in one click", "HARMONIE-Vorlagen: Stimmen, Pegel, Positionen, Intervalle und die 5 Fader mit einem Klick"));
@@ -2410,7 +2418,7 @@ void HarmonyPage::renderStatic (Graphics& g)
         g.drawText (String::fromUTF8 ("★  ") + tr ("SPECIAL VOICES", "SONDERSTIMMEN"), specialArea, Justification::centredLeft);
     }
     g.setFont (font (9.0f, false));
-    g.drawFittedText (folderText, Rectangle<int> (leftCard.getX() + 14, folderBtn.getBottom() + 4, leftCard.getWidth() - 28, 26), Justification::centredLeft, 2, 0.8f);
+    g.drawFittedText (folderText, Rectangle<int> (leftCard.getX() + 14, folderBtn.getBottom() + 4, leftCard.getWidth() - 28 - 144, 26), Justification::centredLeft, 2, 0.8f);
     g.setColour (t.dim); g.setFont (font (9.0f));
     g.drawText (tr ("HARMONY MODE", "HARMONIE-MODUS"), leftCard.getX() + 14, modeSel.getY() - 15, 200, 12, Justification::centredLeft);
     {   // unter "CHORD DETECTOR": Empfehlung
@@ -2444,6 +2452,7 @@ void HarmonyPage::resized()
     tilesCard = { 326, stageCard.getBottom() + 10, stageCard.getWidth(), bottom - stageCard.getBottom() - 10 };
     folderBtn.setBounds (leftCard.getX() + 14, leftCard.getY() + 38, leftCard.getWidth() - 28 - 124, 28);
     presetBtn.setBounds (folderBtn.getRight() + 8, folderBtn.getY(), 116, 28);
+    speedSel.setBounds (leftCard.getRight() - 14 - 136, folderBtn.getBottom() + 6, 136, 22);
     modeSel.setBounds (leftCard.getX() + 14, folderBtn.getBottom() + 50, leftCard.getWidth() - 28, 26);
     // Info-Box (mit den Tonart-Knöpfen) oben, Fader unten
     helpBtn.setBounds (leftCard.getRight() - 14 - 20, modeSel.getY() - 22, 20, 20);

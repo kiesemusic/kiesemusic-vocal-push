@@ -62,6 +62,7 @@ KMVocalPushProcessor::KMVocalPushProcessor()
         return m;
     };
     kmort::setPreferGpu (false);   // Harmony Engine rechnet immer auf der CPU (Grafikkarte lieferte auf manchen Rechnern Stille)
+    if (auto xml = parseXML (settingsFile())) kmort::setCpuPower (xml->getIntAttribute ("harmonySpeed", 1));
     rescanHarmony();
     kmara::log (String ("Instanz ") + String::toHexString ((pointer_sized_int) this) + String (" gestartet in ") + PluginHostType().getHostDescription() + " · Format " + getWrapperTypeDescription (wrapperType)
                 + " · ARA eingebaut: " + (kmara::compiledWithAra() ? "ja" : "nein") + " · ARA-Anfragen bisher: " + String (kmara::diag().factory.load()));
@@ -1324,6 +1325,18 @@ void KMVocalPushProcessor::setHarmonyUseGpu (bool gpu)
     harmony.requestReload();
 }
 bool KMVocalPushProcessor::harmonyUseGpu() const { return kmort::preferGpu(); }
+
+// KI-TEMPO: wie viele Prozessorkerne eine KI-Stimme benutzt – gilt pro Rechner (Studio schonend, Laptop schnell)
+void KMVocalPushProcessor::setHarmonySpeed (int level)
+{
+    level = jlimit (0, 2, level);
+    if (level == kmort::cpuPower()) return;
+    kmort::setCpuPower (level);
+    writeSetting ("harmonySpeed", String (level));
+    harmonyLog ("KI-Tempo: " + String (level == 0 ? "SCHONEND" : level == 1 ? "NORMAL" : "SCHNELL"));
+    harmony.requestReload();
+}
+int KMVocalPushProcessor::harmonySpeed() const { return kmort::cpuPower(); }
 
 void KMVocalPushProcessor::setHarmonyFolder (const File& dir, bool remember)
 {

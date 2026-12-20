@@ -333,6 +333,7 @@ private:
     kmui::BackgroundCache cache;
     juce::Rectangle<int> leftCard, stageCard, tilesCard, specialArea; int specialSepX = 0;
     juce::TextButton folderBtn;
+    juce::ComboBox speedSel;              // KI-TEMPO: SCHONEND / NORMAL / SCHNELL (pro Rechner)
     kmui::Segments modeSel;
     juce::OwnedArray<juce::TextButton> keyBtns;
     juce::TextButton sharpBtn { "#" }, flatBtn { "b" }, majBtn { "MAJOR" }, minBtn { "MINOR" };

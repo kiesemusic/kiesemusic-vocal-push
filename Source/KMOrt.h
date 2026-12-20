@@ -12,6 +12,9 @@ namespace kmort
     juce::String backendInfo();
     void setPreferGpu (bool gpu);    // Grafikkarte oder CPU (gilt für neu geladene Modelle)
     bool preferGpu();
+    // KI-Rechenleistung pro Rechner: 0 = schonend (2 Kerne), 1 = normal (4), 2 = schnell (8) – gilt für neu geladene Stimmen
+    void setCpuPower (int level);
+    int cpuPower();
     bool gpuAvailable();             // Runtime mit Grafikkarten-Unterstützung geladen?     // "GRAFIKKARTE" oder "CPU n Kerne"
 
     std::shared_ptr<km::ContentModel> loadContent (const juce::File& onnx, juce::String& error);
