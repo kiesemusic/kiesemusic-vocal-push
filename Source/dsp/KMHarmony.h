@@ -789,23 +789,26 @@ private:
         { const auto& mf = midiRing[(size_t) ((s + C / 2) % (long long) frameN)]; if (mf.count >= 3) chordFromNotes (mf, midiChord, midiMinor); }
         if (mode == modeMidi) { status.chordRoot = midiChord; status.chordMinor = midiMinor; }
 
-        pitchBuf.resize ((size_t) W); f0Buf.resize ((size_t) W); rnd.resize ((size_t) 192 * W);
         double leadRms = 0; int leadN = 0;
         for (long long k = s * hop; k < (s + C) * hop; k += 2) { const double v = ringAt (monoRing, k); if (std::abs (v) > 1e-3) { leadRms += v * v; ++leadN; } }
         leadRms = leadN > 0 ? std::sqrt (leadRms / leadN) : 0.0;
 
+        // v20.7: erst für alle Stimmen die Tonhöhen vorbereiten, dann die KI-Modelle GLEICHZEITIG rechnen lassen
+        // (jede Stimme mit wenigen Kernen -> viel schneller als nacheinander, ohne Lastspitze beim Laden)
+        std::array<char, kSlots> act {}, okRun {};
         for (int sl = 0; sl < kSlots; ++sl)
         {
             auto& w = wk[(size_t) sl];
             if (! w.model || ! p.slot[(size_t) sl].on) { w.wasOn = false; continue; }
             const auto& sp = p.slot[(size_t) sl];
-            leadVoiced.assign ((size_t) W, 0);
+            pitchS[(size_t) sl].resize ((size_t) W); f0S[(size_t) sl].resize ((size_t) W); rndS[(size_t) sl].resize ((size_t) 192 * W);
+            lvS[(size_t) sl].assign ((size_t) W, 0);
             for (int f = 0; f < W; ++f)
             {
                 const long long af = w0 + f;
                 const float lv = fr (f0Clean, af);
                 double target = -1;
-                leadVoiced[(size_t) f] = lv > 0 ? 1 : 0;
+                lvS[(size_t) sl][(size_t) f] = lv > 0 ? 1 : 0;
                 if (lv > 0 && sp.kind == vkWhisper) goto done;              // Flüstern: nie eine Tonhöhe, nur die Aussprache
                 if (lv > 0)
                 {
@@ -895,8 +898,8 @@ private:
                 }
             done:
                 const double hz = target > 0 ? midiToHz (target) : 0.0;
-                f0Buf[(size_t) f] = (float) hz; pitchBuf[(size_t) f] = coarsePitch (hz);
-                for (int c = 0; c < 192; ++c) rnd[(size_t) c * W + f] = (float) (0.66666 * hashGauss ((uint32_t) ((af + frameBase) & 0xFFFFFFFF) * 193u + (uint32_t) c, 77u + (uint32_t) sl));
+                f0S[(size_t) sl][(size_t) f] = (float) hz; pitchS[(size_t) sl][(size_t) f] = coarsePitch (hz);
+                for (int c = 0; c < 192; ++c) rndS[(size_t) sl][(size_t) c * W + f] = (float) (0.66666 * hashGauss ((uint32_t) ((af + frameBase) & 0xFFFFFFFF) * 193u + (uint32_t) c, 77u + (uint32_t) sl));
                 if (f == K + C / 2) status.note[(size_t) sl] = target > 0 ? (int) std::lround (target) : -1;
                 if (f >= K && f < K + C)
                 {   // gesungener Ton pro Bild: für die Live-Anzeige (Tastatur) und die ARA-Berechnung
@@ -905,25 +908,49 @@ private:
                     if (onTarget) onTarget (sl, af + frameBase, nt);
                 }
             }
-            if (! w.model->run (phone.data(), W, pitchBuf.data(), f0Buf.data(), rnd.data(), audio48)) continue;
-            if ((int) audio48.size() < W * kModelHop) audio48.resize ((size_t) W * kModelHop, 0.0f);
+            act[(size_t) sl] = 1;
+        }
+        {
+            auto runOne = [&] (int sl)
+            {
+                auto& w = wk[(size_t) sl];
+                okRun[(size_t) sl] = w.model->run (phone.data(), W, pitchS[(size_t) sl].data(), f0S[(size_t) sl].data(), rndS[(size_t) sl].data(), a48S[(size_t) sl]) ? 1 : 0;
+            };
+            std::vector<int> todo; for (int sl = 0; sl < kSlots; ++sl) if (act[(size_t) sl]) todo.push_back (sl);
+            std::vector<std::thread> th;
+            if (todo.size() > 1)
+            {
+                try { for (size_t i = 1; i < todo.size(); ++i) th.emplace_back (runOne, todo[i]); }
+                catch (...) { }                                     // kein Thread möglich: Rest unten nacheinander
+            }
+            if (! todo.empty()) runOne (todo[0]);
+            for (size_t i = th.size() + 1; i < todo.size(); ++i) runOne (todo[i]);
+            for (auto& t : th) t.join();
+        }
+        for (int sl = 0; sl < kSlots; ++sl)
+        {
+            if (! okRun[(size_t) sl]) continue;
+            auto& w = wk[(size_t) sl];
+            const auto& sp = p.slot[(size_t) sl];
+            (void) sp;
+            if ((int) a48S[(size_t) sl].size() < W * kModelHop) a48S[(size_t) sl].resize ((size_t) W * kModelHop, 0.0f);
             {   // weiche Übergänge Ton <-> Konsonant/Pause: Konsonanten der Harmonie leiser (wie bei echten Backing-Sängern),
                 // Ein-/Ausblenden über ~50 ms statt hartem An/Aus
                 std::vector<double> wt ((size_t) W), ws ((size_t) W);
-                for (int f = 0; f < W; ++f) wt[(size_t) f] = (f0Buf[(size_t) f] > 0.0f || (sp.kind == vkWhisper && leadVoiced[(size_t) f])) ? 1.0 : 0.4;
+                for (int f = 0; f < W; ++f) wt[(size_t) f] = (f0S[(size_t) sl][(size_t) f] > 0.0f || (sp.kind == vkWhisper && lvS[(size_t) sl][(size_t) f])) ? 1.0 : 0.4;
                 for (int f = 0; f < W; ++f) { double acc = 0; int c = 0; for (int k = std::max (0, f - 2); k <= std::min (W - 1, f + 2); ++k) { acc += wt[(size_t) k]; ++c; } ws[(size_t) f] = acc / c; }
                 for (int k = 0; k < W * kModelHop; ++k)
                 {
                     const double pos = (k + 0.5) / kModelHop - 0.5;
                     const int f0i = std::clamp ((int) std::floor (pos), 0, W - 1), f1i = std::min (W - 1, f0i + 1);
                     const double fr2 = std::clamp (pos - f0i, 0.0, 1.0);
-                    audio48[(size_t) k] *= (float) (ws[(size_t) f0i] + (ws[(size_t) f1i] - ws[(size_t) f0i]) * fr2);
+                    a48S[(size_t) sl][(size_t) k] *= (float) (ws[(size_t) f0i] + (ws[(size_t) f1i] - ws[(size_t) f0i]) * fr2);
                 }
             }
 
             // Pegel an die Lead anpassen (langsam)
             double orms = 0; int on = 0;
-            for (int k = K * kModelHop; k < (K + C) * kModelHop; k += 2) { const double v = audio48[(size_t) k]; if (std::abs (v) > 1e-3) { orms += v * v; ++on; } }
+            for (int k = K * kModelHop; k < (K + C) * kModelHop; k += 2) { const double v = a48S[(size_t) sl][(size_t) k]; if (std::abs (v) > 1e-3) { orms += v * v; ++on; } }
             orms = on > 0 ? std::sqrt (orms / on) : 0.0;
             if (orms > 1e-4 && leadRms > 1e-4)
             {
@@ -941,7 +968,7 @@ private:
             {
                 const int xn48 = X * kModelHop, maxLag = kModelHop / 2;          // ±5 ms
                 const int base = K * kModelHop;
-                if (w.wasOn && (int) w.tail48.size() == xn48 && base - maxLag >= 0 && base + maxLag + xn48 <= (int) audio48.size())
+                if (w.wasOn && (int) w.tail48.size() == xn48 && base - maxLag >= 0 && base + maxLag + xn48 <= (int) a48S[(size_t) sl].size())
                 {
                     double et = 0; for (int k = 0; k < xn48; ++k) et += (double) w.tail48[(size_t) k] * w.tail48[(size_t) k];
                     if (et > 1e-7)
@@ -950,7 +977,7 @@ private:
                         for (int d = -maxLag; d <= maxLag; ++d)
                         {
                             double c = 0, eb = 0;
-                            const float* b = audio48.data() + base + d;
+                            const float* b = a48S[(size_t) sl].data() + base + d;
                             for (int k = 0; k < xn48; k += 2) { c += (double) w.tail48[(size_t) k] * b[k]; eb += (double) b[k] * b[k]; }
                             const double sc = c / std::sqrt (et * 0.5 * eb + 1e-12) - 0.15 * std::abs (d) / maxLag;   // kleine Verschiebung bevorzugen
                             if (sc > best) { best = sc; lag48 = d; }
@@ -960,9 +987,9 @@ private:
                 // Ende dieses Stücks merken (Modell-Rate, unskaliert) für den nächsten Anschluss
                 const int t0 = base + lag48 + C * kModelHop;
                 w.tail48.assign ((size_t) xn48, 0.0f);
-                for (int k = 0; k < xn48; ++k) { const int idx = t0 + k; if (idx >= 0 && idx < (int) audio48.size()) w.tail48[(size_t) k] = audio48[(size_t) idx]; }
+                for (int k = 0; k < xn48; ++k) { const int idx = t0 + k; if (idx >= 0 && idx < (int) a48S[(size_t) sl].size()) w.tail48[(size_t) k] = a48S[(size_t) sl][(size_t) idx]; }
             }
-            resample (audio48.data(), (long long) audio48.size(), (double) (K * kModelHop + lag48), (double) kModelSr / fs, bodyN, body.data());
+            resample (a48S[(size_t) sl].data(), (long long) a48S[(size_t) sl].size(), (double) (K * kModelHop + lag48), (double) kModelSr / fs, bodyN, body.data());
             const int xN = X * hop;
             const double g0 = (w.gApplied < 0 || ! w.wasOn || w.tail.empty()) ? g : w.gApplied;   // Pegel am Ende des vorigen Stücks
             if (! w.tail.empty() && w.wasOn)
@@ -1054,7 +1081,7 @@ private:
     size_t ringN = 0, frameN = 0;
     std::array<std::vector<float>, 2> leadRing;
     std::vector<float> monoRing, scRing;
-    std::vector<char> leadVoiced;
+    std::array<std::vector<char>, harmony::kSlots> lvS;
     std::array<std::vector<float>, harmony::kSlots> outRing;
     std::vector<MidiFrame> midiRing;
     std::vector<float> f0Raw, f0Clean, eDb;
@@ -1087,8 +1114,9 @@ private:
     double envDelayed = 0, envPeak = 0;
     std::chrono::steady_clock::time_point retryAt {};
     int underruns = 0; unsigned blockCount = 0;
-    std::vector<float> seg, wav16, feats, phone, f0Buf, rnd, audio48, body;
-    std::vector<int64_t> pitchBuf;
+    std::vector<float> seg, wav16, feats, phone, body;
+    std::array<std::vector<float>, harmony::kSlots> f0S, rndS, a48S;   // pro Stimme (Modelle rechnen gleichzeitig)
+    std::array<std::vector<int64_t>, harmony::kSlots> pitchS;
 };
 
 
