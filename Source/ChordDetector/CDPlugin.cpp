@@ -1,4 +1,4 @@
-// Vocal Push Chord Detector – kleines Begleit-Plugin für "KieseMusic Vocal Push"
+// Chord Detector (KieseMusic) – kleines Begleit-Plugin für "KieseMusic Vocal Push"
 // Kommt per ARA auf die Akkord-Spur, erkennt dort im Hintergrund die Akkorde und gibt sie an das
 // große Plugin weiter (BEAT-Modus über ARA). Der Ton der Akkord-Spur bleibt unverändert.
 #include <JuceHeader.h>
@@ -19,7 +19,7 @@ public:
     CDProcessor() : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
                                                      .withOutput ("Output", juce::AudioChannelSet::stereo(), true)) {}
 
-    const juce::String getName() const override { return "Vocal Push Chord Detector"; }
+    const juce::String getName() const override { return "Chord Detector (KieseMusic)"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -136,7 +136,7 @@ public:
         g.fillAll (cBg);
         auto r = getLocalBounds().reduced (14);
         g.setColour (cText); g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
-        g.drawText ("VOCAL PUSH  CHORD DETECTOR", r.removeFromTop (22), juce::Justification::centredLeft);
+        g.drawText ("CHORD DETECTOR", r.removeFromTop (22), juce::Justification::centredLeft);
         g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
         g.drawText ("KieseMusic", getLocalBounds().reduced (14).removeFromTop (22), juce::Justification::centredRight);
         r.removeFromTop (4);

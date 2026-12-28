@@ -64,7 +64,7 @@ jobs:
         run: |
           mkdir -p out
           cp -r "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
-          cp -r "build/KMChordDetector_artefacts/Release/VST3/Vocal Push Chord Detector.vst3" out/
+          cp -r "build/KMChordDetector_artefacts/Release/VST3/Chord Detector (KieseMusic).vst3" out/
           # keine Standalone-.exe im Download (Chrome stuft unsignierte .exe-Dateien als "schädlich" ein)
           # ONNX Runtime für die Harmony Engine neben das Plugin legen (eigener Name, damit keine fremde Version greift)
           D="out/KieseMusic Vocal Push.vst3/Contents/x86_64-win"

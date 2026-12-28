@@ -1,5 +1,5 @@
 #pragma once
-// Vocal Push Chord Detector – ARA-Teil: liest die Akkord-Spur aus dem Projekt, erkennt die Akkorde
+// Chord Detector (KieseMusic) – ARA-Teil: liest die Akkord-Spur aus dem Projekt, erkennt die Akkorde
 // im Hintergrund und legt die Akkord-Folge (Projektzeit) für das große Plugin ab.
 #include <JuceHeader.h>
 #include "../KMChordLink.h"

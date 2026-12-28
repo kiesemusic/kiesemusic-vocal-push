@@ -1,5 +1,5 @@
 #pragma once
-// Verbindung "Vocal Push Chord Detector" -> "KieseMusic Vocal Push"
+// Verbindung "Chord Detector (KieseMusic)" -> "KieseMusic Vocal Push"
 // Der Chord Detector legt die erkannte Akkord-Folge (in Projektzeit, Sekunden) als kleine Datei ab,
 // das große Plugin liest sie im BEAT-Modus und berechnet damit die Harmonien über ARA im Hintergrund.
 #include <JuceHeader.h>

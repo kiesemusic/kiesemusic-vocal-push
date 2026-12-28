@@ -22,11 +22,13 @@ bool Renderer::processBlock (juce::AudioBuffer<float>& buffer, juce::AudioProces
         if (sd.state.load() < 2 || sd.n < 2 || sd.audio.empty()) continue;
         const double ps = region->getStartInPlaybackTime(), pe = ps + region->getDurationInPlaybackTime();
         const double ms = region->getStartInAudioModificationTime();
+        // gestreckte/gestauchte Region (z. B. Tempoänderung): Quellzeit pro Projektsekunde
+        const double rate = region->getDurationInPlaybackTime() > 1e-9 ? region->getDurationInAudioModificationTime() / region->getDurationInPlaybackTime() : 1.0;
         const int k0 = juce::jlimit (0, n, (int) std::ceil ((ps - t0) * sr));
         const int k1 = juce::jlimit (0, n, (int) std::ceil ((pe - t0) * sr));
         for (int k = k0; k < k1; ++k)
         {
-            const double pos = ((t0 + k / sr) - ps + ms) * sd.sr;
+            const double pos = (((t0 + k / sr) - ps) * rate + ms) * sd.sr;
             const long long i = (long long) std::floor (pos);
             if (i < 0 || i + 1 >= sd.n) continue;
             const float fr = (float) (pos - (double) i);
@@ -163,13 +165,16 @@ void Document::rebuildTimeline()
                     if (st != 3) continue;
                     const double ps = region->getStartInPlaybackTime(), pe = ps + region->getDurationInPlaybackTime();
                     const double ms = region->getStartInAudioModificationTime();
+                    // Tempoänderung mit Strecken: Region spielt die Quelle schneller/langsamer ab -> Zeiten umrechnen
+                    const double md = region->getDurationInAudioModificationTime();
+                    const double rate = (pe - ps) > 1e-9 && md > 1e-9 ? md / (pe - ps) : 1.0;
                     int curC = -2; double segStart = 0;
                     const long long f0 = juce::jmax (0LL, (long long) std::floor (ms * 100.0));
-                    const long long f1 = juce::jmin ((long long) sd->chords.size(), (long long) std::ceil ((ms + (pe - ps)) * 100.0));
+                    const long long f1 = juce::jmin ((long long) sd->chords.size(), (long long) std::ceil ((ms + md) * 100.0));
                     for (long long f = f0; f <= f1; ++f)
                     {
                         const int c = f < f1 ? sd->chords[(size_t) f] : -3;
-                        const double t = juce::jlimit (ps, pe, ps + (f * 0.01 - ms));
+                        const double t = juce::jlimit (ps, pe, ps + (f * 0.01 - ms) / rate);
                         if (c != curC)
                         {
                             if (curC >= 0 && t > segStart) tl.segs.push_back ({ segStart, t, curC });
