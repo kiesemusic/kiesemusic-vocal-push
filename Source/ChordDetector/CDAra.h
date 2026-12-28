@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "../KMChordLink.h"
 #include "../dsp/KMChords.h"
+#include "../dsp/KMChordsFull.h"
 
 #if JucePlugin_Enable_ARA
 namespace kmcd
@@ -13,7 +14,12 @@ namespace kmcd
         juce::String name;
         double sr = 0; long long n = 0; int numCh = 0;
         std::vector<std::vector<float>> audio;
-        std::vector<int16_t> chords;                    // pro 10 ms (Quellzeit)
+        std::vector<int16_t> chords;                    // pro 10 ms (Quellzeit) – bisherige Erkennung (Einzelspur)
+        std::vector<int16_t> chordsFull;                // pro 10 ms – Erkennung für komplette Songs
+        std::vector<uint8_t> qualFull;                  // pro 10 ms – Akkordart dazu
+        float percussive = 0;                           // Anteil Schlagzeug/Geräusch (für AUTO)
+        bool gridUsed = false;                          // Tempo-Raster der DAW wurde benutzt
+        std::vector<double> gridUsedBeats;              // mit welchem Raster gerechnet wurde
         std::atomic<int> state { 0 };                   // 0 wartet, 1 liest, 2 analysiert, 3 fertig, 4 Fehler
         std::atomic<float> progress { 0 };
         std::atomic<bool> dead { false };
@@ -62,9 +68,16 @@ namespace kmcd
         juce::MemoryBlock saveOverrides();
         void loadOverrides (const void* data, size_t size);
 
+        // Erkennungsart: 0 = AUTO, 1 = EINZELSPUR (bisherige Erkennung), 2 = KOMPLETTER SONG
+        void setMode (int m) { mode = juce::jlimit (0, 2, m); dirty = true; notify(); }
+        int getMode() const { return mode.load(); }
+        std::atomic<int> detectedFull { 0 }, detectedTotal { 0 };   // AUTO: wie viele Aufnahmen als kompletter Song erkannt
+        std::atomic<bool> anyGrid { false };
+
     protected:
         void willBeginEditing (juce::ARADocument*) override { modelLock.enterWrite(); }
-        void didEndEditing (juce::ARADocument*) override    { modelLock.exitWrite(); dirty = true; notify(); }
+        void didEndEditing (juce::ARADocument*) override    { modelLock.exitWrite(); dirty = true; captureGrid(); notify(); }
+        void doUpdateMusicalContextContent (juce::ARAMusicalContext*, juce::ARAContentUpdateScopes) override { gridChanged = true; }
         juce::ARAAudioSource* doCreateAudioSource (juce::ARADocument* d, ARA::ARAAudioSourceHostRef h) noexcept override { return new AudioSource (d, h); }
         void didEnableAudioSourceSamplesAccess (juce::ARAAudioSource* src, bool enable) override;
         void doUpdateAudioSourceContent (juce::ARAAudioSource* src, juce::ARAContentUpdateScopes scope) override;
@@ -77,6 +90,14 @@ namespace kmcd
         void startLoading (AudioSource* src);
         bool doOneLoad();
         void rebuildTimeline();
+        void analyse (SourceData& sd, const std::vector<double>* grid);
+        void captureGrid();                              // Message-Thread: Tempo-Raster pro Aufnahme (Quellzeit) merken
+        std::vector<double> gridFor (const SourceData* sd);
+        std::atomic<int> mode { 0 };
+        std::atomic<bool> gridChanged { false };
+        juce::CriticalSection gridLock;
+        std::vector<std::pair<const SourceData*, std::vector<double>>> grids;   // Schläge in Bildern (10 ms) der Quelle
+        double reanalyseAt = 0;
 
         struct Load { std::shared_ptr<SourceData> sd; juce::ARAAudioSourceReader* reader = nullptr; };
         juce::CriticalSection loadLock;

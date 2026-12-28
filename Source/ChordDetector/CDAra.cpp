@@ -125,19 +125,139 @@ bool Document::doOneLoad()
     juce::MessageManager::callAsync ([r = ld.reader] { delete r; });
     if (! ok) { sd.state = 4; sd.audio.clear(); dirty = true; return true; }
 
-    // Akkorde erkennen (Mono-Mischung, 10-ms-Raster)
+    // Akkorde erkennen
     sd.state = 2;
+    const auto grid = gridFor (&sd);
+    analyse (sd, grid.empty() ? nullptr : &grid);
+    if (threadShouldExit() || sd.dead) return true;
+    sd.progress = 1.0f;
+    sd.state = 3;
+    dirty = true;
+    return true;
+}
+
+// beide Erkennungen: bisherige (Einzelspur, schnell) und die für komplette Songs (mit Drums/Gesang)
+void Document::analyse (SourceData& sd, const std::vector<double>* grid)
+{
     std::vector<float> mono ((size_t) sd.n, 0.0f);
     for (int c = 0; c < sd.numCh; ++c)
         for (long long i = 0; i < sd.n; ++i) mono[(size_t) i] += sd.audio[(size_t) c][(size_t) i] / (float) sd.numCh;
     const int hop = juce::jmax (1, juce::roundToInt (sd.sr / 100.0));
     auto res = km::chords::detectOffline (mono.data(), sd.n, sd.sr, hop);
-    if (threadShouldExit() || sd.dead) return true;
+    if (threadShouldExit() || sd.dead) return;
+    std::atomic<bool> cancel { false };
+    float prog = 0;
+    km::chords::full::Options opt;
+    opt.gridBeats = grid; opt.progress = &prog;
+    struct Watch : juce::Thread   // Fortschritt/Abbruch weiterreichen, während die große Analyse läuft
+    {
+        Watch (SourceData& s, std::atomic<bool>& c, float& p, juce::Thread& o) : juce::Thread ("KM CD watch"), sd (s), cancel (c), pr (p), owner (o) {}
+        void run() override { while (! threadShouldExit()) { sd.progress = 0.3f + 0.7f * pr; if (owner.threadShouldExit() || sd.dead) cancel = true; wait (100); } }
+        SourceData& sd; std::atomic<bool>& cancel; float& pr; juce::Thread& owner;
+    } watch (sd, cancel, prog, *this);
+    opt.cancel = &cancel;
+    watch.startThread();
+    auto full = km::chords::full::analyze (mono.data(), sd.n, sd.sr, opt);
+    watch.stopThread (1000);
+    if (threadShouldExit() || sd.dead) return;
+    const juce::ScopedWriteLock wl (modelLock);   // Ergebnisse auf einmal tauschen (Zeitleiste liest unter Lese-Sperre)
     sd.chords = std::move (res);
-    sd.progress = 1.0f;
-    sd.state = 3;
-    dirty = true;
-    return true;
+    sd.chordsFull = std::move (full.chord);
+    sd.qualFull = std::move (full.quality);
+    sd.percussive = (float) full.percussive;
+    sd.gridUsed = full.gridUsed;
+    sd.gridUsedBeats = grid != nullptr ? *grid : std::vector<double>();
+}
+
+// Tempo-Raster der DAW (ARA-Tempoliste) in Schläge der jeweiligen Aufnahme umrechnen – läuft auf dem Message-Thread
+void Document::captureGrid()
+{
+    std::vector<std::pair<const SourceData*, std::vector<double>>> out;
+    bool any = false;
+    {
+        const juce::ScopedReadLock lk (modelLock);
+        if (auto* d = getDocument())
+            for (auto* seq : d->getRegionSequences())
+            {
+                auto* mc = seq->getMusicalContext();
+                if (mc == nullptr) continue;
+                std::vector<std::pair<double, double>> tempo;   // (Sekunde, Viertel)
+                {
+                    const ARA::PlugIn::HostContentReader<ARA::kARAContentTypeTempoEntries> rd (mc);
+                    if (rd)
+                        for (ARA::ARAInt32 i = 0; i < rd.getEventCount(); ++i)
+                        {
+                            const auto e = rd.getDataForEvent (i);
+                            tempo.push_back ({ e.timePosition, e.quarterPosition });
+                        }
+                }
+                if (tempo.size() < 2) continue;
+                std::sort (tempo.begin(), tempo.end());
+                auto timeOfQ = [&] (double q)
+                {
+                    size_t k = 1; while (k + 1 < tempo.size() && tempo[k].second < q) ++k;
+                    const auto& a = tempo[k - 1]; const auto& b = tempo[k];
+                    const double dq = b.second - a.second;
+                    return dq > 1e-9 ? a.first + (q - a.second) * (b.first - a.first) / dq : a.first;
+                };
+                auto qOfTime = [&] (double t)
+                {
+                    size_t k = 1; while (k + 1 < tempo.size() && tempo[k].first < t) ++k;
+                    const auto& a = tempo[k - 1]; const auto& b = tempo[k];
+                    const double dt = b.first - a.first;
+                    return dt > 1e-9 ? a.second + (t - a.first) * (b.second - a.second) / dt : a.second;
+                };
+                for (auto* region : seq->getPlaybackRegions())
+                {
+                    auto* src = region->getAudioModification()->getAudioSource<AudioSource>();
+                    if (src == nullptr) continue;
+                    const SourceData* key = src->data.get();
+                    bool have = false; for (auto& g : out) have = have || g.first == key;
+                    if (have) continue;                          // pro Aufnahme die erste Platzierung
+                    const double ps = region->getStartInPlaybackTime(), pd = region->getDurationInPlaybackTime();
+                    const double ms = region->getStartInAudioModificationTime(), md = region->getDurationInAudioModificationTime();
+                    const double rate = pd > 1e-9 && md > 1e-9 ? md / pd : 1.0;
+                    const double srcLen = src->getSampleRate() > 0 ? (double) src->getSampleCount() / src->getSampleRate() : 0.0;
+                    // Projektzeit, in der die Aufnahme (Sekunde 0 … Ende) liegen würde
+                    const double tA = ps - ms / rate, tB = ps + (srcLen - ms) / rate;
+                    std::vector<double> beats;
+                    for (double q = std::ceil (qOfTime (tA)); ; q += 1.0)
+                    {
+                        const double t = timeOfQ (q);
+                        if (t > tB || beats.size() > 200000) break;
+                        const double sSec = ms + (t - ps) * rate;
+                        if (sSec >= 0) beats.push_back (sSec * 100.0);
+                    }
+                    if (beats.size() >= 8) { out.push_back ({ key, std::move (beats) }); any = true; }
+                }
+            }
+    }
+    anyGrid = any;
+    bool changed = false;
+    {
+        const juce::ScopedLock sl (gridLock);
+        for (auto& g : out)
+        {
+            const std::vector<double>* old = nullptr;
+            for (auto& o : grids) if (o.first == g.first) old = &o.second;
+            auto differs = [] (const std::vector<double>& a, const std::vector<double>& b)
+            {
+                if (a.size() != b.size()) return true;
+                for (size_t i = 0; i < a.size(); ++i) if (std::abs (a[i] - b[i]) > 1.0) return true;
+                return false;
+            };
+            if (old == nullptr || differs (*old, g.second)) changed = true;
+        }
+        grids = std::move (out);
+    }
+    if (changed) { reanalyseAt = juce::Time::getMillisecondCounterHiRes() + 1500.0; notify(); }   // kurz warten, falls weiter geschoben wird
+}
+
+std::vector<double> Document::gridFor (const SourceData* sd)
+{
+    const juce::ScopedLock sl (gridLock);
+    for (auto& g : grids) if (g.first == sd) return g.second;
+    return {};
 }
 
 // Akkord-Folge in Projektzeit aus allen Regionen dieses Dokuments
@@ -148,7 +268,7 @@ void Document::rebuildTimeline()
         const juce::ScopedTryReadLock lk (modelLock);
         if (! lk.isLocked()) return;
         dirty = false;
-        int total = 0, finished = 0; float prog = 0;
+        int total = 0, finished = 0; float prog = 0; int nTot = 0, nFull = 0;
         if (auto* d = getDocument())
             for (auto* seq : d->getRegionSequences())
                 for (auto* region : seq->getPlaybackRegions())
@@ -163,6 +283,10 @@ void Document::rebuildTimeline()
                     if (tl.trackName.isEmpty())
                         if (const char* nm = seq->getName()) tl.trackName = juce::String::fromUTF8 (nm);
                     if (st != 3) continue;
+                    const int modeNow = mode.load();
+                    const bool useFull = ! sd->chordsFull.empty() && (modeNow == 2 || (modeNow == 0 && sd->percussive > 0.28f));
+                    ++nTot; if (useFull) ++nFull;
+                    const auto& chs = useFull ? sd->chordsFull : sd->chords;
                     const double ps = region->getStartInPlaybackTime(), pe = ps + region->getDurationInPlaybackTime();
                     const double ms = region->getStartInAudioModificationTime();
                     // Tempoänderung mit Strecken: Region spielt die Quelle schneller/langsamer ab -> Zeiten umrechnen
@@ -170,18 +294,21 @@ void Document::rebuildTimeline()
                     const double rate = (pe - ps) > 1e-9 && md > 1e-9 ? md / (pe - ps) : 1.0;
                     int curC = -2; double segStart = 0;
                     const long long f0 = juce::jmax (0LL, (long long) std::floor (ms * 100.0));
-                    const long long f1 = juce::jmin ((long long) sd->chords.size(), (long long) std::ceil ((ms + md) * 100.0));
+                    const long long f1 = juce::jmin ((long long) chs.size(), (long long) std::ceil ((ms + md) * 100.0));
+                    int curQ = 0;
                     for (long long f = f0; f <= f1; ++f)
                     {
-                        const int c = f < f1 ? sd->chords[(size_t) f] : -3;
+                        const int c = f < f1 ? chs[(size_t) f] : -3;
+                        const int q = useFull && f < f1 && (size_t) f < sd->qualFull.size() ? sd->qualFull[(size_t) f] : ((c & 1) ? 1 : 0);
                         const double t = juce::jlimit (ps, pe, ps + (f * 0.01 - ms) / rate);
-                        if (c != curC)
+                        if (c != curC || q != curQ)
                         {
-                            if (curC >= 0 && t > segStart) tl.segs.push_back ({ segStart, t, curC });
-                            curC = c; segStart = t;
+                            if (curC >= 0 && t > segStart) { kmchord::Segment sg; sg.start = segStart; sg.end = t; sg.chord = curC; sg.quality = (uint8_t) curQ; tl.segs.push_back (sg); }
+                            curC = c; curQ = q; segStart = t;
                         }
                     }
                 }
+        detectedFull = nFull; detectedTotal = nTot;
         tl.state = total == 0 ? 0 : (finished == total ? 2 : 1);
         tl.progress = total > 0 ? prog / (float) total : 0.0f;
     }
@@ -193,14 +320,14 @@ void Document::rebuildTimeline()
         const juce::ScopedLock sl (ovLock);
         for (auto& o : overrides)
             for (auto& sg : tl.segs)
-                if (o.t >= sg.start && o.t < sg.end) { sg.chord = o.chord; sg.manual = true; break; }
+                if (o.t >= sg.start && o.t < sg.end) { sg.chord = o.chord; sg.quality = (uint8_t) (o.chord >= 0 && (o.chord & 1) ? 1 : 0); sg.manual = true; break; }
     }
     tl.segs.erase (std::remove_if (tl.segs.begin(), tl.segs.end(), [] (const kmchord::Segment& s) { return s.chord < 0 && ! s.manual; }), tl.segs.end());
     {   // gleiche Akkorde direkt hintereinander zusammenfassen
         std::vector<kmchord::Segment> merged;
         for (auto& sg : tl.segs)
         {
-            if (! merged.empty() && merged.back().chord == sg.chord && sg.start - merged.back().end < 0.02)
+            if (! merged.empty() && merged.back().chord == sg.chord && merged.back().quality == sg.quality && sg.start - merged.back().end < 0.02)
                 { merged.back().end = sg.end; merged.back().manual = merged.back().manual || sg.manual; }
             else merged.push_back (sg);
         }
@@ -242,7 +369,8 @@ juce::MemoryBlock Document::saveOverrides()
 {
     juce::MemoryOutputStream mo;
     const juce::ScopedLock sl (ovLock);
-    mo.writeInt (0x4B4D4F56);   // "KMOV"
+    mo.writeInt (0x4B4D4F32);   // "KMO2": Erkennungsart + Korrekturen
+    mo.writeInt (mode.load());
     mo.writeInt ((int) overrides.size());
     for (auto& o : overrides) { mo.writeDouble (o.t); mo.writeInt (o.chord); }
     return mo.getMemoryBlock();
@@ -251,7 +379,10 @@ juce::MemoryBlock Document::saveOverrides()
 void Document::loadOverrides (const void* data, size_t size)
 {
     juce::MemoryInputStream in (data, size, false);
-    if (size < 8 || in.readInt() != 0x4B4D4F56) return;
+    if (size < 8) return;
+    const int magic = in.readInt();
+    if (magic != 0x4B4D4F56 && magic != 0x4B4D4F32) return;
+    if (magic == 0x4B4D4F32) mode = juce::jlimit (0, 2, in.readInt());
     const int n = in.readInt();
     if (n < 0 || n > 100000) return;
     std::vector<Override> v ((size_t) n);
@@ -280,9 +411,36 @@ void Document::run()
 {
     while (! threadShouldExit())
     {
-        const bool worked = doOneLoad();
+        bool worked = doOneLoad();
+        if (! worked && reanalyseAt > 0 && juce::Time::getMillisecondCounterHiRes() >= reanalyseAt)
+        {   // Tempo-Raster hat sich geändert: betroffene Aufnahmen neu auswerten (Audio liegt schon im Speicher)
+            reanalyseAt = 0;
+            std::vector<std::shared_ptr<SourceData>> todo;
+            {
+                const juce::ScopedReadLock lk (modelLock);
+                if (auto* d = getDocument())
+                    for (auto* src : d->getAudioSources<AudioSource>())
+                    {
+                        auto sd = src->data;
+                        if (sd->state.load() != 3 || sd->dead) continue;
+                        const auto g = gridFor (sd.get());
+                        bool same = g.size() == sd->gridUsedBeats.size();
+                        for (size_t i = 0; same && i < g.size(); ++i) same = std::abs (g[i] - sd->gridUsedBeats[i]) <= 1.0;
+                        if (! same) todo.push_back (sd);
+                    }
+            }
+            for (auto& sd : todo)
+            {
+                if (threadShouldExit()) break;
+                sd->state = 2; dirty = true; rebuildTimeline();
+                const auto g = gridFor (sd.get());
+                analyse (*sd, g.empty() ? nullptr : &g);
+                if (! sd->dead) sd->state = 3;
+                dirty = true; worked = true;
+            }
+        }
         if (dirty.load()) rebuildTimeline();
-        if (! worked) wait (300);
+        if (! worked) wait (reanalyseAt > 0 ? 100 : 300);
     }
 }
 } // namespace kmcd

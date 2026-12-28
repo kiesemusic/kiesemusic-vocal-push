@@ -93,7 +93,7 @@ public:
         return nullptr;
     }
    #else
-    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} };
+    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} void setMode (int) {} int getMode() const { return 0; } std::atomic<int> detectedFull { 0 }, detectedTotal { 0 }; std::atomic<bool> anyGrid { false }; };
     NoDoc* document() const { return nullptr; }
    #endif
     kmchord::Timeline timeline()
@@ -127,8 +127,36 @@ public:
         #endif
         , proc (p)
     {
-        setSize (560, 250);
+        const char* en[3] = { "AUTO", "SINGLE TRACK", "FULL SONG" };
+        const char* de[3] = { "AUTO", "EINZELSPUR", "KOMPLETTER SONG" };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto& b = modeBtn[(size_t) i];
+            b.setButtonText (kmlang::tr (en[i], de[i]));
+            b.setClickingTogglesState (false);
+            b.setColour (juce::TextButton::buttonColourId, cPanel);
+            b.setColour (juce::TextButton::buttonOnColourId, cGold);
+            b.setColour (juce::TextButton::textColourOffId, cText);
+            b.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+            b.onClick = [this, i] { if (auto* d = proc.document()) d->setMode (i); };
+            addAndMakeVisible (b);
+        }
+        modeBtn[0].setTooltip (kmlang::tr ("Detects by itself whether a single instrument or a complete song (drums, vocals) is on the track.",
+                                           "Erkennt selbst, ob ein einzelnes Instrument oder ein kompletter Song (mit Drums, Gesang) auf der Spur liegt."));
+        modeBtn[1].setTooltip (kmlang::tr ("For clean chord tracks (piano, guitar, pad) – the original detection.", "Für saubere Akkord-Spuren (Piano, Gitarre, Pad) – die bisherige Erkennung."));
+        modeBtn[2].setTooltip (kmlang::tr ("For complete songs or instrumentals with drums, bass and vocals.", "Für komplette Songs oder Instrumentals mit Drums, Bass und Gesang."));
+        setSize (580, 290);
         startTimerHz (15);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (14);
+        r.removeFromTop (26);
+        auto row = r.removeFromTop (24);
+        row.removeFromLeft (96);
+        const int w[3] = { 70, 120, 150 };
+        for (int i = 0; i < 3; ++i) { modeBtn[(size_t) i].setBounds (row.removeFromLeft (w[i])); row.removeFromLeft (4); }
     }
 
     void paint (juce::Graphics& g) override
@@ -140,6 +168,19 @@ public:
         g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
         g.drawText ("KieseMusic", getLocalBounds().reduced (14).removeFromTop (22), juce::Justification::centredRight);
         r.removeFromTop (4);
+        {   // Erkennungsart
+            auto row = r.removeFromTop (24);
+            g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
+            g.drawText (kmlang::tr ("DETECTION", "ERKENNUNG"), row.removeFromLeft (96), juce::Justification::centredLeft);
+            row.removeFromLeft (70 + 120 + 150 + 12);
+            juce::String info;
+            if (mode == 0 && detTotal > 0)
+                info = detFull == detTotal ? kmlang::tr ("→ full song", "→ kompletter Song")
+                     : detFull == 0 ? kmlang::tr ("→ single track", "→ Einzelspur") : kmlang::tr ("→ mixed", "→ gemischt");
+            if (grid && mode != 1) info << (info.isEmpty() ? "" : "  ·  ") << kmlang::tr ("tempo grid", "Tempo-Raster");
+            g.drawFittedText (info, row, juce::Justification::centredLeft, 2);
+            r.removeFromTop (6);
+        }
 
         // Status
         juce::String status; juce::Colour sc = cDim;
@@ -148,16 +189,17 @@ public:
         else if (tl.state == 1) { status = kmlang::tr ("Analysing chords … ", "Analysiere Akkorde … ") + juce::String (juce::roundToInt (tl.progress * 100.0f)) + " %"; sc = cGold; }
         else { status = kmlang::tr ("Ready ✓  ", "Bereit ✓  ") + juce::String ((int) tl.segs.size()) + kmlang::tr (" sections", " Abschnitte")
                         + (tl.trackName.isNotEmpty() ? kmlang::tr ("  ·  track: ", "  ·  Spur: ") + tl.trackName : juce::String())
-                        + kmlang::tr ("  ·  sent to Vocal Push (CHORD DETECTOR mode)", "  ·  wird an Vocal Push weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
+                        + kmlang::tr ("  ·  sent to Vocal Push (BEAT mode)", "  ·  wird an Vocal Push weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
         g.setColour (sc); g.setFont (juce::FontOptions (11.5f));
         g.drawFittedText (status, r.removeFromTop (30), juce::Justification::centredLeft, 2);
 
         // aktueller Akkord groß
         auto mid = r.removeFromTop (78);
         g.setColour (cPanel); g.fillRoundedRectangle (mid.toFloat(), 8.0f);
-        const int now = ph >= 0 ? tl.at (ph) : -1;
-        g.setColour (now >= 0 ? cGold : cDim); g.setFont (juce::FontOptions (44.0f, juce::Font::bold));
-        g.drawText (kmchord::chordName (now), mid.removeFromLeft (170), juce::Justification::centred);
+        int now = -1, nowQ = 0;
+        for (auto& sg : tl.segs) if (ph >= sg.start && ph < sg.end) { now = sg.chord; nowQ = sg.quality; break; }
+        g.setColour (now >= 0 ? cGold : cDim); g.setFont (juce::FontOptions (40.0f, juce::Font::bold));
+        g.drawText (kmchord::chordName (now, nowQ), mid.removeFromLeft (190), juce::Justification::centred);
         g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
         g.drawFittedText (kmlang::tr ("Current chord at the playback position.\nIn the main plugin choose HARMONY mode CHORD DETECTOR.", "Aktueller Akkord an der Abspielposition.\nIm großen Plugin unter HARMONIE den Modus CHORD DETECTOR wählen."),
                           mid.reduced (10, 6), juce::Justification::centredLeft, 3);
@@ -178,7 +220,7 @@ public:
                 const juce::Colour c = s.chord < 0 ? juce::Colour (0xff4a4d55) : juce::Colour::fromHSV ((float) ((s.chord / 2) % 12) / 12.0f, 0.35f, (s.chord & 1) ? 0.55f : 0.75f, 1.0f);
                 g.setColour (c.withAlpha (cur ? 1.0f : 0.7f)); g.fillRect (juce::Rectangle<float> (x0 + 0.5f, bar.getY() + 4, juce::jmax (1.0f, x1 - x0 - 1.0f), bar.getHeight() - 8));
                 if (x1 - x0 > 22.0f) { g.setColour (juce::Colours::black.withAlpha (0.8f)); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-                                       g.drawText (kmchord::chordName (s.chord), juce::Rectangle<float> (x0, bar.getY(), x1 - x0, bar.getHeight()), juce::Justification::centred); }
+                                       g.drawFittedText (kmchord::chordName (s.chord, s.quality), juce::Rectangle<float> (x0, bar.getY(), x1 - x0, bar.getHeight()).toNearestInt(), juce::Justification::centred, 1, 0.7f); }
                 if (s.manual) { g.setColour (juce::Colours::white); g.fillEllipse (x0 + 3.0f, bar.getY() + 6.0f, 5.0f, 5.0f); }   // von Hand korrigiert
             }
             if (ph >= t0 && ph <= t1) { g.setColour (juce::Colours::white); g.fillRect (xOf (ph) - 1.0f, bar.getY(), 2.0f, bar.getHeight()); }
@@ -199,7 +241,7 @@ public:
         const auto seg = *hit;
         juce::PopupMenu m, dur, moll;
         for (int r = 0; r < 12; ++r) { dur.addItem (100 + r * 2, kmchord::chordName (r * 2), true, seg.chord == r * 2); moll.addItem (100 + r * 2 + 1, kmchord::chordName (r * 2 + 1), true, seg.chord == r * 2 + 1); }
-        m.addSectionHeader (kmlang::tr ("Change chord ", "Akkord ") + kmchord::chordName (seg.chord) + kmlang::tr ("", " ändern"));
+        m.addSectionHeader (kmlang::tr ("Change chord ", "Akkord ") + kmchord::chordName (seg.chord, seg.quality) + kmlang::tr ("", " ändern"));
         m.addSubMenu (kmlang::tr ("Major", "Dur"), dur); m.addSubMenu (kmlang::tr ("Minor", "Moll"), moll);
         m.addItem (2, kmlang::tr ("No chord", "Kein Akkord"));
         m.addSeparator();
@@ -221,12 +263,20 @@ private:
     {
         tl = proc.timeline();
         ph = proc.playhead.load();
+        if (auto* d = proc.document())
+        {
+            mode = d->getMode(); detFull = d->detectedFull.load(); detTotal = d->detectedTotal.load(); grid = d->anyGrid.load();
+        }
+        for (int i = 0; i < 3; ++i) { modeBtn[(size_t) i].setToggleState (i == mode, juce::dontSendNotification); modeBtn[(size_t) i].setEnabled (proc.bound()); }
         repaint();
     }
     CDProcessor& proc;
     kmchord::Timeline tl;
     juce::Rectangle<float> barArea;
     double ph = -1;
+    std::array<juce::TextButton, 3> modeBtn;
+    int mode = 0, detFull = 0, detTotal = 0; bool grid = false;
+    juce::TooltipWindow tips { this, 600 };
 };
 
 juce::AudioProcessorEditor* CDProcessor::createEditor() { return new CDEditor (*this); }

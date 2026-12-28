@@ -7,7 +7,7 @@
 
 namespace kmchord
 {
-    struct Segment { double start = 0, end = 0; int chord = -1; bool manual = false; };   // chord = root*2 + moll · manual: vom Nutzer korrigiert (nicht gespeichert)
+    struct Segment { double start = 0, end = 0; int chord = -1; bool manual = false; uint8_t quality = 0; };   // chord = root*2 + moll · manual: vom Nutzer korrigiert (nicht gespeichert) · quality: Akkordart (km::chords::full::Quality, 0/1 = Dreiklang)
 
     struct Timeline
     {
@@ -52,6 +52,8 @@ namespace kmchord
         mo.writeString (tl.trackName);
         mo.writeInt ((int) tl.segs.size());
         for (auto& s : tl.segs) { mo.writeDouble (s.start); mo.writeDouble (s.end); mo.writeShort ((short) s.chord); }
+        mo.writeInt (0x4B4D5131);           // "KMQ1": Akkordarten (ältere Leser ignorieren den Rest der Datei)
+        for (auto& s : tl.segs) mo.writeByte ((char) s.quality);
         auto tmp = f.getSiblingFile (f.getFileName() + ".tmp");
         if (! tmp.replaceWithData (mo.getData(), mo.getDataSize())) return false;
         return tmp.moveFileTo (f);
@@ -69,8 +71,20 @@ namespace kmchord
         if (n < 0 || n > 200000) return false;
         t.segs.resize ((size_t) n);
         for (auto& s : t.segs) { s.start = in.readDouble(); s.end = in.readDouble(); s.chord = in.readShort(); }
+        if (in.getNumBytesRemaining() >= 4 + n && in.readInt() == 0x4B4D5131)
+            for (auto& s : t.segs) s.quality = (uint8_t) in.readByte();
         tl = std::move (t);
         return true;
+    }
+
+    // mit Akkordart (Anzeige): z. B. "C7", "Am7", "G5", "Dsus4"
+    inline juce::String chordName (int c, int quality)
+    {
+        static const char* suf[] = { "", "m", "5", "sus2", "sus4", "dim", "aug", "7", "maj7", "m7" };
+        if (c < 0) return "-";
+        static const char* nn[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        const int q = quality >= 2 && quality <= 9 ? quality : ((c & 1) ? 1 : 0);
+        return juce::String (nn[(c / 2) % 12]) + suf[q];
     }
 
     inline juce::String chordName (int c)
