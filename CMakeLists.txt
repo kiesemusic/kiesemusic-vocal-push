@@ -161,6 +161,11 @@ target_compile_definitions(KMChordDetector PUBLIC
 if(MSVC)
     target_compile_options(KMChordDetector PRIVATE /utf-8)
 endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/logo.png")
+    juce_add_binary_data(KMChordDetectorData SOURCES Assets/logo.png)
+    target_link_libraries(KMChordDetector PRIVATE KMChordDetectorData)
+    target_compile_definitions(KMChordDetector PRIVATE KM_HAS_LOGO=1)
+endif()
 target_link_libraries(KMChordDetector
     PRIVATE
         juce::juce_audio_utils

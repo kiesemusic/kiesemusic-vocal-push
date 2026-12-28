@@ -4,6 +4,9 @@
 #include <JuceHeader.h>
 #include "CDAra.h"
 #include "../KMLang.h"
+#if KM_HAS_LOGO
+ #include "BinaryData.h"
+#endif
 
 namespace
 {
@@ -93,7 +96,7 @@ public:
         return nullptr;
     }
    #else
-    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} void setMode (int) {} int getMode() const { return 0; } std::atomic<int> detectedFull { 0 }, detectedTotal { 0 }; std::atomic<bool> anyGrid { false }; };
+    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} void setMode (int) {} int getMode() const { return 0; } std::atomic<int> detectedFull { 0 }, detectedTotal { 0 }; std::atomic<bool> anyGrid { false }; bool liveProgress (float&, int&, int&, int&) { return false; } };
     NoDoc* document() const { return nullptr; }
    #endif
     kmchord::Timeline timeline()
@@ -145,7 +148,10 @@ public:
                                            "Erkennt selbst, ob ein einzelnes Instrument oder ein kompletter Song (mit Drums, Gesang) auf der Spur liegt."));
         modeBtn[1].setTooltip (kmlang::tr ("For clean chord tracks (piano, guitar, pad) – the original detection.", "Für saubere Akkord-Spuren (Piano, Gitarre, Pad) – die bisherige Erkennung."));
         modeBtn[2].setTooltip (kmlang::tr ("For complete songs or instrumentals with drums, bass and vocals.", "Für komplette Songs oder Instrumentals mit Drums, Bass und Gesang."));
-        setSize (580, 315);
+       #if KM_HAS_LOGO
+        logo = juce::ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize);
+       #endif
+        setSize (580, 345);
         startTimerHz (15);
     }
 
@@ -165,8 +171,13 @@ public:
         auto r = getLocalBounds().reduced (14);
         g.setColour (cText); g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
         g.drawText ("CHORD DETECTOR", r.removeFromTop (22), juce::Justification::centredLeft);
-        g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
-        g.drawText ("KieseMusic", getLocalBounds().reduced (14).removeFromTop (22), juce::Justification::centredRight);
+        if (logo.isValid())   // KieseMusic-Logo oben rechts
+            g.drawImage (logo, juce::Rectangle<float> ((float) getWidth() - 14.0f - 72.0f, 5.0f, 72.0f, 34.0f), juce::RectanglePlacement::xRight | juce::RectanglePlacement::yMid);
+        else
+        {
+            g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
+            g.drawText ("KieseMusic", getLocalBounds().reduced (14).removeFromTop (22), juce::Justification::centredRight);
+        }
         r.removeFromTop (4);
         {   // Erkennungsart
             auto row = r.removeFromTop (24);
@@ -182,11 +193,42 @@ public:
             r.removeFromTop (6);
         }
 
+        // Fortschritt der Analyse: Balken mit Prozent und aktuellem Schritt
+        auto progRow = r.removeFromTop (30).toFloat();     // Platz bleibt immer reserviert, damit nichts springt
+        if (proc.bound() && analysing)
+        {
+            auto row = progRow;
+            const juce::String step = phaseNow == 0 ? kmlang::tr ("Reading audio", "Lese Audio")
+                                    : phaseNow == 1 ? kmlang::tr ("Detecting chords", "Erkenne Akkorde")
+                                                    : kmlang::tr ("Detecting song parts", "Erkenne Songteile");
+            juce::String txt = kmlang::tr ("Analysing … ", "Analysiere … ") + juce::String (juce::roundToInt (shownProg * 100.0f)) + " %  ·  " + step;
+            if (totalSrc > 1) txt << "  ·  " << juce::String (doneSrc) << " / " << juce::String (totalSrc) << kmlang::tr (" recordings", " Aufnahmen");
+            txt << kmlang::tr ("  ·  please wait", "  ·  bitte warten");
+            g.setColour (cGold); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+            g.drawText (txt, row.removeFromTop (15), juce::Justification::centredLeft);
+            auto bar = row.reduced (0, 4);
+            g.setColour (cPanel); g.fillRoundedRectangle (bar, 4.0f);
+            auto fill = bar.withWidth (juce::jmax (8.0f, bar.getWidth() * shownProg));
+            g.setGradientFill (juce::ColourGradient (cGold, fill.getX(), 0, cOrange, fill.getRight(), 0, false));
+            g.fillRoundedRectangle (fill, 4.0f);
+            {   // wandernder Glanz: zeigt, dass gerade gerechnet wird
+                juce::Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (fill.toNearestInt());
+                const float w = 60.0f, x = fill.getX() - w + std::fmod (shimmer, fill.getWidth() + w);
+                g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.0f), x, 0, juce::Colours::white.withAlpha (0.0f), x + w, 0, false));
+                juce::ColourGradient cg (juce::Colours::white.withAlpha (0.0f), x, 0, juce::Colours::white.withAlpha (0.0f), x + w, 0, false);
+                cg.addColour (0.5, juce::Colours::white.withAlpha (0.35f));
+                g.setGradientFill (cg);
+                g.fillRect (juce::Rectangle<float> (x, fill.getY(), w, fill.getHeight()));
+            }
+        }
+
         // Status
         juce::String status; juce::Colour sc = cDim;
         if (! proc.bound()) { status = kmlang::tr ("Not loaded via ARA – in Reaper, insert it as an ARA effect on the chord track (FX list: \"ARA\").", "Nicht über ARA geladen – in Reaper als ARA-Effekt auf die Akkord-Spur legen (FX-Liste: \"ARA\")."); sc = cOrange; }
         else if (tl.state == 0) status = kmlang::tr ("Waiting for audio from the chord track …", "Warte auf Audio der Akkord-Spur …");
-        else if (tl.state == 1) { status = kmlang::tr ("Analysing chords … ", "Analysiere Akkorde … ") + juce::String (juce::roundToInt (tl.progress * 100.0f)) + " %"; sc = cGold; }
+        else if (tl.state == 1 || analysing) { status = tl.segs.empty() ? kmlang::tr ("Chords will appear when the analysis is finished.", "Die Akkorde erscheinen, sobald die Analyse fertig ist.")
+                                                              : kmlang::tr ("Showing the previous result until the new analysis is finished.", "Bis die neue Analyse fertig ist, wird das bisherige Ergebnis gezeigt."); sc = cDim; }
         else { status = kmlang::tr ("Ready ✓  ", "Bereit ✓  ") + juce::String ((int) tl.segs.size()) + kmlang::tr (" sections", " Abschnitte")
                         + (tl.trackName.isNotEmpty() ? kmlang::tr ("  ·  track: ", "  ·  Spur: ") + tl.trackName : juce::String())
                         + kmlang::tr ("  ·  sent to Vocal Push (BEAT mode)", "  ·  wird an Vocal Push weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
@@ -288,6 +330,12 @@ private:
         ph = proc.playhead.load();
         if (auto* d = proc.document())
         {
+            float p = 0; int ph2 = 0, dn = 0, tot = 0;
+            const bool run = d->liveProgress (p, ph2, dn, tot);
+            if (run && ! analysing) shownProg = p;
+            analysing = run; phaseNow = ph2; doneSrc = dn; totalSrc = tot;
+            if (run) shownProg = juce::jmax (shownProg + 0.25f * (p - shownProg), juce::jmin (shownProg, p));   // weich nachlaufen
+            shimmer += 7.0f;
             mode = d->getMode(); detFull = d->detectedFull.load(); detTotal = d->detectedTotal.load(); grid = d->anyGrid.load();
         }
         for (int i = 0; i < 3; ++i) { modeBtn[(size_t) i].setToggleState (i == mode, juce::dontSendNotification); modeBtn[(size_t) i].setEnabled (proc.bound()); }
@@ -299,6 +347,8 @@ private:
     double ph = -1;
     std::array<juce::TextButton, 3> modeBtn;
     int mode = 0, detFull = 0, detTotal = 0; bool grid = false;
+    bool analysing = false; float shownProg = 0, shimmer = 0; int phaseNow = 0, doneSrc = 0, totalSrc = 0;
+    juce::Image logo;
     juce::TooltipWindow tips { this, 600 };
 };
 

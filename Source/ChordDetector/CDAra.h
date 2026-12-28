@@ -22,6 +22,7 @@ namespace kmcd
         bool gridUsed = false;                          // Tempo-Raster der DAW wurde benutzt
         std::vector<double> gridUsedBeats;              // mit welchem Raster gerechnet wurde
         std::vector<km::songparts::Part> parts;         // Songteile (Bilder der Quelle)
+        std::atomic<int> phase { 0 };                   // Anzeige: 0 = Audio lesen, 1 = Akkorde, 2 = Songteile
         std::atomic<int> state { 0 };                   // 0 wartet, 1 liest, 2 analysiert, 3 fertig, 4 Fehler
         std::atomic<float> progress { 0 };
         std::atomic<bool> dead { false };
@@ -69,6 +70,10 @@ namespace kmcd
         void clearOverrides (double t0, double t1);
         juce::MemoryBlock saveOverrides();
         void loadOverrides (const void* data, size_t size);
+
+        // Live-Fortschritt fürs Editor-Fenster (auch während der Worker mitten in einer Analyse steckt)
+        // liefert false, wenn gerade nichts analysiert wird; p = 0..1 über alle Aufnahmen, phase = Schritt der laufenden
+        bool liveProgress (float& p, int& phase, int& done, int& total);
 
         // Erkennungsart: 0 = AUTO, 1 = EINZELSPUR (bisherige Erkennung), 2 = KOMPLETTER SONG
         void setMode (int m) { mode = juce::jlimit (0, 2, m); dirty = true; notify(); }

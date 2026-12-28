@@ -119,7 +119,8 @@ bool Document::doOneLoad()
         const int m = (int) std::min<long long> (chunk, sd.n - pos);
         for (int c = 0; c < sd.numCh; ++c) ptrs[(size_t) c] = sd.audio[(size_t) c].data() + pos;
         ok = ld.reader->read (ptrs.data(), sd.numCh, pos, m);
-        sd.progress = 0.3f * (float) ((double) (pos + m) / (double) sd.n);
+        sd.phase = 0;
+        sd.progress = 0.25f * (float) ((double) (pos + m) / (double) sd.n);
         dirty = true;
     }
     juce::MessageManager::callAsync ([r = ld.reader] { delete r; });
@@ -143,7 +144,9 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     for (int c = 0; c < sd.numCh; ++c)
         for (long long i = 0; i < sd.n; ++i) mono[(size_t) i] += sd.audio[(size_t) c][(size_t) i] / (float) sd.numCh;
     const int hop = juce::jmax (1, juce::roundToInt (sd.sr / 100.0));
+    sd.phase = 1; sd.progress = 0.25f;
     auto res = km::chords::detectOffline (mono.data(), sd.n, sd.sr, hop);
+    sd.progress = 0.3f;
     if (threadShouldExit() || sd.dead) return;
     std::atomic<bool> cancel { false };
     float prog = 0;
@@ -152,7 +155,7 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     struct Watch : juce::Thread   // Fortschritt/Abbruch weiterreichen, während die große Analyse läuft
     {
         Watch (SourceData& s, std::atomic<bool>& c, float& p, juce::Thread& o) : juce::Thread ("KM CD watch"), sd (s), cancel (c), pr (p), owner (o) {}
-        void run() override { while (! threadShouldExit()) { sd.progress = 0.3f + 0.7f * pr; if (owner.threadShouldExit() || sd.dead) cancel = true; wait (100); } }
+        void run() override { while (! threadShouldExit()) { sd.progress = 0.3f + 0.65f * pr; if (owner.threadShouldExit() || sd.dead) cancel = true; wait (100); } }
         SourceData& sd; std::atomic<bool>& cancel; float& pr; juce::Thread& owner;
     } watch (sd, cancel, prog, *this);
     opt.cancel = &cancel;
@@ -160,7 +163,9 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     auto full = km::chords::full::analyze (mono.data(), sd.n, sd.sr, opt);
     watch.stopThread (1000);
     if (threadShouldExit() || sd.dead) return;
+    sd.phase = 2; sd.progress = 0.96f;
     auto parts = km::songparts::analyze (full, full.percussive > 0.28);
+    sd.progress = 1.0f;
     const juce::ScopedWriteLock wl (modelLock);   // Ergebnisse auf einmal tauschen (Zeitleiste liest unter Lese-Sperre)
     sd.chords = std::move (res);
     sd.chordsFull = std::move (full.chord);
@@ -262,6 +267,29 @@ std::vector<double> Document::gridFor (const SourceData* sd)
     return {};
 }
 
+bool Document::liveProgress (float& p, int& phase, int& done, int& total)
+{
+    const juce::ScopedTryReadLock lk (modelLock);
+    if (! lk.isLocked()) return false;
+    auto* d = getDocument();
+    if (d == nullptr) return false;
+    float sum = 0; bool running = false; done = 0; total = 0; phase = 0;
+    for (auto* src : d->getAudioSources<AudioSource>())
+    {
+        auto sd = src->data;
+        if (sd == nullptr || sd->dead) continue;
+        const int st = sd->state.load();
+        if (st == 4) continue;                                  // nicht lesbar – zählt nicht mit
+        ++total;
+        if (st == 3) { ++done; sum += 1.0f; continue; }
+        running = true;
+        sum += juce::jlimit (0.0f, 1.0f, sd->progress.load());
+        phase = juce::jmax (phase, sd->phase.load());
+    }
+    p = total > 0 ? sum / (float) total : 0.0f;
+    return running;
+}
+
 // Akkord-Folge in Projektzeit aus allen Regionen dieses Dokuments
 void Document::rebuildTimeline()
 {
@@ -281,7 +309,7 @@ void Document::rebuildTimeline()
                     ++total;
                     const int st = sd->state.load();
                     if (st == 3) ++finished;
-                    prog += st == 3 ? 1.0f : (st == 2 ? 0.5f : sd->progress.load());
+                    prog += st == 3 ? 1.0f : sd->progress.load();
                     if (tl.trackName.isEmpty())
                         if (const char* nm = seq->getName()) tl.trackName = juce::String::fromUTF8 (nm);
                     if (st != 3) continue;
@@ -477,7 +505,7 @@ void Document::run()
             for (auto& sd : todo)
             {
                 if (threadShouldExit()) break;
-                sd->state = 2; dirty = true; rebuildTimeline();
+                sd->state = 2; sd->progress = 0.25f; dirty = true; rebuildTimeline();
                 const auto g = gridFor (sd.get());
                 analyse (*sd, g.empty() ? nullptr : &g);
                 if (! sd->dead) sd->state = 3;
