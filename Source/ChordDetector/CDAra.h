@@ -1,10 +1,11 @@
 #pragma once
-// Chord Detector (KieseMusic) – ARA-Teil: liest die Akkord-Spur aus dem Projekt, erkennt die Akkorde
+// Chord Detector – ARA-Teil: liest die Akkord-Spur aus dem Projekt, erkennt die Akkorde
 // im Hintergrund und legt die Akkord-Folge (Projektzeit) für das große Plugin ab.
 #include <JuceHeader.h>
 #include "../KMChordLink.h"
 #include "../dsp/KMChords.h"
 #include "../dsp/KMChordsFull.h"
+#include "../dsp/KMSongParts.h"
 
 #if JucePlugin_Enable_ARA
 namespace kmcd
@@ -20,6 +21,7 @@ namespace kmcd
         float percussive = 0;                           // Anteil Schlagzeug/Geräusch (für AUTO)
         bool gridUsed = false;                          // Tempo-Raster der DAW wurde benutzt
         std::vector<double> gridUsedBeats;              // mit welchem Raster gerechnet wurde
+        std::vector<km::songparts::Part> parts;         // Songteile (Bilder der Quelle)
         std::atomic<int> state { 0 };                   // 0 wartet, 1 liest, 2 analysiert, 3 fertig, 4 Fehler
         std::atomic<float> progress { 0 };
         std::atomic<bool> dead { false };

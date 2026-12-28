@@ -1,4 +1,4 @@
-// Chord Detector (KieseMusic) – kleines Begleit-Plugin für "KieseMusic Vocal Push"
+// Chord Detector – kleines Begleit-Plugin für "KieseMusic Vocal Push"
 // Kommt per ARA auf die Akkord-Spur, erkennt dort im Hintergrund die Akkorde und gibt sie an das
 // große Plugin weiter (BEAT-Modus über ARA). Der Ton der Akkord-Spur bleibt unverändert.
 #include <JuceHeader.h>
@@ -19,7 +19,7 @@ public:
     CDProcessor() : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
                                                      .withOutput ("Output", juce::AudioChannelSet::stereo(), true)) {}
 
-    const juce::String getName() const override { return "Chord Detector (KieseMusic)"; }
+    const juce::String getName() const override { return "Chord Detector"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -145,7 +145,7 @@ public:
                                            "Erkennt selbst, ob ein einzelnes Instrument oder ein kompletter Song (mit Drums, Gesang) auf der Spur liegt."));
         modeBtn[1].setTooltip (kmlang::tr ("For clean chord tracks (piano, guitar, pad) – the original detection.", "Für saubere Akkord-Spuren (Piano, Gitarre, Pad) – die bisherige Erkennung."));
         modeBtn[2].setTooltip (kmlang::tr ("For complete songs or instrumentals with drums, bass and vocals.", "Für komplette Songs oder Instrumentals mit Drums, Bass und Gesang."));
-        setSize (580, 290);
+        setSize (580, 315);
         startTimerHz (15);
     }
 
@@ -205,8 +205,31 @@ public:
                           mid.reduced (10, 6), juce::Justification::centredLeft, 3);
         r.removeFromTop (10);
 
+        // Songteile (Intro, Verse, Chorus …) über der Akkord-Zeitleiste
+        auto partRow = r.removeFromTop (20).toFloat();
+        r.removeFromTop (2);
         // Zeitleiste (ganzer Song) – Klick auf einen Akkord = korrigieren
         auto bar = r.removeFromTop (44).toFloat();
+        if (! tl.segs.empty() && ! tl.parts.empty())
+        {
+            const double t0 = tl.segs.front().start, t1 = juce::jmax (t0 + 1.0, tl.segs.back().end);
+            auto xOf = [&] (double t) { return partRow.getX() + (float) ((t - t0) / (t1 - t0)) * partRow.getWidth(); };
+            for (auto& p : tl.parts)
+            {
+                const float x0 = juce::jmax (partRow.getX(), xOf (p.start)), x1 = juce::jmin (partRow.getRight(), xOf (p.end));
+                if (x1 - x0 < 1.0f) continue;
+                juce::Colour c = p.kind == "Chorus" ? cGold : p.kind == "Verse" ? juce::Colour (0xff5d8fd1) : p.kind == "Pre-Chorus" ? juce::Colour (0xff8a7fd1)
+                               : p.kind == "Bridge" ? juce::Colour (0xffd16f8a) : (p.kind == "Intro" || p.kind == "Outro") ? juce::Colour (0xff6b707a) : juce::Colour (0xff7fb59a);
+                if (p.name.isEmpty()) c = c.withSaturation (0.15f);
+                const bool cur = ph >= p.start && ph < p.end;
+                g.setColour (c.withAlpha (cur ? 0.95f : 0.6f)); g.fillRoundedRectangle (juce::Rectangle<float> (x0 + 0.5f, partRow.getY(), x1 - x0 - 1.0f, partRow.getHeight()), 3.0f);
+                if (x1 - x0 > 26.0f)
+                {
+                    g.setColour (juce::Colours::black.withAlpha (0.85f)); g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+                    g.drawFittedText (p.name.isNotEmpty() ? p.name : juce::String ("?"), juce::Rectangle<float> (x0, partRow.getY(), x1 - x0, partRow.getHeight()).toNearestInt(), juce::Justification::centred, 1, 0.6f);
+                }
+            }
+        }
         barArea = bar;
         g.setColour (cPanel); g.fillRoundedRectangle (bar, 6.0f);
         if (! tl.segs.empty())
@@ -227,7 +250,7 @@ public:
         }
         else { g.setColour (cDim); g.setFont (juce::FontOptions (11.0f)); g.drawText (kmlang::tr ("(no chords yet)", "(noch keine Akkorde)"), bar, juce::Justification::centred); }
         g.setColour (cDim); g.setFont (juce::FontOptions (10.0f));
-        g.drawText (kmlang::tr ("Click a chord to correct it  ·  ● = changed by hand", "Akkord anklicken, um ihn zu korrigieren  ·  ● = von Hand geändert"), r.removeFromTop (16), juce::Justification::centredLeft);
+        g.drawText (kmlang::tr ("Click a chord to correct it (repeats of the same song part follow)  ·  ● = changed by hand", "Akkord anklicken, um ihn zu korrigieren (gleiche Songteile ziehen mit)  ·  ● = von Hand geändert"), r.removeFromTop (16), juce::Justification::centredLeft);
     }
 
     void mouseDown (const juce::MouseEvent& e) override

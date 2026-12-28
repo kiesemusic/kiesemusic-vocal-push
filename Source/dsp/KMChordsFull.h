@@ -19,6 +19,9 @@
 #include <numeric>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 
 namespace km::chords::full
 {
@@ -53,6 +56,9 @@ namespace km::chords::full
         std::vector<double> beats;       // gefundene Schläge (Bilder)
         double tuningCents = 0, bpm = 0, percussive = 0, melodic = 0;
         bool gridUsed = false;           // Tempo-Raster von außen passte zur Musik und wurde benutzt
+        // Merkmale pro Bild für die Songteil-Erkennung (KMSongParts.h)
+        struct Frame { float eDb = -120, perc = 0, melDom = 0, bassE = 0, lowOn = 0, onset = 0, vocal = 0; int8_t melPc = -1; std::array<float, 12> tre {}; std::array<float, 8> band {}; };
+        std::vector<Frame> feat;
         int keyTonic = 0; bool keyMinor = false;
     };
 
@@ -100,6 +106,7 @@ namespace km::chords::full
         Result res;
         const long long frames = (long long) std::floor ((double) n / (fs / 100.0)) + 1;
         res.chord.assign ((size_t) frames, (int16_t) -1);
+        res.feat.assign ((size_t) frames, {});
         res.quality.assign ((size_t) frames, (uint8_t) 0);
         auto prog = [&] (double p) { if (opt.progress != nullptr) *opt.progress = (float) p; };
         auto cancelled = [&] { return opt.cancel != nullptr && opt.cancel->load(); };
@@ -153,30 +160,45 @@ namespace km::chords::full
 
         // Onset-Kurve für die Schlag-Suche: eigene kurze STFT (512 ≈ 43 ms), damit Einsätze zeitgenau liegen
         std::vector<double> onset ((size_t) frames, 0.0);
+        std::vector<float> shortMag;
         {
             constexpr int No = 512;
             std::vector<float> win (No), prev (No / 2, 0.0f), cur (No / 2);
             for (int i = 0; i < No; ++i) win[(size_t) i] = (float) (0.5 - 0.5 * std::cos (2 * kPiC * i / No));
             std::vector<std::complex<float>> buf (No);
+            shortMag.assign ((size_t) frames * (No / 2), 0.0f);
             for (long long f = 0; f < frames; ++f)
             {
                 const long long c = (long long) std::llround (f * hopA) - No / 2;
                 for (int i = 0; i < No; ++i) { const long long j = c + i; buf[(size_t) i] = { j >= 0 && j < nA ? x[(size_t) j] * win[(size_t) i] : 0.0f, 0.0f }; }
                 fft (buf);
-                double sum = 0;
+                double sum = 0, low = 0, e = 0;
+                const int bLow = std::max (2, (int) (180.0 / (fsA / No)));
                 for (int b = 1; b < No / 2; ++b)
                 {
-                    cur[(size_t) b] = (float) std::log1p (100.0 * std::abs (buf[(size_t) b]));
+                    const double a = std::abs (buf[(size_t) b]);
+                    shortMag[(size_t) f * (No / 2) + (size_t) b] = (float) a;
+                    e += a * a;
+                    {   // Klangfarbe: Energie in 8 Oktavbändern ab ~47 Hz
+                        const double hz = b * fsA / No;
+                        const int bi = hz < 47 ? -1 : std::min (7, (int) std::floor (std::log2 (hz / 47.0)));
+                        if (bi >= 0) res.feat[(size_t) f].band[(size_t) bi] += (float) (a * a);
+                    }
+                    cur[(size_t) b] = (float) std::log1p (100.0 * a);
                     const double d = cur[(size_t) b] - prev[(size_t) b];
-                    if (d > 0) sum += d;
+                    if (d > 0) { sum += d; if (b <= bLow) low += d; }
                 }
                 onset[(size_t) f] = f > 0 ? sum : 0.0;
+                res.feat[(size_t) f].onset = (float) onset[(size_t) f];
+                res.feat[(size_t) f].lowOn = f > 0 ? (float) low : 0.0f;
+                res.feat[(size_t) f].eDb = (float) (10.0 * std::log10 (e / (0.375 * No * No) * 4.0 + 1e-12));
                 std::swap (prev, cur);
             }
         }
 
         // ---- 3. Drums herausrechnen (HPSS, weiche Maske)
         double eH = 0, eP = 0;
+        std::vector<double> lbandTot; lbandTot.reserve ((size_t) frames);
         {
             constexpr int rt = 8, rf = 8;                         // Median über 17 Bilder / 17 Bins
             std::vector<float> H ((size_t) frames * nb), tmp (64);
@@ -193,6 +215,8 @@ namespace km::chords::full
             {
                 float* m = &mag[(size_t) f * nb];
                 const float* hh = &H[(size_t) f * nb];
+                double fh = 0, fp = 0, bh = 0, bp = 0;
+                const int b0v = (int) (300.0 / binHz), b1v = std::min (nb - 1, (int) (3000.0 / binHz));
                 std::vector<float> row (m, m + nb);
                 for (int b = 0; b < nb; ++b)
                 {
@@ -202,11 +226,44 @@ namespace km::chords::full
                     const double h2 = (double) hh[b] * hh[b], p2 = 4.0 * P * P;       // Margin 2
                     const double mk = h2 / (h2 + p2 + 1e-12);
                     eH += row[(size_t) b] * row[(size_t) b] * mk; eP += row[(size_t) b] * row[(size_t) b] * (1 - mk);
+                    fh += row[(size_t) b] * row[(size_t) b] * mk; fp += row[(size_t) b] * row[(size_t) b] * (1 - mk);
+                    if (b >= b0v && b <= b1v) { bh += row[(size_t) b] * row[(size_t) b] * mk; bp += row[(size_t) b] * row[(size_t) b] * (1 - mk); }
                     m[b] = (float) (row[(size_t) b] * mk);
                 }
+                res.feat[(size_t) f].perc = (float) (fp / (fh + fp + 1e-12));
+                res.feat[(size_t) f].vocal = (float) bp;                 // vorläufig: "nicht stehend" im langen Fenster (Band 300–3000 Hz)
+                lbandTot.push_back (bh + bp);
             }
         }
         res.percussive = eP / (eH + eP + 1e-12);
+        // Gesang schätzen (zweistufige Trennung nach FitzGerald): Stimme ist im langen Fenster NICHT stehend
+        // (Vibrato, Gleiten), im kurzen Fenster aber tonal (keine Schläge). Anteil am Band 300–3000 Hz.
+        {
+            constexpr int Ns = 256;
+            const double binS = fsA / 512.0;
+            const int s0 = (int) (300.0 / binS), s1 = std::min (Ns - 1, (int) (3000.0 / binS));
+            std::vector<float> tmp (64);
+            for (long long f = 0; f < frames; ++f)
+            {
+                double hS = 0, tS = 0;
+                for (int b = s0; b <= s1; ++b)
+                {
+                    int c = 0;
+                    for (long long g = std::max (0LL, f - 4); g <= std::min (frames - 1, f + 4); ++g) tmp[(size_t) c++] = shortMag[(size_t) g * Ns + (size_t) b];
+                    const float Hs = medianOf (tmp.data(), c);
+                    c = 0;
+                    for (int k = std::max (1, b - 4); k <= std::min (Ns - 1, b + 4); ++k) tmp[(size_t) c++] = shortMag[(size_t) f * Ns + (size_t) k];
+                    const float Ps = medianOf (tmp.data(), c);
+                    const double a = shortMag[(size_t) f * Ns + (size_t) b];
+                    const double mk = (double) Hs * Hs / ((double) Hs * Hs + (double) Ps * Ps + 1e-12);
+                    hS += a * a * mk; tS += a * a;
+                }
+                const double hsFrac = tS > 0 ? hS / tS : 0.0;
+                const double tot = lbandTot[(size_t) f];
+                res.feat[(size_t) f].vocal = (float) (tot > 0 ? res.feat[(size_t) f].vocal / tot * hsFrac : 0.0);
+            }
+            std::vector<float>().swap (shortMag);
+        }
         prog (0.45);
 
         // ---- Stimmung: Abweichung stabiler Spektralspitzen vom Halbtonraster (Kreismittel)
@@ -340,7 +397,7 @@ namespace km::chords::full
             {
                 const int midi = lo + nt;
                 double v = a[nt];
-                if (nt == top && dom > 0.45) v *= 0.35;
+                if (top >= 0 && dom > 0.35 && midi >= 60 && (nt - top) % 12 == 0) v *= (nt == top ? 0.15 : 0.4);
                 const double wt = midi < 40 ? 0.0 : (midi < 52 ? (midi - 40) / 12.0 : (midi > 84 ? std::max (0.0, 1 - (midi - 84) / 12.0) : 1.0));
                 const double wb = midi > 55 ? 0.0 : std::exp (-0.5 * std::pow ((midi - 38.0) / 9.0, 2));
                 t[(size_t) (midi % 12)] += (float) (v * wt);
@@ -348,6 +405,11 @@ namespace km::chords::full
                 energy[(size_t) f] += (float) v;
             }
             tre[(size_t) f] = t; bas[(size_t) f] = b;
+            {
+                auto& ff = res.feat[(size_t) f];
+                ff.tre = t; ff.melDom = top >= 0 ? (float) dom : 0.0f; ff.melPc = (int8_t) (top >= 0 && dom > 0.45 && topV > 0.05 ? (lo + top) % 12 : -1);
+                float be = 0; for (float v : b) be += v; ff.bassE = be;
+            }
         }
         res.melodic = melCnt > 0 ? meanMelDom / melCnt : 0.0;
 
@@ -500,6 +562,22 @@ namespace km::chords::full
         // Bewertung: 24 Dreiklänge + N
         constexpr int nS = 25;   // 0..23 Akkorde (root*2+moll), 24 = N
         std::vector<std::array<double, nS>> em ((size_t) nB);
+        // Basslauf erkennen: Bass-Ton wechselt in Schritten (Halb-/Ganzton) von Einheit zu Einheit -> Durchgangstöne,
+        // dann zählt der Bass für den Akkord kaum (der Akkord darüber bleibt oft stehen)
+        std::vector<int> bArg ((size_t) nB, -1);
+        for (int i = 0; i < nB; ++i)
+        {
+            double bm = 0; for (int k = 0; k < 12; ++k) if (B[(size_t) i][(size_t) k] > bm) { bm = B[(size_t) i][(size_t) k]; bArg[(size_t) i] = k; }
+        }
+        auto stepTo = [&] (int a, int b) { if (a < 0 || b < 0) return false; const int d = std::abs (a - b) % 12; return d == 1 || d == 2 || d == 10 || d == 11; };
+        std::vector<double> bassW ((size_t) nB, 1.0);
+        for (int i = 0; i < nB; ++i)
+        {
+            const int p = i > 0 ? bArg[(size_t) i - 1] : -1, c = bArg[(size_t) i], nx = i + 1 < nB ? bArg[(size_t) i + 1] : -1;
+            const bool walkIn = stepTo (p, c), walkOut = stepTo (c, nx);
+            if (walkIn && walkOut) bassW[(size_t) i] = 0.35;          // mitten im Lauf
+            else if (walkIn || walkOut) bassW[(size_t) i] = 0.75;
+        }
         for (int i = 0; i < nB; ++i)
         {
             const auto& t = T[(size_t) i]; const auto& b = B[(size_t) i];
@@ -517,13 +595,87 @@ namespace km::chords::full
                 if (bsum > 1e-9)
                 {
                     const double br = b[(size_t) r] / bsum, b3 = b[(size_t) t3] / bsum, b5 = b[(size_t) t5] / bsum;
-                    s += 0.30 * br + 0.08 * (b3 + b5);
-                    s -= 0.10 * (1.0 - br - b3 - b5);                // Bass auf akkordfremdem Ton
+                    const double bw = bassW[(size_t) i];
+                    s += bw * (0.30 * br + 0.08 * (b3 + b5));
+                    s -= bw * 0.10 * (1.0 - br - b3 - b5);           // Bass auf akkordfremdem Ton
                 }
                 if (diatonic (r, mi)) s += 0.05;
                 em[(size_t) i][(size_t) c] = s;
             }
             em[(size_t) i][24] = rel < 0.01 ? 1.0 : (rel < 0.03 ? 0.2 : -1.0);   // N: Stille / kaum Ton
+        }
+        // Wiederholungen nutzen: gleiche Stellen in anderen Durchgängen (Refrain 1/2/3 …) stützen sich gegenseitig.
+        // Ähnlichkeit über ein Fenster von ±8 Einheiten (diagonal), dann Bewertungen gewichtet mitteln.
+        if (nB > 64)
+        {
+            std::vector<std::array<double, 24>> v ((size_t) nB);
+            for (int i = 0; i < nB; ++i)
+            {
+                double tn = 0, bn = 0;
+                for (int k = 0; k < 12; ++k) { tn += T[(size_t) i][(size_t) k] * T[(size_t) i][(size_t) k]; bn += B[(size_t) i][(size_t) k] * B[(size_t) i][(size_t) k]; }
+                tn = std::sqrt (tn) + 1e-12; bn = std::sqrt (bn) + 1e-12;
+                for (int k = 0; k < 12; ++k) { v[(size_t) i][(size_t) k] = T[(size_t) i][(size_t) k] / tn * 0.894; v[(size_t) i][(size_t) k + 12] = B[(size_t) i][(size_t) k] / bn * 0.447; }
+            }
+            auto sim = [&] (int a, int b) { double d = 0; for (int k = 0; k < 24; ++k) d += v[(size_t) a][(size_t) k] * v[(size_t) b][(size_t) k]; return d; };
+            constexpr int Wd = 8, minLag = 16;
+            std::vector<std::vector<std::pair<int, float>>> D ((size_t) nB);
+            std::vector<float> allD;
+            for (int lag = minLag; lag < nB; ++lag)
+            {
+                // gleitender Mittelwert entlang der Diagonale
+                std::vector<double> d ((size_t) (nB - lag));
+                for (int i = 0; i + lag < nB; ++i) d[(size_t) i] = sim (i, i + lag);
+                std::vector<double> cs (d.size() + 1, 0.0);
+                for (size_t i = 0; i < d.size(); ++i) cs[i + 1] = cs[i] + d[i];
+                for (int i = 0; i + lag < nB; ++i)
+                {
+                    const int a = std::max (0, i - Wd), b = std::min ((int) d.size() - 1, i + Wd);
+                    const float m = (float) ((cs[(size_t) b + 1] - cs[(size_t) a]) / (b - a + 1));
+                    if (m > 0.8f) { D[(size_t) i].push_back ({ i + lag, m }); D[(size_t) (i + lag)].push_back ({ i, m }); allD.push_back (m); }
+                }
+            }
+            if (allD.size() > 50)
+            {
+                std::sort (allD.begin(), allD.end());
+                const float thr = std::max (0.88f, allD[(size_t) (0.6 * (allD.size() - 1))]);
+                std::vector<std::array<double, nS>> em2 = em;
+                for (int i = 0; i < nB; ++i)
+                {
+                    auto& cand = D[(size_t) i];
+                    std::sort (cand.begin(), cand.end(), [] (auto& x, auto& y) { return x.second > y.second; });
+                    double wsum = 1.0; std::array<double, nS> acc = em[(size_t) i];
+                    int used = 0;
+                    std::vector<int> taken;
+                    for (auto& [j, m] : cand)
+                    {
+                        if (m < thr || used >= 6) break;
+                        bool near = false; for (int t : taken) near = near || std::abs (t - j) < 4;   // pro Durchgang nur die beste Ausrichtung
+                        if (near) continue;
+                        const double w = 0.8 * (m - thr) / (1.0 - thr + 1e-9) + 0.2;
+                        for (int c = 0; c < nS; ++c) acc[(size_t) c] += w * em[(size_t) j][(size_t) c];
+                        wsum += w; ++used; taken.push_back (j);
+                    }
+                    for (int c = 0; c < nS; ++c) em2[(size_t) i][(size_t) c] = acc[(size_t) c] / wsum;
+                    em2[(size_t) i][24] = em[(size_t) i][24];                  // Stille bleibt Stille
+                }
+                em = std::move (em2);
+            }
+        }
+        if (const char* dbg = std::getenv ("KM_DEBUG_UNITS"))
+        {
+            const double t0 = std::atof (dbg) * 100, t1 = t0 + 800;
+            for (int i = 0; i < nB; ++i)
+            {
+                if (bStart[(size_t) i] < t0 || bStart[(size_t) i] > t1) continue;
+                std::fprintf (stderr, "%6.2f T:", bStart[(size_t) i] / 100);
+                double tm = 1e-9, bm = 1e-9; for (int k = 0; k < 12; ++k) { tm = std::max (tm, T[(size_t) i][(size_t) k]); bm = std::max (bm, B[(size_t) i][(size_t) k]); }
+                for (int k = 0; k < 12; ++k) std::fprintf (stderr, "%c", " .:-=+*#%@"[std::clamp ((int) (9.99 * T[(size_t) i][(size_t) k] / tm), 0, 9)]);
+                std::fprintf (stderr, " B:");
+                for (int k = 0; k < 12; ++k) std::fprintf (stderr, "%c", " .:-=+*#%@"[std::clamp ((int) (9.99 * B[(size_t) i][(size_t) k] / bm), 0, 9)]);
+                int bc = 0; for (int c = 1; c < 24; ++c) if (em[(size_t) i][(size_t) c] > em[(size_t) i][(size_t) bc]) bc = c;
+                std::fprintf (stderr, "  best %s%s\n", rootName (bc / 2), (bc & 1) ? "m" : "");
+            }
+            std::fprintf (stderr, "        C C#D D#E F F#G G#A A#B\n");
         }
         // Viterbi über alle Schläge
         {
@@ -534,10 +686,17 @@ namespace km::chords::full
             for (int i = 1; i < nB; ++i)
             {
                 int bestPrev = 0; for (int c = 1; c < nS; ++c) if (dp[(size_t) i - 1][(size_t) c] > dp[(size_t) i - 1][(size_t) bestPrev]) bestPrev = c;
+                // Wechsel ohne neue Begleit-Töne (nur der Bass läuft, z. B. Lauf nach oben unter stehendem Akkord) teurer
+                double tsim = 0, na = 0, nb2 = 0;
+                for (int k = 0; k < 12; ++k) { tsim += T[(size_t) i - 1][(size_t) k] * T[(size_t) i][(size_t) k]; na += T[(size_t) i - 1][(size_t) k] * T[(size_t) i - 1][(size_t) k]; nb2 += T[(size_t) i][(size_t) k] * T[(size_t) i][(size_t) k]; }
+                tsim /= std::sqrt (na * nb2) + 1e-12;
+                double chCost = change * (1.0 + 1.5 * std::clamp ((tsim - 0.85) / 0.15, 0.0, 1.0));
+                if (bassW[(size_t) i] < 0.5) chCost *= 2.5;                 // mitten im Basslauf: Akkord eher stehen lassen
+                else if (bassW[(size_t) i] < 1.0) chCost *= 1.4;
                 for (int c = 0; c < nS; ++c)
                 {
                     const double stay = dp[(size_t) i - 1][(size_t) c];
-                    const double chg = dp[(size_t) i - 1][(size_t) bestPrev] - change;
+                    const double chg = dp[(size_t) i - 1][(size_t) bestPrev] - chCost;
                     if (stay >= chg || bestPrev == c) { dp[(size_t) i][(size_t) c] = stay; bp[(size_t) i][(size_t) c] = (int8_t) c; }
                     else { dp[(size_t) i][(size_t) c] = chg; bp[(size_t) i][(size_t) c] = (int8_t) bestPrev; }
                     dp[(size_t) i][(size_t) c] += kappa * em[(size_t) i][(size_t) c];

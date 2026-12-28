@@ -134,12 +134,12 @@ target_link_libraries(KMVocalPush
 
 
 # ---------------------------------------------------------------------------
-# Chord Detector (KieseMusic): kleines ARA-Begleit-Plugin für die Akkord-Spur (BEAT-Modus über ARA)
+# Chord Detector: kleines ARA-Begleit-Plugin für die Akkord-Spur (BEAT-Modus über ARA)
 juce_add_plugin(KMChordDetector
     COMPANY_NAME                "KieseMusic"
     COMPANY_WEBSITE             "https://www.kiesemusic.de"
     BUNDLE_ID                   "de.kiesemusic.vocalpush.chorddetector"
-    PRODUCT_NAME                "Chord Detector (KieseMusic)"
+    PRODUCT_NAME                "Chord Detector"
     PLUGIN_MANUFACTURER_CODE    Kmus
     PLUGIN_CODE                 Kvcd
     FORMATS                     VST3

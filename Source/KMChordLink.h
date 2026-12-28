@@ -1,5 +1,5 @@
 #pragma once
-// Verbindung "Chord Detector (KieseMusic)" -> "KieseMusic Vocal Push"
+// Verbindung "Chord Detector" -> "KieseMusic Vocal Push"
 // Der Chord Detector legt die erkannte Akkord-Folge (in Projektzeit, Sekunden) als kleine Datei ab,
 // das große Plugin liest sie im BEAT-Modus und berechnet damit die Harmonien über ARA im Hintergrund.
 #include <JuceHeader.h>
@@ -9,6 +9,9 @@ namespace kmchord
 {
     struct Segment { double start = 0, end = 0; int chord = -1; bool manual = false; uint8_t quality = 0; };   // chord = root*2 + moll · manual: vom Nutzer korrigiert (nicht gespeichert) · quality: Akkordart (km::chords::full::Quality, 0/1 = Dreiklang)
 
+    // Songteil (Projektzeit): name z. B. "Chorus 2" ("" = unsicher), kind z. B. "Chorus", letter = Familie (gleich = gleicher Teil)
+    struct PartSeg { double start = 0, end = 0; juce::String name, kind, letter; float conf = 0.5f; };
+
     struct Timeline
     {
         juce::int64 stamp = 0;              // ändert sich bei jeder neuen Version
@@ -16,6 +19,7 @@ namespace kmchord
         float progress = 0;
         juce::String trackName;
         std::vector<Segment> segs;
+        std::vector<PartSeg> parts;         // Songteile (Intro, Verse, Chorus …) – für Band Architect u. a.
 
         int at (double t) const
         {
@@ -54,6 +58,9 @@ namespace kmchord
         for (auto& s : tl.segs) { mo.writeDouble (s.start); mo.writeDouble (s.end); mo.writeShort ((short) s.chord); }
         mo.writeInt (0x4B4D5131);           // "KMQ1": Akkordarten (ältere Leser ignorieren den Rest der Datei)
         for (auto& s : tl.segs) mo.writeByte ((char) s.quality);
+        mo.writeInt (0x4B4D5031);           // "KMP1": Songteile
+        mo.writeInt ((int) tl.parts.size());
+        for (auto& p : tl.parts) { mo.writeDouble (p.start); mo.writeDouble (p.end); mo.writeString (p.name); mo.writeString (p.kind); mo.writeString (p.letter); mo.writeFloat (p.conf); }
         auto tmp = f.getSiblingFile (f.getFileName() + ".tmp");
         if (! tmp.replaceWithData (mo.getData(), mo.getDataSize())) return false;
         return tmp.moveFileTo (f);
@@ -72,7 +79,18 @@ namespace kmchord
         t.segs.resize ((size_t) n);
         for (auto& s : t.segs) { s.start = in.readDouble(); s.end = in.readDouble(); s.chord = in.readShort(); }
         if (in.getNumBytesRemaining() >= 4 + n && in.readInt() == 0x4B4D5131)
+        {
             for (auto& s : t.segs) s.quality = (uint8_t) in.readByte();
+            if (in.getNumBytesRemaining() >= 8 && in.readInt() == 0x4B4D5031)
+            {
+                const int np = in.readInt();
+                if (np >= 0 && np < 10000)
+                {
+                    t.parts.resize ((size_t) np);
+                    for (auto& p : t.parts) { p.start = in.readDouble(); p.end = in.readDouble(); p.name = in.readString(); p.kind = in.readString(); p.letter = in.readString(); p.conf = in.readFloat(); }
+                }
+            }
+        }
         tl = std::move (t);
         return true;
     }

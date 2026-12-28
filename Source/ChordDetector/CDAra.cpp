@@ -160,6 +160,7 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     auto full = km::chords::full::analyze (mono.data(), sd.n, sd.sr, opt);
     watch.stopThread (1000);
     if (threadShouldExit() || sd.dead) return;
+    auto parts = km::songparts::analyze (full, full.percussive > 0.28);
     const juce::ScopedWriteLock wl (modelLock);   // Ergebnisse auf einmal tauschen (Zeitleiste liest unter Lese-Sperre)
     sd.chords = std::move (res);
     sd.chordsFull = std::move (full.chord);
@@ -167,6 +168,7 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     sd.percussive = (float) full.percussive;
     sd.gridUsed = full.gridUsed;
     sd.gridUsedBeats = grid != nullptr ? *grid : std::vector<double>();
+    sd.parts = std::move (parts);
 }
 
 // Tempo-Raster der DAW (ARA-Tempoliste) in Schläge der jeweiligen Aufnahme umrechnen – läuft auf dem Message-Thread
@@ -283,6 +285,20 @@ void Document::rebuildTimeline()
                     if (tl.trackName.isEmpty())
                         if (const char* nm = seq->getName()) tl.trackName = juce::String::fromUTF8 (nm);
                     if (st != 3) continue;
+                    {   // Songteile dieser Region in Projektzeit
+                        const double ps0 = region->getStartInPlaybackTime(), pe0 = ps0 + region->getDurationInPlaybackTime();
+                        const double ms0 = region->getStartInAudioModificationTime(), md0 = region->getDurationInAudioModificationTime();
+                        const double rate0 = (pe0 - ps0) > 1e-9 && md0 > 1e-9 ? md0 / (pe0 - ps0) : 1.0;
+                        for (auto& p : sd->parts)
+                        {
+                            kmchord::PartSeg q;
+                            q.start = juce::jlimit (ps0, pe0, ps0 + (p.start * 0.01 - ms0) / rate0);
+                            q.end = juce::jlimit (ps0, pe0, ps0 + (p.end * 0.01 - ms0) / rate0);
+                            if (q.end - q.start < 0.5) continue;
+                            q.name = juce::String (p.name); q.kind = juce::String (p.kind); q.letter = juce::String (p.letter); q.conf = p.conf;
+                            tl.parts.push_back (q);
+                        }
+                    }
                     const int modeNow = mode.load();
                     const bool useFull = ! sd->chordsFull.empty() && (modeNow == 2 || (modeNow == 0 && sd->percussive > 0.28f));
                     ++nTot; if (useFull) ++nFull;
@@ -316,6 +332,29 @@ void Document::rebuildTimeline()
     for (size_t i = 1; i < tl.segs.size(); ++i)                    // Überlappungen kappen
         if (tl.segs[i].start < tl.segs[i - 1].end) tl.segs[i - 1].end = tl.segs[i].start;
     tl.segs.erase (std::remove_if (tl.segs.begin(), tl.segs.end(), [] (const kmchord::Segment& s) { return s.end - s.start < 0.005; }), tl.segs.end());
+    std::sort (tl.parts.begin(), tl.parts.end(), [] (const kmchord::PartSeg& a, const kmchord::PartSeg& b) { return a.start < b.start; });
+    {   // manuelle Korrekturen auf dieselbe Stelle in den Wiederholungen übertragen (gleicher Songteil, z. B. alle Refrains)
+        const juce::ScopedLock sl (ovLock);
+        std::vector<Override> extra;
+        for (auto& o : overrides)
+        {
+            const kmchord::PartSeg* src = nullptr;
+            for (auto& p : tl.parts) if (o.t >= p.start && o.t < p.end && p.letter.isNotEmpty()) { src = &p; break; }
+            if (src == nullptr) continue;
+            for (auto& p : tl.parts)
+            {
+                if (&p == src || p.letter != src->letter) continue;
+                const double t2 = p.start + (o.t - src->start);
+                if (t2 >= p.end) continue;
+                bool own = false;                                       // dort schon selbst korrigiert? Dann bleibt das
+                for (auto& o2 : overrides) own = own || (o2.t >= p.start && o2.t < p.end && std::abs ((o2.t - p.start) - (o.t - src->start)) < 0.25);
+                if (! own) extra.push_back ({ t2, o.chord });
+            }
+        }
+        for (auto& o : extra)
+            for (auto& sg : tl.segs)
+                if (o.t >= sg.start && o.t < sg.end && ! sg.manual) { sg.chord = o.chord; sg.quality = (uint8_t) (o.chord >= 0 && (o.chord & 1) ? 1 : 0); sg.manual = true; break; }
+    }
     {   // manuelle Korrekturen des Nutzers anwenden
         const juce::ScopedLock sl (ovLock);
         for (auto& o : overrides)
@@ -333,7 +372,13 @@ void Document::rebuildTimeline()
         }
         tl.segs = std::move (merged);
     }
-    const uint64_t h = tl.contentHash();
+    uint64_t h = tl.contentHash();
+    {   // Songteile und Akkordarten gehören auch dazu (Datei neu schreiben, wenn sie sich ändern)
+        juce::String k;
+        for (auto& p : tl.parts) k << p.name << juce::roundToInt (p.start * 10.0) << p.letter;
+        for (auto& sg : tl.segs) k << (int) sg.quality;
+        h ^= (uint64_t) k.hashCode64() * 31u;
+    }
     if (h != lastWritten || tl.state != lastState || tl.state == 1)
     {
         tl.stamp = ++stampCounter;

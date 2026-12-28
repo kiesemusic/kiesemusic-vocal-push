@@ -43,7 +43,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v20.11", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Push v20.12", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2354,7 +2354,7 @@ HarmonyPage::HarmonyPage (KMVocalPushProcessor& p)
         else
         {
             g.setColour (col::sDim); g.setFont (font (9.0f, false));
-            const String help = mode == km::harmony::modeBeat ? tr ("Chords come from the \"Chord Detector (KieseMusic)\" (ARA) or via sidechain. Pick 3rd/5th per voice below. Guide: ?", "Akkorde kommen vom \"Chord Detector (KieseMusic)\" (ARA) oder per Sidechain. Pro Stimme unten Terz/Quinte wählen. Anleitung: ?")
+            const String help = mode == km::harmony::modeBeat ? tr ("Chords come from the \"Chord Detector\" (ARA) or via sidechain. Pick 3rd/5th per voice below. Guide: ?", "Akkorde kommen vom \"Chord Detector\" (ARA) oder per Sidechain. Pro Stimme unten Terz/Quinte wählen. Anleitung: ?")
                               : mode == km::harmony::modeMidi ? tr ("Send a MIDI track to the plugin. Choose per voice below which note it sings (NOTE 1 = lowest).", "MIDI-Spur an das Plugin schicken. Pro Stimme unten wählen, welche Note sie singt (NOTE 1 = tiefste).")
                               : mode == km::harmony::modeKey ? tr ("Choose the key above. Per voice below 3rd/5th/octave – matching the key.", "Tonart oben wählen. Pro Stimme unten Terz/Quinte/Oktave – passend zur Tonart.")
                               : tr ("Every voice sings the lead – choose the octave per voice below.", "Jede Stimme singt die Lead – pro Stimme unten die Oktave wählen.");
@@ -2432,7 +2432,7 @@ void HarmonyPage::showChordHelp()
 {
     const String txt = String::fromUTF8 (
         "Let the harmonies follow the chords of your song automatically.\n\n"
-        "1.  Put \"Chord Detector (KieseMusic)\" on a track that plays the chords (piano, guitar, pad – or a simple chord guide track without drums). In Reaper insert it as an ARA effect.\n\n"
+        "1.  Put \"Chord Detector\" on a track that plays the chords (piano, guitar, pad – or a simple chord guide track without drums). In Reaper insert it as an ARA effect.\n\n"
         "2.  Wait until it shows \"Ready\" and the chord timeline. If a chord is wrong, click it and pick the right one.\n\n"
         "3.  On your lead vocal, load KieseMusic Vocal Push via ARA, switch HARMONY on and choose CHORD DETECTOR.\n\n"
         "4.  Turn on voices and pick an interval for each (3rd / 5th above or below). Every chord change is followed automatically – the harmonies are rendered in the background.\n\n"
@@ -2962,8 +2962,8 @@ void HarmonicFxPage::drawChords (Graphics& g, Rectangle<float> r)
     else
     {
         g.setColour (col::sDim); g.setFont (font (10.0f, false));
-        g.drawText (tr ("For the whole chord progression: put \"Chord Detector (KieseMusic)\" (ARA) on the chord track – otherwise sidechain or the key from HARMONY",
-                        "Für die ganze Akkordfolge: \"Chord Detector (KieseMusic)\" (ARA) auf die Akkord-Spur legen – sonst Sidechain oder Tonart aus HARMONIE"),
+        g.drawText (tr ("For the whole chord progression: put \"Chord Detector\" (ARA) on the chord track – otherwise sidechain or the key from HARMONY",
+                        "Für die ganze Akkordfolge: \"Chord Detector\" (ARA) auf die Akkord-Spur legen – sonst Sidechain oder Tonart aus HARMONIE"),
                     r.reduced (8, 0), Justification::centred);
     }
     g.setColour (Colours::white); g.fillRect (xOf (m.songTime) - 1.0f, r.getY(), 2.0f, r.getHeight());

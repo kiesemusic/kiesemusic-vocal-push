@@ -1102,7 +1102,7 @@ void KMVocalPushProcessor::updateAra()
     {
         st.phase = kmara::Status::notAvailable;
         st.activity = kmlang::tr ("CHORD DETECTOR: plugin missing", "CHORD DETECTOR: Plugin fehlt");
-        st.detail = kmlang::tr ("Put \"Chord Detector (KieseMusic)\" as an ARA effect on the chord track – then rendering happens here in the background.", "\"Chord Detector (KieseMusic)\" als ARA-Effekt auf die Akkord-Spur legen – dann wird hier im Hintergrund berechnet.");
+        st.detail = kmlang::tr ("Put \"Chord Detector\" as an ARA effect on the chord track – then rendering happens here in the background.", "\"Chord Detector\" als ARA-Effekt auf die Akkord-Spur legen – dann wird hier im Hintergrund berechnet.");
     }
     else if (! modeOk)
     {
