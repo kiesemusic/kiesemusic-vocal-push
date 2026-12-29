@@ -39,12 +39,14 @@ public:
         pwFast += fastC * (m * m - pwFast);
         if (! std::isfinite (pwFast)) pwFast = 1.0e-6;
         const double lvl = gainToDb (std::sqrt (pwFast));
+        lvlDb = lvl;
         double target = 0.0;
         if (lvl > -55.0)
         {
             pwSlow += slowC * (m * m - pwSlow);
             if (! std::isfinite (pwSlow)) pwSlow = 1.0e-6;
             const double ref = gainToDb (std::sqrt (pwSlow));
+            refDb = ref;
             const double d = lvl - ref;
             if (d < 0.0) target = std::min (-d * 1.6 * lift, 20.0 * lift);
             else         target = -std::min (d * 1.6 * tame, 20.0 * tame);
@@ -61,11 +63,13 @@ public:
         wp = (wp + 1) & kMask;
     }
     double currentDb() const { return gDb; }
+    double levelDb() const { return lvlDb; }       // Silbenpegel (für die Grafik)
+    double referenceDb() const { return refDb; }   // Bezugspegel, auf den hin geregelt wird
     // Diagnose (früher: Speicher beschädigt) – bleibt für die Protokoll-Abfrage bestehen
     std::atomic<bool> damaged { false }; std::string damageInfo;
 
 private:
-    double fs = 48000, fastC = 0, slowC = 0, attC = 0, relC = 0, pwFast = 1.0e-6, pwSlow = 1.0e-6, gDb = 0;
+    double fs = 48000, fastC = 0, slowC = 0, attC = 0, relC = 0, pwFast = 1.0e-6, pwSlow = 1.0e-6, gDb = 0, lvlDb = -100, refDb = -100;
     int look = 0, wp = 0;
     bool ready = false;
     std::array<float, kBuf> bufL {}, bufR {};
@@ -96,7 +100,7 @@ public:
         double target = 0.0;
         if (amount > 0.001)
         {
-            const double T = -14.0 - 26.0 * amount;          // Schwelle -14 .. -40 dB
+            const double T = thresholdDb (amount);          // Schwelle -14 .. -40 dB
             const double R = 3.0 + 7.0 * amount;
             const double over = gainToDb (env) - T;
             if (over > 0.0) target = -std::min (over * (1.0 - 1.0 / R), 18.0 * amount + 2.0);
@@ -115,6 +119,8 @@ public:
         }
     }
     double reductionDb() const { return -grDb; }
+    double sibilanceDb() const { return gainToDb (env + 1.0e-9); }               // Pegel im S-Bereich (für die Grafik)
+    static double thresholdDb (double amount) { return -14.0 - 26.0 * amount; }  // gleiche Schwelle wie in process()
 
 private:
     double fs = 48000, attC = 0, relC = 0, env = 0, grDb = 0, applied = 0;
@@ -181,6 +187,7 @@ public:
     }
 
     const std::array<double, kBands>& cuts() const { return cutDb; }
+    double levelDb (int b) const { return gainToDb (env[(size_t) b] + 1.0e-9); }   // Pegel je Band (Spektrum in der Grafik)
 
 private:
     static constexpr int kUpdate = 32;

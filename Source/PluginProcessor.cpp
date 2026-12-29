@@ -787,7 +787,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             if (pvEnv <= 0.0 && pn < 0) pvSmp = nullptr;
         }
     }
-    for (size_t b = 0; b < m.harshCuts.size(); ++b) meters.harsh[b] = m.harshCuts[b];
+    for (size_t b = 0; b < m.harshCuts.size(); ++b) { meters.harsh[b] = m.harshCuts[b]; meters.harshLvl[b] = m.harshLvl[b]; }
 }
 
 //==============================================================================

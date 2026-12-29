@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "KMScopeDraw.h"
 #include "KMBrand.h"
 #if KM_HAS_LOGO
  #include "BinaryData.h"
@@ -38,7 +39,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.1", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -557,159 +558,319 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     dlyHfxNote.setTooltip (tr ("The harmonic delay in the HARMONIC FX tab replaces this delay", "Das Harmonie-Echo im Reiter HARMONIC FX ersetzt dieses Echo"));
     revHfxNote.setTooltip (tr ("The chord reverb in the HARMONIC FX tab replaces this reverb", "Der Akkord-Hall im Reiter HARMONIC FX ersetzt diesen Hall"));
 
-    riderScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
+    // ===== Effekt-Grafiken: echte Messverläufe (alle ~5 ms ein Punkt), pro Pixelspalte zusammengefasst =====
+    using kmscope::yOf; using kmscope::tag;
+    const Colour faint = Colours::white.withAlpha (0.16f);
+
+    // INPUT RIDER: Silbenpegel (grau), Pegel nach dem Rider (gold), Ziel (gestrichelt), unten die Korrektur (+ gold / - rot)
+    riderScreen.drawVisual = [this, faint] (Graphics& g, Rectangle<float> r)
     {
-        const float mid = r.getCentreY();
-        g.setColour (Colours::white.withAlpha (0.1f)); g.fillRect (r.getX(), mid, r.getWidth(), 1.0f);
-        Path up, dn; const int n = (int) riderHist.size();
-        up.startNewSubPath (r.getX(), mid); dn.startNewSubPath (r.getX(), mid);
-        for (int i = 0; i < n; ++i)
+        auto strip = r.removeFromBottom (16.0f); r.removeFromBottom (2.0f);
+        float ref = chainH.ago (0).riderRef; if (ref < -90.0f) ref = -30.0f;
+        refShown += 0.15f * (ref - refShown);
+        const float lo = refShown - 30.0f, hi = refShown + 12.0f;
+        kmscope::hGrid (g, r, lo, hi, 6.0f);
+        Path raw, out; bool started = false;
+        raw.startNewSubPath (r.getX(), r.getBottom());
+        const float sMid = strip.getCentreY();
+        g.setColour (Colours::white.withAlpha (0.06f)); g.fillRect (strip.getX(), sMid, strip.getWidth(), 1.0f);
+        kmscope::columns (r, 4.0, 1.0f, [&] (float x, int k0, int k1)
         {
-            const float v = riderHist[(size_t) ((riderPos + i) % n)];
-            const float x = r.getX() + r.getWidth() * i / (n - 1);
-            const float y = mid - jlimit (-1.0f, 1.0f, v / 20.0f) * r.getHeight() * 0.48f;
-            up.lineTo (x, jmin (y, mid)); dn.lineTo (x, jmax (y, mid));
-        }
-        up.lineTo (r.getRight(), mid); dn.lineTo (r.getRight(), mid);
-        g.setColour (col::gold.withAlpha (0.85f)); g.fillPath (up);
-        g.setColour (col::red.withAlpha (0.9f)); g.fillPath (dn);
-        screenText (g, r, tr ("LIFT", "ANHEBEN"), Justification::topLeft); screenText (g, r, tr ("TAME", "BÄNDIGEN"), Justification::bottomLeft);
-        const float cur = riderHist[(size_t) ((riderPos + n - 1) % n)];
-        screenText (g, r, (cur >= 0 ? "+" : "") + String (cur, 1) + " dB", Justification::topRight, 9.5f, col::sText);
+            float mx = -100.0f, mo = -100.0f, gsum = 0.0f;
+            for (int k = k0; k < k1; ++k) { const auto& f = chainH.ago (k); mx = jmax (mx, f.riderLvl); mo = jmax (mo, f.riderLvl + f.riderGain); gsum += f.riderGain; }
+            raw.lineTo (x, yOf (r, mx, lo, hi));
+            const float yo = yOf (r, mo, lo, hi);
+            if (! started) { out.startNewSubPath (x, yo); started = true; } else out.lineTo (x, yo);
+            const float gm = gsum / (float) (k1 - k0), hgt = jlimit (0.0f, 1.0f, std::abs (gm) / 12.0f) * strip.getHeight() * 0.5f;
+            if (hgt > 0.3f) { g.setColour (gm > 0 ? col::gold : col::red); g.fillRect (x - 0.5f, gm > 0 ? sMid - hgt : sMid + 1.0f, 1.0f, hgt); }
+        });
+        raw.lineTo (r.getRight(), r.getBottom()); raw.closeSubPath();
+        g.setColour (faint); g.fillPath (raw);
+        g.setColour (col::gold); g.strokePath (out, PathStrokeType (1.3f));
+        const float yRef = std::round (yOf (r, refShown, lo, hi));
+        kmscope::dashedH (g, r.getX(), r.getRight(), yRef, Colours::white.withAlpha (0.55f));
+        kmscope::tagBg (g, Rectangle<float> (r.getX(), yRef - 10.0f, 60.0f, 9.0f), tr ("TARGET", "ZIEL"), Justification::centredLeft, Colours::white.withAlpha (0.55f), 7.5f);
+        kmscope::tagBg (g, strip.withHeight (8.0f), tr ("LIFT", "ANHEBEN"), Justification::centredLeft, col::gold.withAlpha (0.95f), 7.0f);
+        kmscope::tagBg (g, strip.withTrimmedTop (8.0f), tr ("TAME", "BÄNDIGEN"), Justification::centredLeft, col::red.brighter (0.5f), 7.0f);
+        const float cur = chainH.ago (0).riderGain;
+        tag (g, r.withHeight (10.0f), (cur >= 0 ? "+" : "") + String (cur, 1) + " dB", Justification::topRight, col::sText, 9.0f, true);
     };
-    deessScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
+
+    // DE-ESSER: Pegel im S-Bereich, Schwelle, jede Absenkung als rote Spitze von oben
+    deessScreen.drawVisual = [this, faint] (Graphics& g, Rectangle<float> r)
     {
-        screenText (g, r, "-" + String (deessV, 1) + " dB", Justification::topRight);
-        auto bar = r.withTrimmedTop (14.0f);
-        drawBar (g, bar.withSizeKeepingCentre (bar.getWidth() - 8, jlimit (6.0f, 14.0f, bar.getHeight() * 0.4f)), deessV / 15.0f);
+        const float amt = param (proc, pid::deess) / 100.0f;
+        auto plot = r.withTrimmedTop (11.0f);
+        const float lo = -72.0f, hi = -6.0f;
+        kmscope::hGrid (g, plot, lo, hi, 12.0f);
+        Path sib; sib.startNewSubPath (plot.getX(), plot.getBottom());
+        float worst = 0.0f;
+        kmscope::columns (plot, 3.0, 1.0f, [&] (float x, int k0, int k1)
+        {
+            float s = -100.0f, gr = 0.0f;
+            for (int k = k0; k < k1; ++k) { const auto& f = chainH.ago (k); s = jmax (s, f.sibDb); gr = jmax (gr, f.deessGr); }
+            sib.lineTo (x, yOf (plot, s, lo, hi));
+            if (gr > 0.05f) { g.setColour (col::red.withAlpha (0.85f)); g.fillRect (x - 0.5f, plot.getY(), 1.0f, jlimit (0.0f, 1.0f, gr / 18.0f) * plot.getHeight() * 0.8f); }
+            worst = jmax (worst, gr);
+        });
+        sib.lineTo (plot.getRight(), plot.getBottom()); sib.closeSubPath();
+        g.setColour (faint); g.fillPath (sib);
+        if (amt > 0.001f)
+        {
+            const float yT = std::round (yOf (plot, (float) km::DeEsser::thresholdDb (amt), lo, hi));
+            kmscope::dashedH (g, plot.getX(), plot.getRight(), yT, col::orange.withAlpha (0.9f));
+            kmscope::tagBg (g, Rectangle<float> (plot.getX(), yT + 1.0f, 70.0f, 9.0f), tr ("THRESHOLD", "SCHWELLE"), Justification::centredLeft, col::orange.withAlpha (0.85f), 7.0f);
+        }
+        tag (g, r.withHeight (10.0f), tr ("S-LEVEL", "S-PEGEL"), Justification::topLeft, col::sDim, 7.5f);
+        float now = 0.0f; for (int k = 0; k < 100; ++k) now = jmax (now, chainH.ago (k).deessGr);   // stärkste Absenkung der letzten halben Sekunde
+        tag (g, r.withHeight (10.0f), "-" + String (now, 1) + " dB", Justification::topRight, now > 0.1f ? col::sText : col::sDim, 9.0f, true);
+        ignoreUnused (worst);
     };
+
+    // BREATH: Pegel vorher (blass) und nachher, erkannte Atmer orange
     breathScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        // Pegelverlauf, erkannte Atmer orange markiert (Text oben, Verlauf darunter – nichts überlappt)
         const float b = param (proc, pid::breath);
-        screenText (g, r, std::abs (b) < 0.5f ? String (tr ("DETECT", "ERKENNUNG")) : (String (breathV >= 0 ? "+" : "") + String (breathV, 1) + " dB"), Justification::topRight, 8.5f, col::sText);
-        r = r.withTrimmedTop (13.0f);
-        const int n = (int) breathLvl.size(); const float w = r.getWidth() / n;
-        for (int i = 0; i < n; ++i)
+        const float cur = chainH.ago (0).breathGr;
+        tag (g, r.withHeight (10.0f), std::abs (b) < 0.5f ? String (tr ("DETECT", "ERKENNUNG")) : (String (cur >= 0 ? "+" : "") + String (cur, 1) + " dB"), Justification::topRight, col::sText, 8.5f, true);
+        int nBreath = 0;
+        r = r.withTrimmedTop (12.0f);
+        const float lo = -66.0f, hi = 0.0f;
+        bool prev = false;
+        kmscope::columns (r, 4.0, 2.0f, [&] (float x, int k0, int k1)
         {
-            const size_t k = (size_t) ((breathPos + i) % n);
-            const float v = jlimit (0.0f, 1.0f, (breathLvl[k] + 60.0f) / 54.0f);
-            g.setColour (breathFlag[k] > 0.5f ? col::orange : Colours::white.withAlpha (0.22f));
-            g.fillRect (r.getX() + i * w, r.getBottom() - v * r.getHeight(), jmax (1.0f, w - 0.3f), v * r.getHeight());
-        }
+            float before = -100.0f, after = -100.0f, bk = 0.0f;
+            for (int k = k0; k < k1; ++k) { const auto& f = chainH.ago (k); before = jmax (before, f.inDb); after = jmax (after, f.inDb + f.breathGr); bk = jmax (bk, f.breathK); }
+            const float y0 = yOf (r, before, lo, hi), y1 = yOf (r, after, lo, hi);
+            const bool br = bk > 0.5f;
+            if (br && ! prev) ++nBreath;
+            prev = br;
+            g.setColour (Colours::white.withAlpha (0.10f)); g.fillRect (x - 0.7f, y0, 1.4f, r.getBottom() - y0);
+            g.setColour (br ? col::orange.withAlpha (0.4f + 0.6f * bk) : Colours::white.withAlpha (0.30f)); g.fillRect (x - 0.7f, y1, 1.4f, r.getBottom() - y1);
+        });
+        tag (g, Rectangle<float> (r.getX(), r.getY() - 12.0f, 90.0f, 10.0f), String (nBreath) + tr (" breaths", " Atmer"), Justification::centredLeft, col::orange.withAlpha (0.9f), 7.5f);
     };
+
+    // DE-POP: jeder Plopp als rote Absenkung von oben, jeder Klick als orange Markierung
     depopScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        auto left = r.removeFromLeft (r.getWidth() * 0.62f), right = r.withTrimmedLeft (6);
-        screenText (g, left, tr ("POP", "PLOPP"), Justification::topLeft, 8.5f);
-        drawBar (g, left.withTrimmedTop (12).withSizeKeepingCentre (left.getWidth(), 6), popV / 18.0f);
-        const float c = jlimit (0.0f, 1.0f, clickV);
-        auto lamp = right.withSizeKeepingCentre (12, 12).translated (-right.getWidth() * 0.25f, 4);
-        g.setColour (Colours::white.withAlpha (0.12f)); g.fillEllipse (lamp);
-        if (c > 0.02f) { g.setColour (col::orange.withAlpha (c)); g.fillEllipse (lamp.expanded (2.0f * c)); }
-        screenText (g, right, tr ("CLICK", "KLICK"), Justification::topRight, 8.5f);
+        auto t = r.withTrimmedTop (11.0f);
+        int pops = 0, clicks = 0; bool pp = false, pc = false;
+        kmscope::columns (t, 3.0, 1.0f, [&] (float x, int k0, int k1)
+        {
+            float lv = -100.0f, pop = 0.0f, clk = 0.0f;
+            for (int k = k0; k < k1; ++k) { const auto& f = chainH.ago (k); lv = jmax (lv, f.inDb); pop = jmin (pop, f.popGr); clk = jmax (clk, f.click); }
+            const float y = yOf (t, lv, -60.0f, 0.0f);
+            g.setColour (Colours::white.withAlpha (0.12f)); g.fillRect (x - 0.5f, y, 1.0f, t.getBottom() - y);
+            const bool isPop = pop < -0.5f, isClk = clk > 0.6f;
+            if (isPop) { g.setColour (col::red.withAlpha (0.9f)); g.fillRect (x - 0.5f, t.getY(), 1.0f, jlimit (0.0f, 1.0f, -pop / 22.0f) * t.getHeight()); }
+            if (isClk && ! pc) { g.setColour (col::orange); g.fillRect (x - 0.75f, t.getY(), 1.5f, t.getHeight()); }
+            if (isPop && ! pp) ++pops;
+            if (isClk && ! pc) ++clicks;
+            pp = isPop; pc = isClk;
+        });
+        tag (g, r.withHeight (10.0f), tr ("POP  ", "PLOPP  ") + String (pops), Justification::topLeft, col::red.brighter (0.4f), 8.0f);
+        tag (g, r.withHeight (10.0f), String (clicks) + tr ("  CLICK", "  KLICK"), Justification::topRight, col::orange, 8.0f);
     };
+
+    // DE-HARSH: Spektrum 1–15 kHz (40 Bänder) und darüber die Absenkung je Frequenz
     harshScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
+        auto lab = r.removeFromBottom (10.0f);
         const int n = (int) harsh.size();
-        auto lab = r.removeFromBottom (10);
-        const float w = r.getWidth() / n;
-        Path p; p.startNewSubPath (r.getX(), r.getY());
+        const double fLo = 1000.0, fHi = 15000.0;
+        float top = -100.0f; for (int i = 0; i < n; ++i) top = jmax (top, harshL[(size_t) i]);
+        const float hi = top + 3.0f, lo = hi - 42.0f;
+        kmscope::hGrid (g, r, lo, hi, 12.0f);
+        for (double f : { 2000.0, 4000.0, 8000.0 }) { g.setColour (Colours::white.withAlpha (0.05f)); g.fillRect (std::round (kmscope::xOfHz (r, f, fLo, fHi)), r.getY(), 1.0f, r.getHeight()); }
+        auto xb = [&] (int i) { return kmscope::xOfHz (r, km::DeHarsh::bandFreq (i, 48000.0), fLo, fHi); };
+        Path spec; spec.startNewSubPath (r.getX(), r.getBottom());
+        for (int i = 0; i < n; ++i) spec.lineTo (xb (i), yOf (r, harshL[(size_t) i], lo, hi));
+        spec.lineTo (r.getRight(), r.getBottom()); spec.closeSubPath();
+        g.setColour (Colours::white.withAlpha (0.10f)); g.fillPath (spec);
+        Path specLine; for (int i = 0; i < n; ++i) { const Point<float> p (xb (i), yOf (r, harshL[(size_t) i], lo, hi)); if (i == 0) specLine.startNewSubPath (p); else specLine.lineTo (p); }
+        g.setColour (Colours::white.withAlpha (0.45f)); g.strokePath (specLine, PathStrokeType (1.0f));
+        // Absenkung je Band (von oben), schmal wie die Kerbfilter
+        int worstB = -1; float worst = 0.0f;
+        Path cut; cut.startNewSubPath (r.getX(), r.getY());
         for (int i = 0; i < n; ++i)
         {
-            const float v = jmin (1.0f, harsh[(size_t) i] / 18.0f);
-            g.setColour (Colours::white.withAlpha (0.06f)); g.fillRect (r.getX() + i * w + 0.5f, r.getY(), w - 1.0f, r.getHeight());
-            if (v > 0.01f) { g.setColour (brand (0.3f + 0.7f * v).withAlpha (0.9f)); g.fillRect (r.getX() + i * w + 0.5f, r.getY(), w - 1.0f, r.getHeight() * v); }
-            p.lineTo (r.getX() + (i + 0.5f) * w, r.getY() + r.getHeight() * v);
+            const float v = jmin (1.0f, harsh[(size_t) i] / 18.0f), x = xb (i);
+            if (v > 0.01f) { g.setColour (brand (0.3f + 0.7f * v).withAlpha (0.85f)); g.fillRoundedRectangle (x - 1.5f, r.getY(), 3.0f, r.getHeight() * v, 1.0f); }
+            cut.lineTo (x, r.getY() + r.getHeight() * v);
+            if (harsh[(size_t) i] > worst) { worst = harsh[(size_t) i]; worstB = i; }
         }
-        p.lineTo (r.getRight(), r.getY());
-        g.setColour (col::gold); g.strokePath (p, PathStrokeType (1.2f));
-        screenText (g, lab, "1k", Justification::centredLeft, 8.5f); screenText (g, lab, "4k", Justification::centred, 8.5f); screenText (g, lab, "15k", Justification::centredRight, 8.5f);
-    };
-    dereverbScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
-    {
-        Path orig, pr; orig.startNewSubPath (r.getX(), r.getBottom()); pr.startNewSubPath (r.getX(), r.getBottom());
-        const float amt = param (proc, pid::dereverb) / 100.0f;
-        for (int i = 0; i <= 50; ++i)
+        cut.lineTo (r.getRight(), r.getY());
+        g.setColour (col::gold.withAlpha (0.9f)); g.strokePath (cut, PathStrokeType (1.1f));
+        if (worstB >= 0 && worst > 0.3f)
+            tag (g, r.withHeight (10.0f).translated (0, r.getHeight() - 11.0f).reduced (14.0f, 0), "-" + String (worst, 1) + " dB  @ " + kmscope::hzText (km::DeHarsh::bandFreq (worstB, 48000.0)) + "Hz", Justification::centred, col::sText, 8.0f, true);
+        for (double f : { 1000.0, 2000.0, 4000.0, 8000.0, 15000.0 })
         {
-            const float tt = i / 50.0f;
-            const float e = tt < 0.15f ? tt / 0.15f : std::exp (-(tt - 0.15f) * 5.0f);
-            const float e2 = tt < 0.15f ? e : e * std::exp (-(tt - 0.15f) * 12.0f * amt);
-            orig.lineTo (r.getX() + tt * r.getWidth(), r.getBottom() - e * r.getHeight() * 0.9f);
-            pr.lineTo (r.getX() + tt * r.getWidth(), r.getBottom() - e2 * r.getHeight() * 0.9f);
+            const float x = kmscope::xOfHz (lab, f, fLo, fHi);
+            tag (g, Rectangle<float> (jlimit (lab.getX(), lab.getRight() - 24.0f, x - 12.0f), lab.getY(), 24.0f, lab.getHeight()), kmscope::hzText (f),
+                 f <= fLo ? Justification::centredLeft : (f >= fHi ? Justification::centredRight : Justification::centred), col::sDim, 8.0f);
         }
-        orig.lineTo (r.getRight(), r.getBottom()); pr.lineTo (r.getRight(), r.getBottom());
-        g.setColour (Colours::white.withAlpha (0.12f)); g.fillPath (orig);
-        g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::red, r.getRight(), r.getBottom(), false)); g.fillPath (pr);
-        screenText (g, r, "-" + String (dereverbV, 1) + " dB", Justification::topRight);
     };
+
+    // DE-REVERB: echte Hüllkurve vorher (grau) und nachher (Marke) – der Abstand ist der entfernte Raum
+    dereverbScreen.drawVisual = [this, faint] (Graphics& g, Rectangle<float> r)
+    {
+        const float lo = -60.0f, hi = 0.0f;
+        Path a, b; a.startNewSubPath (r.getX(), r.getBottom()); b.startNewSubPath (r.getX(), r.getBottom());
+        kmscope::columns (r, 2.5, 1.0f, [&] (float x, int k0, int k1)
+        {
+            float vi = -100.0f, vo = -100.0f;
+            for (int k = k0; k < k1; ++k) { const auto& f = chainH.ago (k); vi = jmax (vi, f.drIn); vo = jmax (vo, f.drOut); }
+            a.lineTo (x, yOf (r, vi, lo, hi)); b.lineTo (x, yOf (r, vo, lo, hi));
+        });
+        a.lineTo (r.getRight(), r.getBottom()); a.closeSubPath(); b.lineTo (r.getRight(), r.getBottom()); b.closeSubPath();
+        g.setColour (faint); g.fillPath (a);
+        g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::red, r.getRight(), r.getBottom(), false)); g.fillPath (b);
+        const float red = chainH.ago (0).drRed;
+        tag (g, r.withHeight (10.0f), "-" + String (red, 1) + " dB", Justification::topRight, red > 0.1f ? col::sText : col::sDim, 8.5f, true);
+    };
+
+    // SÄTTIGUNG: exakte Kennlinie; der Bereich, in dem das Signal gerade arbeitet, leuchtet (Punkt = Spitze)
     satScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
         const int type = choices::satTypeToDsp ((int) param (proc, pid::satType));
         const float amt = param (proc, pid::satAmt) / 100.0f;
         auto box = r.withSizeKeepingCentre (jmin (r.getWidth(), r.getHeight() * 1.6f), r.getHeight());
-        g.setColour (Colours::white.withAlpha (0.08f));
+        g.setColour (Colours::white.withAlpha (0.07f));
         g.fillRect (box.getX(), box.getCentreY(), box.getWidth(), 1.0f); g.fillRect (box.getCentreX(), box.getY(), 1.0f, box.getHeight());
-        Path p;
-        for (int i = 0; i <= 60; ++i)
+        { Path d; d.startNewSubPath (box.getX(), box.getBottom() - box.getHeight() * 0.05f); d.lineTo (box.getRight(), box.getY() + box.getHeight() * 0.05f);
+          float dl[] = { 2.0f, 3.0f }; Path dd; PathStrokeType (0.8f).createDashedStroke (dd, d, dl, 2); g.setColour (Colours::white.withAlpha (0.12f)); g.fillPath (dd); }
+        auto pt = [&] (double x) { const double y = km::Saturator::curve (type, x, amt);
+                                   return Point<float> (box.getCentreX() + (float) x * box.getWidth() * 0.5f, box.getCentreY() - (float) jlimit (-1.0, 1.0, y) * box.getHeight() * 0.45f); };
+        Path all, act;
+        const float pk = jlimit (0.0f, 1.0f, satPk);
+        for (int i = 0; i <= 120; ++i) { const double x = -1.0 + 2.0 * i / 120.0; if (i == 0) all.startNewSubPath (pt (x)); else all.lineTo (pt (x)); }
+        for (int i = 0; i <= 60; ++i) { const double x = -pk + 2.0 * pk * i / 60.0; if (i == 0) act.startNewSubPath (pt (x)); else act.lineTo (pt (x)); }
+        g.setColour (Colours::white.withAlpha (0.30f)); g.strokePath (all, PathStrokeType (1.2f));
+        if (pk > 0.01f)
         {
-            const double x = -1.0 + 2.0 * i / 60.0;
-            double y;
-            if (type == km::Saturator::PopEdge) y = x + 0.25 * amt * std::sin (x * 9.0) * std::abs (x);
-            else { const double gg = km::dbToGain (20.0 * amt); y = km::Saturator::shape (type, x * gg * 1.5) / std::max (0.6, km::Saturator::shape (type, gg * 1.5)); }
-            const Point<float> pt (box.getX() + (float) (i / 60.0) * box.getWidth(), box.getCentreY() - (float) jlimit (-1.0, 1.0, y) * box.getHeight() * 0.45f);
-            if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
+            g.setColour (brand (0.25f + 0.75f * amt)); g.strokePath (act, PathStrokeType (2.4f, PathStrokeType::curved, PathStrokeType::rounded));
+            for (float s : { -pk, pk }) { const auto p = pt (s); g.setColour (col::orange.withAlpha (0.35f)); g.fillEllipse (p.x - 5, p.y - 5, 10, 10); g.setColour (Colours::white); g.fillEllipse (p.x - 2.2f, p.y - 2.2f, 4.4f, 4.4f); }
         }
-        g.setColour (brand (amt).withAlpha (0.35f + 0.65f * jlimit (0.0f, 1.0f, satV * 12.0f + amt * 0.4f)));
-        g.strokePath (p, PathStrokeType (2.0f));
+        tag (g, box.withHeight (9.0f), "OUT", Justification::topLeft, col::sDim, 7.0f);
+        tag (g, box.withTrimmedTop (box.getHeight() - 9.0f).withTrimmedRight (2.0f), "IN  " + (pk > 0.01f ? String (Decibels::gainToDecibels (pk, -60.0f), 1) + " dB" : String ("-")), Justification::bottomRight, pk > 0.01f ? col::sText : col::sDim, 7.0f, pk > 0.01f);
     };
+
+    // LOFI: echter Frequenzgang des gewählten Filters (Linie) und mit AMOUNT gemischt (Fläche)
     lofiScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        static const float lo[] = { 0.18f, 0.12f, 0.25f, 0.30f }, hi[] = { 0.55f, 0.68f, 0.45f, 0.5f };
-        const int type = jlimit (0, 3, (int) param (proc, pid::lofiType));
-        Path p; p.startNewSubPath (r.getX(), r.getBottom());
-        for (int i = 0; i <= 60; ++i)
+        const int type = jlimit (0, 3, (int) param (proc, pid::lofiType)) + 1;
+        const double a = param (proc, pid::lofiAmt) / 100.0;
+        auto lab = r.removeFromBottom (9.0f);
+        const double fLo = 80.0, fHi = 12000.0; const float lo = -36.0f, hi = 12.0f;
+        kmscope::hGrid (g, r, lo, hi, 12.0f);
+        g.setColour (Colours::white.withAlpha (0.10f)); g.fillRect (r.getX(), std::round (yOf (r, 0.0f, lo, hi)), r.getWidth(), 1.0f);
+        Path line, area; area.startNewSubPath (r.getX(), r.getBottom());
+        for (int i = 0; i <= 96; ++i)
         {
-            const float x = i / 60.0f;
-            const float w = (x > lo[type] && x < hi[type]) ? std::sin ((x - lo[type]) / (hi[type] - lo[type]) * MathConstants<float>::pi) : 0.0f;
-            p.lineTo (r.getX() + x * r.getWidth(), r.getBottom() - std::pow (w, 0.6f) * r.getHeight() * (0.45f + 0.55f * jlimit (0.0f, 1.0f, lofiV * 8.0f)));
+            const double f = fLo * std::pow (fHi / fLo, i / 96.0);
+            const auto h = km::Lofi::bandResponse (type, f);
+            const float dbF = (float) (20.0 * std::log10 (std::abs (h) + 1.0e-9));
+            const float dbM = (float) (20.0 * std::log10 (std::abs ((1.0 - a) + a * h) + 1.0e-9));
+            const float x = kmscope::xOfHz (r, f, fLo, fHi);
+            if (i == 0) line.startNewSubPath (x, yOf (r, dbF, lo, hi)); else line.lineTo (x, yOf (r, dbF, lo, hi));
+            area.lineTo (x, yOf (r, dbM, lo, hi));
         }
-        p.lineTo (r.getRight(), r.getBottom()); p.closeSubPath();
-        g.setGradientFill (ColourGradient (col::gold.withAlpha (0.9f), r.getX(), r.getY(), col::red.withAlpha (0.4f), r.getX(), r.getBottom(), false));
-        g.fillPath (p);
+        area.lineTo (r.getRight(), r.getBottom()); area.closeSubPath();
+        const float live = jlimit (0.0f, 1.0f, lofiV * 8.0f);
+        g.setGradientFill (ColourGradient (col::gold.withAlpha (0.45f + 0.45f * live), r.getX(), r.getY(), col::red.withAlpha (0.25f), r.getX(), r.getBottom(), false));
+        g.fillPath (area);
+        g.setColour (col::gold); g.strokePath (line, PathStrokeType (1.2f));
+        static const int hpHz[] = { 0, 450, 300, 500, 650 }, lpHz[] = { 0, 3000, 4500, 2200, 2600 };
+        tag (g, r.withHeight (9.0f), kmscope::hzText (hpHz[type]) + " - " + kmscope::hzText (lpHz[type]) + " Hz", Justification::topRight, col::sText, 7.5f, true);
+        for (double f : { 100.0, 1000.0, 10000.0 })
+            tag (g, Rectangle<float> (kmscope::xOfHz (lab, f, fLo, fHi) - 12.0f, lab.getY(), 24.0f, lab.getHeight()), kmscope::hzText (f), Justification::centred, col::sDim, 7.0f);
     };
+
+    // DELAY: jede Wiederholung an ihrer echten Zeit, Höhe = echter Pegel (dB), hell = nach dem Ducking; L oben, R unten
     dlyScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
         const int type = (int) param (proc, pid::dlyType);
-        const float fb = param (proc, pid::dlyFb) / 100.0f;
-        const int taps = type == km::TempoDelay::Slapback ? 2 : 7;
-        for (int i = 0; i < taps; ++i)
+        const double bpm = proc.meters.bpm.load();
+        const double secs = km::TempoDelay::delaySeconds (type, (int) param (proc, pid::dlyDiv), bpm);
+        const double fbG = km::TempoDelay::feedbackGain (type, param (proc, pid::dlyFb) / 100.0);
+        const float duck = spaceH.ago (0).dlyDuck;
+        tag (g, r.withHeight (10.0f), String (bpm, 0) + " BPM", Justification::topRight, col::sDim, 8.0f);
+        if (duck > 0.5f) tag (g, r.withHeight (10.0f), tr ("DUCK -", "ABSENK. -") + String (duck, 0) + " dB", Justification::topLeft, col::orange, 8.0f);
+        auto meter = r.removeFromRight (4.0f); r.removeFromRight (4.0f);
+        auto lab = r.removeFromBottom (9.0f);
+        auto plot = r.withTrimmedTop (12.0f);
+        auto lr = plot.removeFromLeft (9.0f);
+        // Wiederholungen bis -48 dB (höchstens 12)
+        int taps = 1; { double a = 1.0; while (taps < 12 && (a *= std::abs (fbG)) > 0.004) ++taps; }
+        const double win = (taps + 0.6) * secs + (type == km::TempoDelay::Wide ? 0.018 : 0.0);
+        const float cy = plot.getCentreY(), half = plot.getHeight() * 0.5f - 1.0f;
+        g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect (plot.getX(), cy, plot.getWidth(), 1.0f);
+        g.setColour (Colours::white.withAlpha (0.35f)); g.fillRect (plot.getX(), plot.getY(), 1.5f, plot.getHeight());   // Original (Zeit 0)
+        auto hOf = [&] (double lin) { const float db = (float) (20.0 * std::log10 (lin + 1.0e-9)); return jlimit (0.0f, 1.0f, (db + 48.0f) / 48.0f) * half; };
+        const double dg = Decibels::decibelsToGain (-duck);
+        for (int k = 0; k < taps; ++k)
         {
-            const float amp = std::pow (jmax (0.06f, fb * 0.9f), (float) i) * (0.8f + 0.2f * jlimit (0.0f, 1.0f, dlyV * 25.0f));
-            const float x = r.getX() + r.getWidth() * (i + 0.5f) / taps;
-            const float h = r.getHeight() * 0.45f * amp;
-            g.setColour (brand ((float) i / taps));
-            if (type == km::TempoDelay::PingPong) g.fillRoundedRectangle (x - 3, (i % 2 == 0) ? r.getCentreY() - h : r.getCentreY(), 6, h, 2.0f);
-            else g.fillRoundedRectangle (x - 3, r.getCentreY() - h, 6, h * 2, 2.0f);
+            const double amp = std::pow (std::abs (fbG), k);
+            const bool left = type != km::TempoDelay::PingPong || k % 2 == 0, right = type != km::TempoDelay::PingPong || k % 2 == 1;
+            const Colour c = brand ((float) k / (float) jmax (1, taps - 1));
+            auto bar = [&] (double t, bool up)
+            {
+                const float x = plot.getX() + (float) (t / win) * plot.getWidth();
+                const float hFull = hOf (amp), hDuck = hOf (amp * dg);
+                g.setColour (c.withAlpha (0.25f)); g.fillRect (x - 1.5f, up ? cy - hFull : cy + 1.0f, 3.0f, hFull);
+                g.setColour (c); g.fillRect (x - 1.5f, up ? cy - hDuck : cy + 1.0f, 3.0f, hDuck);
+            };
+            const double t = (k + 1) * secs;
+            if (left) bar (t, true);
+            if (right) bar (t + (type == km::TempoDelay::Wide ? 0.018 : 0.0), false);
         }
-        screenText (g, r, String (proc.meters.bpm.load(), 0) + " BPM", Justification::topRight, 9.0f);
-        if (dlyDuckV > 0.5f) screenText (g, r, tr ("DUCK -", "ABSENK. -") + String (dlyDuckV, 0) + " dB", Justification::topLeft, 9.0f);
+        tag (g, lr, "L", Justification::topLeft, col::sDim, 7.0f);
+        tag (g, lr, "R", Justification::bottomLeft, col::sDim, 7.0f);
+        const float x1 = plot.getX() + (float) (secs / win) * plot.getWidth();
+        tag (g, Rectangle<float> (x1 - 30.0f, lab.getY(), 60.0f, lab.getHeight()), String (roundToInt (secs * 1000.0)) + " ms", Justification::centred, col::sText, 7.5f, true);
+        tag (g, lab, (type == km::TempoDelay::Slapback ? String ("SLAP") : choices::div[(int) param (proc, pid::dlyDiv)]) + "  ·  " + String (win, 1) + " s", Justification::centredRight, col::sDim, 7.0f);
+        // live: Echo-Pegel
+        const float wet = spaceH.ago (0).dlyWet;
+        g.setColour (Colours::white.withAlpha (0.08f)); g.fillRoundedRectangle (meter, 2.0f);
+        const float mh = jlimit (0.0f, 1.0f, (wet + 60.0f) / 60.0f) * meter.getHeight();
+        g.setGradientFill (ColourGradient (col::red, 0, meter.getY(), col::gold, 0, meter.getBottom(), false)); g.fillRoundedRectangle (meter.withTop (meter.getBottom() - mh), 2.0f);
     };
+
+    // REVERB: echter Ausklang (RT60 aus Typ und SIZE), Vorverzögerung, Zeitachse in Sekunden, rechts der Hall-Pegel live
     revScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
     {
-        static const float lens[] = { 0.25f, 0.55f, 0.75f, 0.45f, 1.0f };
-        const float len = lens[jlimit (0, 4, (int) param (proc, pid::revType))] * (0.4f + 0.6f * param (proc, pid::revSize) / 100.0f);
-        Path p; p.startNewSubPath (r.getX(), r.getBottom());
-        for (int i = 0; i <= 60; ++i)
+        const int type = jlimit (0, 4, (int) param (proc, pid::revType));
+        const double rt = km::FdnReverb::rt60For (type, param (proc, pid::revSize) / 100.0), pre = km::FdnReverb::preDelayMsFor (type) * 0.001;
+        const float duck = spaceH.ago (0).revDuck;
+        if (duck > 0.5f) tag (g, r.withHeight (10.0f), tr ("DUCK -", "ABSENK. -") + String (duck, 0) + " dB", Justification::topRight, col::orange, 8.0f);
+        auto meter = r.removeFromRight (4.0f); r.removeFromRight (4.0f);
+        auto lab = r.removeFromBottom (9.0f);
+        auto plot = r.withTrimmedTop (4.0f);
+        const double win = pre + rt * 1.08;
+        const float lo = -60.0f, hi = 0.0f;
+        kmscope::hGrid (g, plot, lo, hi, 20.0f);
+        const float dDb = (float) -Decibels::gainToDecibels (Decibels::decibelsToGain (-duck));
+        Path p; p.startNewSubPath (plot.getX(), plot.getBottom());
+        for (int i = 0; i <= 120; ++i)
         {
-            const float tt = i / 60.0f;
-            const float y = (tt < 0.04f ? tt / 0.04f : std::exp (-(tt - 0.04f) / (0.25f * len))) * (0.7f + 0.3f * jlimit (0.0f, 1.0f, revV * 40.0f));
-            p.lineTo (r.getX() + tt * r.getWidth(), r.getBottom() - y * r.getHeight() * 0.9f);
+            const double t = win * i / 120.0;
+            float db = -100.0f;
+            if (t >= pre) { const double u = t - pre; db = (float) (u < 0.012 ? -18.0 * (1.0 - u / 0.012) : -60.0 * (u - 0.012) / rt) - dDb; }
+            p.lineTo (plot.getX() + plot.getWidth() * (float) (t / win), yOf (plot, db, lo, hi));
         }
-        p.lineTo (r.getRight(), r.getBottom()); p.closeSubPath();
-        g.setGradientFill (ColourGradient (col::gold.withAlpha (0.9f), r.getX(), r.getY(), col::red.withAlpha (0.3f), r.getRight(), r.getBottom(), false));
+        p.lineTo (plot.getRight(), plot.getBottom()); p.closeSubPath();
+        g.setGradientFill (ColourGradient (col::gold.withAlpha (0.9f), plot.getX(), plot.getY(), col::red.withAlpha (0.3f), plot.getRight(), plot.getBottom(), false));
         g.fillPath (p);
-        if (revDuckV > 0.5f) screenText (g, r, tr ("DUCK -", "ABSENK. -") + String (revDuckV, 0) + " dB", Justification::topRight, 9.0f);
+        const float xPre = plot.getX() + plot.getWidth() * (float) (pre / win), xRt = plot.getX() + plot.getWidth() * (float) ((pre + rt) / win);
+        if (pre > 0.0005) { g.setColour (Colours::white.withAlpha (0.4f)); g.fillRect (xPre, plot.getY(), 1.0f, plot.getHeight()); }
+        g.setColour (Colours::white.withAlpha (0.25f)); g.fillRect (xRt, plot.getY(), 1.0f, plot.getHeight());
+        tag (g, lab, pre > 0.0005 ? "PRE " + String (roundToInt (pre * 1000.0)) + " ms" : String ("PRE 0"), Justification::centredLeft, col::sDim, 7.0f);
+        tag (g, Rectangle<float> (xRt - 50.0f, lab.getY(), 50.0f, lab.getHeight()), "RT60 " + String (rt, rt < 1.0 ? 2 : 1) + " s", Justification::centredRight, col::sText, 7.5f, true);
+        const float wet = spaceH.ago (0).revWet;
+        g.setColour (Colours::white.withAlpha (0.08f)); g.fillRoundedRectangle (meter, 2.0f);
+        const float mh = jlimit (0.0f, 1.0f, (wet + 60.0f) / 60.0f) * meter.getHeight();
+        g.setGradientFill (ColourGradient (col::red, 0, meter.getY(), col::gold, 0, meter.getBottom(), false)); g.fillRoundedRectangle (meter.withTop (meter.getBottom() - mh), 2.0f);
     };
 }
 
@@ -864,6 +1025,10 @@ void ChainPage::tick (float)
                                     : tr ("PUSH:  loud · dense · upfront", "DRUCK:  laut · dicht · nach vorne"));
     }
     auto& m = proc.meters;
+    // feine Messverläufe holen (alle ~5 ms ein Punkt)
+    const int nNew = chainH.pull (proc.chainScope()) + spaceH.pull (proc.spaceScope());
+    for (size_t i = 0; i < harshL.size(); ++i) { const float v = m.harshLvl[i].load(); harshL[i] = (harshL[i] < -99.0f || harshL[i] == 0.0f) ? v : harshL[i] * 0.6f + v * 0.4f; }
+    { float pk = 0.0f; for (int k = 0; k < 8; ++k) pk = jmax (pk, chainH.ago (k).satIn); satPk = jmax (pk, satPk * 0.86f); }
     const float rv = m.rider.load();
     riderHist[(size_t) riderPos] = rv; riderPos = (riderPos + 1) % (int) riderHist.size();
     float hs = 0;
@@ -880,16 +1045,18 @@ void ChainPage::tick (float)
 
     // nur neu zeichnen, was sich wirklich geändert hat
     if (meters.setValues (m.grDown.load(), m.up.load(), m.net.load(), m.limit.load(), m.inPeak.load(), m.outPeak.load())) meters.repaint();
-    if (changed (pRider, rv, 0.02f) || std::abs (rv) > 0.05f) riderScreen.repaint();
-    if (changed (pHarsh, hs, 0.05f)) harshScreen.repaint();
-    if (changed (pDeess, deessV, 0.05f)) deessScreen.repaint();
-    breathScreen.repaint();
-    if (changed (pPop, popV + clickV * 10.0f, 0.05f)) depopScreen.repaint();
-    if (changed (pDerev, dereverbV + param (proc, pid::dereverb), 0.05f)) dereverbScreen.repaint();
-    if (changed (pSat, satV * 100 + param (proc, pid::satAmt) + param (proc, pid::satType) * 1000, 0.05f)) satScreen.repaint();
-    if (changed (pLofi, lofiV * 100 + param (proc, pid::lofiType) * 1000, 0.05f)) lofiScreen.repaint();
-    if (changed (pDly, dlyV * 1000 + dlyDuckV + param (proc, pid::dlyFb) + param (proc, pid::dlyType) * 1000, 0.1f)) dlyScreen.repaint();
-    if (changed (pRev, revV * 1000 + revDuckV + param (proc, pid::revSize) + param (proc, pid::revType) * 1000, 0.1f)) revScreen.repaint();
+    // Verläufe laufen weiter, solange Audio kommt; sonst nur bei Änderungen neu zeichnen
+    const bool flowing = nNew > 0;
+    if (flowing || changed (pRider, rv, 0.02f)) riderScreen.repaint();
+    if (flowing || changed (pHarsh, hs, 0.05f)) harshScreen.repaint();
+    if (flowing || changed (pDeess, deessV + param (proc, pid::deess), 0.05f)) deessScreen.repaint();
+    if (flowing || changed (pBreath, param (proc, pid::breath), 0.05f)) breathScreen.repaint();
+    if (flowing || changed (pPop, popV + clickV * 10.0f, 0.05f)) depopScreen.repaint();
+    if (flowing || changed (pDerev, dereverbV + param (proc, pid::dereverb), 0.05f)) dereverbScreen.repaint();
+    if (changed (pSat, satPk * 1000 + param (proc, pid::satAmt) + param (proc, pid::satType) * 1000, 0.05f)) satScreen.repaint();
+    if (changed (pLofi, lofiV * 100 + param (proc, pid::lofiType) * 1000 + param (proc, pid::lofiAmt) * 7, 0.05f)) lofiScreen.repaint();
+    if (changed (pDly, spaceH.ago (0).dlyWet + spaceH.ago (0).dlyDuck * 100 + param (proc, pid::dlyFb) + param (proc, pid::dlyType) * 1000 + param (proc, pid::dlyDiv) * 77 + m.bpm.load() * 3, 0.1f)) dlyScreen.repaint();
+    if (changed (pRev, spaceH.ago (0).revWet + spaceH.ago (0).revDuck * 100 + param (proc, pid::revSize) + param (proc, pid::revType) * 1000, 0.1f)) revScreen.repaint();
 
     const bool cOn = param (proc, pid::cleanOn) > 0.5f, sOn = param (proc, pid::spaceOn) > 0.5f;
     dim ({ &riderScreen, &deessScreen, &breathScreen, &harshScreen, &harshRange, &dereverbScreen, &depopScreen, &lift, &tame, &deess, &breath, &deharsh, &dereverb, &depop, &denoise,
@@ -990,22 +1157,43 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         }
         g.setColour (c); g.strokePath (p, PathStrokeType (th));
     };
-    cards[km::cfOctave].screen->drawVisual = [this, act, wave] (Graphics& g, Rectangle<float> r)
+    // Echter Pegelverlauf einer Ebene (letzte 4 s, alle ~5 ms ein Punkt): gespiegelt wie eine Wellenform oder von unten
+    auto envelope = [this] (Graphics& g, Rectangle<float> r, int idx, Colour c1, Colour c2, bool mirror, float step = 1.0f)
     {
-        const float a = act (km::cfOctave, 6.0f);
-        wave (g, r, 0, r.getHeight() * 0.12f, 18.0f, ph * 0.3f, Colours::white.withAlpha (0.35f), 1.2f);
-        wave (g, r, 0, r.getHeight() * 0.32f * a, 9.0f, ph * 0.15f, col::gold, 3.0f, 0.0f, 0.42f);
-        wave (g, r, 0, r.getHeight() * 0.32f * a, 9.0f, ph * 0.15f, col::orange, 3.0f, 0.58f, 1.0f);
+        const float lo = -54.0f, hi = -6.0f;
+        kmscope::columns (r, 4.0, step, [&] (float x, int k0, int k1)
+        {
+            float v = -100.0f; for (int k = k0; k < k1; ++k) v = jmax (v, creH.ago (k).cre[(size_t) idx]);
+            const float h = jlimit (0.0f, 1.0f, (v - lo) / (hi - lo));
+            if (h <= 0.005f) return;
+            g.setColour (c1.interpolatedWith (c2, (x - r.getX()) / jmax (1.0f, r.getWidth())).withAlpha (0.35f + 0.6f * h));
+            if (mirror) g.fillRect (x - step * 0.4f, r.getCentreY() - h * r.getHeight() * 0.5f, jmax (0.8f, step * 0.8f), jmax (1.0f, h * r.getHeight()));
+            else g.fillRect (x - step * 0.4f, r.getBottom() - h * r.getHeight(), jmax (0.8f, step * 0.8f), h * r.getHeight());
+        });
+    };
+    auto dbTag = [this] (Graphics& g, Rectangle<float> r, int idx, Justification j = Justification::bottomLeft)
+    {
+        float v = -100.0f; for (int k = 0; k < 40; ++k) v = jmax (v, creH.ago (k).cre[(size_t) idx]);
+        kmscope::tag (g, r, v > -59.0f ? String (roundToInt (v)) + " dB" : String ("-"), j, v > -59.0f ? col::sText : col::sDim, 7.5f, v > -59.0f);
+    };
+    cards[km::cfOctave].screen->drawVisual = [this, envelope, dbTag] (Graphics& g, Rectangle<float> r)
+    {
+        g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect (r.getX(), r.getCentreY(), r.getWidth(), 1.0f);
+        envelope (g, r.reduced (0, 10), km::cfOctave, col::gold, col::orange, true);
+        dbTag (g, r, km::cfOctave);
         const bool wide = (int) param (proc, pid::cOctMode) == 1;
         screenText (g, r, wide ? "L  -12" : "-12", Justification::topLeft, 9.0f, col::sText); if (wide) screenText (g, r, "-12  R", Justification::topRight, 9.0f, col::sText);
         screenText (g, r, wide ? tr ("WIDE", "BREIT") : tr ("MONO", "MONO"), Justification::bottomRight, 8.5f, col::sDim);
     };
-    cards[km::cfDouble].screen->drawVisual = [this, act, wave] (Graphics& g, Rectangle<float> r)
+    cards[km::cfDouble].screen->drawVisual = [this, envelope, dbTag] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (km::cfDouble, 8.0f);
-        for (int k = 0; k < 3; ++k) wave (g, r, (k - 1) * 9.0f, 7.0f * a, 14.0f, ph * 0.2f + k * 0.7f, brand (k / 3.0f).withAlpha (0.4f + 0.5f * a), 1.6f);
+        // drei Takes übereinander (je ein Drittel), alle mit dem echten Pegel der Ebene
+        auto body = r.reduced (0, 4).withTrimmedBottom (8);
+        for (int k = 0; k < 3; ++k)
+            envelope (g, body.withHeight (body.getHeight() / 3.0f).translated (0, k * body.getHeight() / 3.0f).reduced (0, 1), km::cfDouble, brand (k / 3.0f), brand (k / 3.0f + 0.3f), true, 2.0f);
+        dbTag (g, r, km::cfDouble);
     };
-    cards[km::cfChoir].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfChoir].screen->drawVisual = [this, act, envelope] (Graphics& g, Rectangle<float> r)
     {
         // Animation der Kinderstimmen (wie vorher) + dezent: aktueller Ton und Modus
         const float a = act (km::cfChoir, 6.0f);
@@ -1017,30 +1205,38 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
             g.setColour (brand (i / 8.0f).withAlpha (0.3f + 0.7f * a)); g.fillEllipse (x - sz * 0.5f, y - sz, sz, sz);
             g.fillRoundedRectangle (x - sz * 0.6f, y + 1, sz * 1.2f, sz * 1.1f, 4.0f);
         }
+        envelope (g, r.withTrimmedTop (r.getHeight() - 10), km::cfChoir, col::gold, col::orange, false);
         screenText (g, r, choirLowNow ? tr ("UNISON", "UNISONO") : "+12", Justification::topLeft, 9.5f, choirLowNow ? col::orange : col::sText);
         if (pitchHz > 0) screenText (g, r, choices::noteName (roundToInt (69.0 + 12.0 * std::log2 (pitchHz / 440.0))), Justification::topRight, 9.5f, col::sText);
     };
-    cards[km::cfStadium].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfStadium].screen->drawVisual = [this, dbTag] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (km::cfStadium, 5.0f);
-        Random rnd (5);
-        for (int row = 0; row < 4; ++row)
-            for (int i = 0; i < 12; ++i)
+        // Publikum als Punkt-Matrix: Spalte = Zeit (letzte 4 s), Reihe = Pegel – je lauter, desto mehr Reihen „stehen auf“
+        const int cols = 24, rows = 6;
+        auto area = r.withTrimmedBottom (10);
+        for (int c = 0; c < cols; ++c)
+        {
+            const int k0 = (cols - 1 - c) * 800 / cols, k1 = (cols - c) * 800 / cols;
+            float v = -100.0f; for (int k = k0; k < k1; ++k) v = jmax (v, creH.ago (k).cre[km::cfStadium]);
+            const int lit = jlimit (0, rows, (int) std::round ((v + 54.0f) / 48.0f * rows));
+            for (int row = 0; row < rows; ++row)
             {
-                const float x = r.getX() + r.getWidth() * (i + 0.5f + (row % 2) * 0.5f) / 12.5f;
-                const float y = r.getY() + r.getHeight() * (0.22f + 0.2f * row) - std::sin (ph * 0.25f - i * 0.5f + row) * 3.0f * a;
-                g.setColour (brand (row / 4.0f).withAlpha (a * (0.6f + 0.4f * rnd.nextFloat())));
-                g.fillEllipse (x - 2.5f, y - 2.5f, 5.0f, 5.0f);
+                const float x = area.getX() + area.getWidth() * (c + 0.5f + (row % 2) * 0.25f) / (cols + 0.25f);
+                const float y = area.getBottom() - area.getHeight() * (row + 0.5f) / rows;
+                g.setColour (row < lit ? brand ((float) row / rows) : Colours::white.withAlpha (0.07f));
+                g.fillEllipse (x - 2.2f, y - 2.2f, 4.4f, 4.4f);
             }
+        }
+        dbTag (g, r, km::cfStadium);
     };
-    cards[km::cfMonster].screen->drawVisual = [this, act, wave] (Graphics& g, Rectangle<float> r)
+    cards[km::cfMonster].screen->drawVisual = [this, envelope, dbTag] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (km::cfMonster, 6.0f);
-        wave (g, r, -8.0f, r.getHeight() * 0.18f * a, 11.0f, ph * 0.18f, col::orange, 2.5f, 0.0f, 0.48f);
-        wave (g, r, 8.0f, r.getHeight() * 0.22f * a, 8.0f, ph * 0.14f, col::red, 3.0f, 0.52f, 1.0f);
+        g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect (r.getX(), r.getCentreY(), r.getWidth(), 1.0f);
+        envelope (g, r.reduced (0, 10), km::cfMonster, col::orange, col::red, true);
+        dbTag (g, r, km::cfMonster);
         screenText (g, r, "L  -3", Justification::topLeft, 9.0f, col::sText); screenText (g, r, "-6  R", Justification::topRight, 9.0f, col::sText);
     };
-    cards[km::cfVinyl].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfVinyl].screen->drawVisual = [this, act, envelope, dbTag] (Graphics& g, Rectangle<float> r)
     {
         const float a = act (km::cfVinyl, 10.0f);
         const auto c = r.getCentre(); const float R = r.getHeight() * 0.45f;
@@ -1049,20 +1245,17 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         g.setColour (brand (0.3f).withAlpha (0.5f + 0.5f * a)); g.fillEllipse (c.x - R * 0.25f, c.y - R * 0.25f, R * 0.5f, R * 0.5f);
         const float ang = ph * 0.12f;
         g.setColour (Colours::white.withAlpha (0.6f)); g.drawLine (c.x, c.y, c.x + std::cos (ang) * R * 0.9f, c.y + std::sin (ang) * R * 0.9f, 1.0f);
+        envelope (g, r.withTrimmedTop (r.getHeight() - 10).withTrimmedLeft (r.getWidth() * 0.62f), km::cfVinyl, col::gold, col::orange, false);
+        dbTag (g, r, km::cfVinyl);
     };
-    cards[km::cfGate].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfGate].screen->drawVisual = [this, envelope, dbTag] (Graphics& g, Rectangle<float> r)
     {
-        const float a = act (km::cfGate, 8.0f);
-        const int n = 16; const float w = r.getWidth() / n;
-        const int cur = ((int) (ph * 0.5f)) % n;
-        for (int i = 0; i < n; ++i)
-        {
-            auto cell = Rectangle<float> (r.getX() + i * w + 1, r.getY() + 6, w * 0.5f, r.getHeight() - 12);
-            g.setColour (brand ((float) i / n).withAlpha ((i == cur ? 1.0f : 0.35f) * a));
-            g.fillRoundedRectangle (cell, 2.0f);
-        }
+        // echter Pegel des Gates: jede Öffnung des Rhythmus ist als eigener Balken zu sehen
+        g.setColour (Colours::white.withAlpha (0.05f)); g.fillRect (r.withTrimmedTop (4).withTrimmedBottom (10));
+        envelope (g, r.withTrimmedTop (4).withTrimmedBottom (10), km::cfGate, col::gold, col::red, false, 1.0f);
+        dbTag (g, r, km::cfGate);
     };
-    cards[km::cfGlide].screen->drawVisual = [this, act, glideShape] (Graphics& g, Rectangle<float> r)
+    cards[km::cfGlide].screen->drawVisual = [this, act, glideShape, envelope] (Graphics& g, Rectangle<float> r)
     {
         // Tonhöhenkurve des Halls über die Zeit + Lautstärke-Ausklang; fallende Sterne, solange der Effekt klingt
         const auto sh = glideShape();
@@ -1096,10 +1289,11 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
                 g.setColour (Colours::white.withAlpha ((1.0f - tt) * (a - 0.25f)));
                 g.fillEllipse (x - 2.5f, y - 2.5f, 5.0f, 5.0f);
             }
+        envelope (g, plot.withTrimmedTop (plot.getHeight() * 0.6f), km::cfGlide, Colours::white.withAlpha (0.5f), Colours::white.withAlpha (0.5f), false);
         screenText (g, r, String (sh.len, 1) + " s", Justification::topLeft, 9.0f, col::sText);
         screenText (g, r, sh.depth < 0.5 ? String ("0 ST") : "-" + String (roundToInt (sh.depth)) + " ST", Justification::topRight, 9.0f, col::sText);
     };
-    cards[km::cfReverse].screen->drawVisual = [this, act] (Graphics& g, Rectangle<float> r)
+    cards[km::cfReverse].screen->drawVisual = [this, act, envelope] (Graphics& g, Rectangle<float> r)
     {
         const float a = act (km::cfReverse, 10.0f);
         const bool pre = true;
@@ -1110,6 +1304,7 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
         g.fillPath (p);
         g.setColour (col::sText); g.fillRect (r.getX() + r.getWidth() * 0.78f, r.getY(), 2.0f, r.getHeight());
         screenText (g, r.withLeft (r.getX() + r.getWidth() * 0.8f), pre ? tr ("WORD", "WORT") : "", Justification::centredLeft, 9.0f, col::sText);
+        envelope (g, r.withTrimmedTop (r.getHeight() - 12).withRight (r.getX() + r.getWidth() * 0.76f), km::cfReverse, Colour (0xffb8c4ff), col::sText, false);
         screenText (g, r, tr ("LATENCY ", "LATENZ ") + String (latMs) + " ms", Justification::topLeft, 9.0f, col::sText); ignoreUnused (pre);
     };
     pitchScreen.drawVisual = [this] (Graphics& g, Rectangle<float> r)
@@ -1216,6 +1411,7 @@ void CreativePage::resized()
 void CreativePage::tick (float phase)
 {
     ph = phase;
+    creH.pull (proc.spaceScope());                 // echte Pegelverläufe aller Ebenen
     for (int i = 0; i < km::cfCount; ++i)
     {
         lv[(size_t) i] = proc.meters.creative[(size_t) i].load();
@@ -1747,9 +1943,10 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
     kmbrand::introShown() = true;
     if (const char* outDir = std::getenv ("KM_SHOT"))
     {
+        if (std::getenv ("KM_HFX")) content->showPage (3);    // HARMONIC FX sammelt seine Verläufe nur, solange die Seite sichtbar ist
         auto sp = Component::SafePointer<KMVocalPushEditor> (this);
         const String dir (outDir);
-        Timer::callAfterDelay (2500, [sp, dir]
+        Timer::callAfterDelay (std::getenv ("KM_SHOT_DELAY") ? atoi (std::getenv ("KM_SHOT_DELAY")) : 2500, [sp, dir]
         {
             if (sp == nullptr) return;
             sp->setSize (W, H);
@@ -3078,7 +3275,11 @@ void HarmonicFxPage::tick (float phase)
     m = proc.harmonicFxMeters();
     tl = proc.chordTimeline();
     histPos = (histPos + 1) % kHist;
-    for (int j = 0; j < km::hfx::kMaxRevVoices; ++j) revHist[(size_t) j][(size_t) histPos] = j < m.revVoices && m.rLevel[(size_t) j] > 1e-4f ? m.rNote[(size_t) j] : -1.0f;
+    for (int j = 0; j < km::hfx::kMaxRevVoices; ++j)
+    {
+        revHist[(size_t) j][(size_t) histPos] = j < m.revVoices && m.rLevel[(size_t) j] > 1e-4f ? m.rNote[(size_t) j] : -1.0f;
+        revLvlHist[(size_t) j][(size_t) histPos] = j < m.revVoices ? m.rLevel[(size_t) j] : 0.0f;
+    }
     leadHist[(size_t) histPos] = m.leadNote;
     if (m.leadNote > 0) leadRef += 0.03f * (m.leadNote - leadRef);
     const bool master = param (proc, pid::hfxOn) > 0.5f;
@@ -3159,6 +3360,20 @@ void HarmonicFxPage::drawDelay (Graphics& g, Rectangle<float> r)
         }
         screenText (g, Rectangle<float> (rr.getX() + 4, yOf (ref + 12) - 6, 28, 10), "+12", Justification::centredLeft, 7.5f, col::sDim);
         screenText (g, Rectangle<float> (rr.getX() + 4, yOf (ref - 12) - 4, 28, 10), "-12", Justification::centredLeft, 7.5f, col::sDim);
+        // Halbton-Raster (fein)
+        for (int st = -(int) span; st <= (int) span; ++st)
+        {
+            if (st % 12 == 0) continue;
+            g.setColour (Colours::white.withAlpha (0.03f)); g.fillRect (x0, std::round (yOf (ref + (float) st)), rr.getRight() - 6 - x0, 1.0f);
+        }
+        // Zeit jeder Wiederholung (ms) oben an der Spur
+        for (int k = 0; k < km::hfx::kMaxRepeats; ++k)
+        {
+            const float x = x0 + (float) ((k + 1) * T / tMax) * w;
+            if (x > rr.getRight() - 8) break;
+            g.setColour (Colours::white.withAlpha (0.12f)); g.fillRect (x - 0.5f, rr.getBottom() - 5, 1.0f, 3.0f);
+            if (k < 2) screenText (g, Rectangle<float> (x - 22, rr.getBottom() - 15, 44, 10), String (roundToInt ((k + 1) * T * 1000.0)) + " ms", Justification::centred, 7.0f, col::sDim);
+        }
         // Hauptstimme (jetzt)
         const float ly = m.leadNote > 0 ? yOf (m.leadNote) : plot.getCentreY();
         g.setColour (Colours::white); g.fillEllipse (x0 - 5, ly - 5, 10, 10);
@@ -3183,6 +3398,7 @@ void HarmonicFxPage::drawDelay (Graphics& g, Rectangle<float> r)
             {
                 g.setColour (col::sText.withAlpha (0.4f + 0.6f * lvl)); g.setFont (font (8.5f));
                 g.drawText (hxNoteName (m.dNote[(size_t) i]), Rectangle<float> (x - 20, y + rad + 1, 40, 10), Justification::centred);
+                screenText (g, Rectangle<float> (x - 20, y + rad + 10, 40, 9), String (roundToInt (Decibels::gainToDecibels (m.dLevel[(size_t) i], -60.0f))) + " dB", Justification::centred, 6.5f, col::sDim);
             }
             px = x; py = y;
         }
@@ -3224,28 +3440,50 @@ void HarmonicFxPage::drawReverb (Graphics& g, Rectangle<float> r)
     for (float v : leadHist) if (v > 0) { lo = jmin (lo, v); hi = jmax (hi, v); }
     if (lo > hi) { lo = 52; hi = 72; }
     lo -= 3; hi += 3; if (hi - lo < 14) { const float mid = 0.5f * (lo + hi); lo = mid - 7; hi = mid + 7; }
+    auto axis = r.removeFromBottom (12.0f);
     auto yOf = [&] (float note) { return r.getBottom() - 6 - (note - lo) / (hi - lo) * (r.getHeight() - 12); };
+    // Halbton-Raster: jede Note eine feine Linie, C kräftiger; Notennamen rechts, wo Platz ist
+    const float semi = (r.getHeight() - 12) / (hi - lo);
     for (int n = (int) std::ceil (lo); n <= (int) hi; ++n)
-        if (n % 12 == 0) { g.setColour (col::sDim.withAlpha (0.25f)); g.drawLine (r.getX(), yOf ((float) n), r.getRight(), yOf ((float) n), 1.0f);
-                           screenText (g, Rectangle<float> (r.getX() + 4, yOf ((float) n) - 11, 40, 10), hxNoteName (n), Justification::left, 8.0f); }
-    const float dx = r.getWidth() / (float) (kHist - 1);
-    for (int k = 0; k < kHist; ++k)
     {
-        const float v = leadHist[(size_t) ((histPos + 1 + k) % kHist)];
-        if (v > 0) { g.setColour (Colours::white.withAlpha (0.5f)); g.fillEllipse (r.getX() + k * dx - 1.2f, yOf (v) - 1.2f, 2.4f, 2.4f); }
+        const float y = std::round (yOf ((float) n));
+        const bool c = n % 12 == 0, black = kHxNotes[n % 12][1] == '#';
+        g.setColour (Colours::white.withAlpha (c ? 0.16f : (black ? 0.025f : 0.05f))); g.fillRect (r.getX(), y, r.getWidth(), 1.0f);
+        if (c) screenText (g, Rectangle<float> (r.getX() + 4, y - 11, 40, 10), hxNoteName (n), Justification::left, 8.0f);
+        if (semi >= 9.0f && ! black) screenText (g, Rectangle<float> (r.getRight() - 34, y - 5, 30, 10), hxNoteName (n), Justification::centredRight, 7.0f, col::sDim.withAlpha (0.7f));
     }
-    for (int j = 0; j < km::hfx::kMaxRevVoices; ++j)
-    {
+    const float dx = r.getWidth() / (float) (kHist - 1);
+    {   // Hauptstimme als durchgehende Linie
         Path p; bool started = false;
         for (int k = 0; k < kHist; ++k)
         {
-            const float v = revHist[(size_t) j][(size_t) ((histPos + 1 + k) % kHist)];
+            const float v = leadHist[(size_t) ((histPos + 1 + k) % kHist)];
+            const float pv = k > 0 ? leadHist[(size_t) ((histPos + k) % kHist)] : -1.0f;
             if (v <= 0) { started = false; continue; }
-            const float x = r.getX() + k * dx, y = yOf (v);
-            if (! started) { p.startNewSubPath (x, y); started = true; } else p.lineTo (x, y);
+            if (started && pv > 0 && std::abs (v - pv) > 5.0f) started = false;          // Sprung (Oktavfehler, neuer Ton): Linie neu ansetzen
+            if (! started) { p.startNewSubPath (r.getX() + k * dx, yOf (v)); started = true; } else p.lineTo (r.getX() + k * dx, yOf (v));
         }
-        g.setColour (kHxVoiceCol[j].withAlpha (0.25f)); g.strokePath (p, PathStrokeType (6.0f, PathStrokeType::curved, PathStrokeType::rounded));
-        g.setColour (kHxVoiceCol[j]); g.strokePath (p, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
+        g.setColour (Colours::white.withAlpha (0.55f)); g.strokePath (p, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+    // Hall-Stimmen: Stärke und Helligkeit folgen dem echten Pegel jeder Stimme
+    for (int j = 0; j < km::hfx::kMaxRevVoices; ++j)
+        for (int k = 1; k < kHist; ++k)
+        {
+            const size_t a = (size_t) ((histPos + k) % kHist), b = (size_t) ((histPos + 1 + k) % kHist);
+            const float v0 = revHist[(size_t) j][a], v1 = revHist[(size_t) j][b];
+            if (v0 <= 0 || v1 <= 0) continue;
+            const float lv = jlimit (0.0f, 1.0f, (Decibels::gainToDecibels (revLvlHist[(size_t) j][b], -60.0f) + 60.0f) / 48.0f);
+            const float x0 = r.getX() + (k - 1) * dx, x1 = r.getX() + k * dx;
+            g.setColour (kHxVoiceCol[j].withAlpha (0.10f + 0.20f * lv)); g.drawLine (x0, yOf (v0), x1, yOf (v1), 2.0f + 5.0f * lv);
+            g.setColour (kHxVoiceCol[j].withAlpha (0.35f + 0.65f * lv)); g.drawLine (x0, yOf (v0), x1, yOf (v1), 1.2f + 1.2f * lv);
+        }
+    // Zeitachse (Sekunden zurück)
+    const float secs = (float) kHist / 30.0f;
+    for (int t = 0; t < (int) secs; t += 2)
+    {
+        const float x = r.getRight() - (float) t / secs * r.getWidth();
+        g.setColour (Colours::white.withAlpha (0.10f)); g.fillRect (x - 0.5f, axis.getY(), 1.0f, 3.0f);
+        screenText (g, Rectangle<float> (x - 20, axis.getY() + 2, 40, 10), t == 0 ? tr ("now", "jetzt") : "-" + String (t) + " s", t == 0 ? Justification::centredRight : Justification::centred, 7.0f);
     }
     // Seitenleiste: Töne der Hall-Stimmen + Kreis
     g.setColour (col::screen2); g.fillRoundedRectangle (side, 4.0f);
@@ -3263,6 +3501,8 @@ void HarmonicFxPage::drawReverb (Graphics& g, Rectangle<float> r)
             g.setColour (kHxVoiceCol[j]); g.fillEllipse (cell.getX(), cell.getCentreY() - 4, 8, 8);
             g.setColour (col::sText); g.setFont (font (10.5f));
             g.drawText (hxNoteName ((int) std::lround (m.rNote[(size_t) j])), cell.withTrimmedLeft (12), Justification::centredLeft);
+            const float db = Decibels::gainToDecibels (m.rLevel[(size_t) j], -60.0f);
+            screenText (g, cell.withTrimmedRight (4), db > -59.0f ? String (roundToInt (db)) + " dB" : String ("-"), Justification::centredRight, 7.5f, col::sDim);
         }
     }
     sb.removeFromTop (4);

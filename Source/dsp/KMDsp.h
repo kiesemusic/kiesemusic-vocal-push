@@ -1,5 +1,6 @@
 // KieseMusic Vocal Push – DSP-Grundbausteine (JUCE-frei)
 #pragma once
+#include <complex>
 #include <algorithm>
 #include <cstdint>
 #include <array>
@@ -40,6 +41,13 @@ public:
     void highShelf (double fs, double f, double db)         { set (fs, f, 0.7071, db, T::HS); }
 
     void reset() { for (auto& s : z) s = { 0.0, 0.0 }; }
+
+    // Frequenzgang (komplex) bei f Hz – nur für die Grafik, nicht im Audio-Thread nötig
+    std::complex<double> response (double f, double fs) const
+    {
+        const std::complex<double> z1 = std::polar (1.0, -2.0 * kPi * f / fs), z2 = z1 * z1;
+        return (b0 + b1 * z1 + b2 * z2) / (1.0 + a1 * z1 + a2 * z2);
+    }
 
     inline double process (double x, int ch)
     {

@@ -131,6 +131,21 @@ public:
         return x + blend * (y - x);
     }
     double activity() const { return drive; }
+    // Kennlinie für die Grafik (Eingang -1..1 -> Ausgang), gleiche Rechnung wie process(), Pegel wie nach dem Auto-Gain
+    static double curve (int type, double x, double amount)
+    {
+        if (amount <= 0.0005) return x;
+        double y;
+        if (type == PopEdge) y = std::tanh (x * 1.05) / std::tanh (1.05);
+        else
+        {
+            static const double maxDriveDb[] = { 24.0, 24.0, 18.0, 30.0 };
+            const double g = dbToGain (maxDriveDb[std::clamp (type, 0, 3)] * amount);
+            y = shape (type, x * g) / std::max (1.0e-6, std::abs (shape (type, g)));
+        }
+        const double blend = std::min (1.0, amount * 4.0);
+        return x + blend * (y - x);
+    }
 
 private:
     double fs = 48000, drive = 0;
@@ -204,18 +219,31 @@ public:
     }
 
 private:
-    void configure (int t)
+public:
+    // Filter je Typ (eine Stelle für Klang und Grafik)
+    static void setupBand (int t, double fs, Biquad& hp1, Biquad& hp2, Biquad& lp1, Biquad& lp2, Biquad& pk)
     {
         switch (t)
         {
             case Phone:   hp1.highPass (fs, 450); hp2.highPass (fs, 450); lp1.lowPass (fs, 3000); lp2.lowPass (fs, 3000); pk.peak (fs, 1500, 1.0, 2.0); break;
             case Radio:   hp1.highPass (fs, 300); hp2.highPass (fs, 300); lp1.lowPass (fs, 4500); lp2.lowPass (fs, 5000); pk.peak (fs, 1500, 1.2, 6.0); break;
-            case Void:    hp1.highPass (fs, 500); hp2.highPass (fs, 500); lp1.lowPass (fs, 2200); lp2.lowPass (fs, 2400); pk.peak (fs, 1000, 0.8, 2.0);
-                          room.configureCustom (1.6, 4.5, 2200.0, 40.0, 0.7); break;
-            case Comms:   hp1.highPass (fs, 650, 1.0); hp2.highPass (fs, 650); lp1.lowPass (fs, 2600, 1.0); lp2.lowPass (fs, 2600); pk.peak (fs, 1800, 1.4, 6.0);
-                          nHP.highPass (fs, 900); nLP.lowPass (fs, 3500); break;
+            case Void:    hp1.highPass (fs, 500); hp2.highPass (fs, 500); lp1.lowPass (fs, 2200); lp2.lowPass (fs, 2400); pk.peak (fs, 1000, 0.8, 2.0); break;
+            case Comms:   hp1.highPass (fs, 650, 1.0); hp2.highPass (fs, 650); lp1.lowPass (fs, 2600, 1.0); lp2.lowPass (fs, 2600); pk.peak (fs, 1800, 1.4, 6.0); break;
             default: break;
         }
+    }
+    // Frequenzgang des LOFI-Bandfilters (für die Grafik)
+    static std::complex<double> bandResponse (int t, double f, double fs = 48000.0)
+    {
+        Biquad a, b, c, d, e; setupBand (t, fs, a, b, c, d, e);
+        return a.response (f, fs) * b.response (f, fs) * c.response (f, fs) * d.response (f, fs) * e.response (f, fs);
+    }
+private:
+    void configure (int t)
+    {
+        setupBand (t, fs, hp1, hp2, lp1, lp2, pk);
+        if (t == Void)  room.configureCustom (1.6, 4.5, 2200.0, 40.0, 0.7);
+        if (t == Comms) { nHP.highPass (fs, 900); nLP.lowPass (fs, 3500); }
     }
 
     inline double band (double x, int ch) { return pk.process (lp2.process (lp1.process (hp2.process (hp1.process (x, ch), ch), ch), ch), ch); }

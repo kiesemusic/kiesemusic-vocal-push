@@ -8,6 +8,7 @@
 //  ─ CREATIVE (Layer) ─ [SPACE: Delay ┬ Reverb, Ducking] ─ Limiter ─ OUT
 #pragma once
 #include "KMDynamics.h"
+#include "KMScope.h"
 #include "KMCompModes.h"
 #include "KMVelvet.h"
 #include "KMHarmonicFx.h"
@@ -42,7 +43,7 @@ struct ChainMeters
     float grDownDb = 0, upDb = 0, netDb = 0, riderDb = 0, deessDb = 0, dereverbDb = 0, limitDb = 0;
     float satActivity = 0, lofiLevel = 0, dlyLevel = 0, dlyDuckDb = 0, revLevel = 0, revDuckDb = 0;
     float inPeak = 0, outPeak = 0, popDb = 0, clickAct = 0, breathDb = 0, breathK = 0;
-    std::array<float, DeHarsh::kBands> harshCuts {};
+    std::array<float, DeHarsh::kBands> harshCuts {}, harshLvl {};
     CreativeMeters creative;
 };
 
@@ -135,6 +136,7 @@ public:
         for (auto& d : popDeltaDly) d.prepare (rider.latencySamples() + 8);
         for (auto& d : deltaDly) d.prepare (compLatency() + 8);
         cons.prepare (fs);
+        fLen = scopeFrameLen (fs); fCount = 0;
         snap = true;
         reset();
     }
@@ -148,6 +150,7 @@ public:
         for (auto& d : deltaDly) d.reset();
         cons.reset(); gmPre = gmPost = 0.0; deltaK = 0.0; levInit = false; levRef = -30.0; levGr = 0.0; levG = 1.0; trimG = 1.0;
     }
+    const ScopeRing& scope() const { return scopeRing; }
     bool deltaActive() const { return deltaK > 0.0 || target.dDepop || target.dBreath || target.dDeess || target.dDereverb; }
     InputRider& inputRider() { return rider; }
     double extremeRef() const { return ratio0; }
@@ -175,6 +178,7 @@ public:
 
             double l = ch[0][i], r = numCh > 1 ? ch[1][i] : l;
             inPk = std::max (inPk, std::max (std::abs (l), std::abs (r)));
+            fIn = std::max (fIn, std::max (std::abs (l), std::abs (r)));
             const double dryL = l, dryR = r;
 
             // --- CLEAN UP
@@ -194,7 +198,10 @@ public:
                 { const double a = cl, b = cr; deEss.process (cl, cr, numCh, p.deess);   if (p.dDeess)  { dlt0 += a - cl; dlt1 += b - cr; } }
                 deHarsh.setRange (p.harshLo, p.harshHi);
                 deHarsh.process (cl, cr, numCh, p.deharsh);
+                fDrIn = std::max (fDrIn, std::max (std::abs (cl), std::abs (cr)));
                 deReverb.process (cl, cr, numCh, p.dereverb);
+                fDrOut = std::max (fDrOut, std::max (std::abs (cl), std::abs (cr)));
+                fPop = std::min (fPop, dePop.plosiveDb()); fClick = std::max (fClick, dePop.clickActivity());
                 if (p.dDereverb) { dlt0 += deReverb.delta (0); dlt1 += deReverb.delta (1); }
                 deltaDly[0].push (cleanK * dlt0); deltaDly[1].push (cleanK * (numCh > 1 ? dlt1 : dlt0));
                 l = ul + cleanK * (cl - ul); r = ur + cleanK * (cr - ur);
@@ -256,6 +263,7 @@ public:
                 double cl = body.process (tone.process (l, 0), 0);
                 double cr = numCh > 1 ? body.process (tone.process (r, 1), 1) : cl;
                 const float sa = p.satOn ? p.satAmt : 0.0f;
+                fSat = std::max (fSat, std::max (std::abs (cl), std::abs (cr)));
                 cl = sat.process (cl, 0, p.satType, sa);
                 if (numCh > 1) cr = sat.process (cr, 1, p.satType, sa);
                 // POP EDGE: eigener De-Esser, der mit der Effektintensität stärker wird
@@ -283,6 +291,7 @@ public:
 
             ch[0][i] = (float) l;
             if (numCh > 1) ch[1][i] = (float) r;
+            if (++fCount >= fLen) emitFrame();
         }
 
         if (p.compType == 2)      { const double vg = velvet.lastGain(); m.grDownDb = (float) std::max (0.0, -vg); m.upDb = (float) std::max (0.0, vg); m.netDb = (float) vg; }
@@ -293,7 +302,7 @@ public:
         m.satActivity = (float) sat.activity(); m.lofiLevel = (float) lofi.level();
         m.inPeak = (float) inPk;
         const auto& c = deHarsh.cuts();
-        for (size_t b = 0; b < c.size(); ++b) m.harshCuts[b] = (float) c[b];
+        for (size_t b = 0; b < c.size(); ++b) { m.harshCuts[b] = (float) c[b]; m.harshLvl[b] = (float) deHarsh.levelDb ((int) b); }
     }
 
 private:
@@ -327,6 +336,24 @@ private:
     std::array<DelayLine, 2> altDelay; double typeW[3] = { 1.0, 0.0, 0.0 };
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;
+
+    // Messverlauf für die Grafiken (alle ~5 ms ein Punkt)
+    ScopeRing scopeRing;
+    int fLen = 240, fCount = 0;
+    double fIn = 0, fDrIn = 0, fDrOut = 0, fPop = 0, fClick = 0, fSat = 0;
+    void emitFrame()
+    {
+        ScopeFrame f;
+        f.inDb = toDbF (fIn);
+        f.riderLvl = (float) rider.levelDb(); f.riderRef = (float) rider.referenceDb(); f.riderGain = (float) rider.currentDb();
+        f.sibDb = (float) deEss.sibilanceDb(); f.sibThr = (float) DeEsser::thresholdDb (target.deess); f.deessGr = (float) deEss.reductionDb();
+        f.breathK = (float) breath.breathiness(); f.breathGr = (float) breath.gainDb();
+        f.popGr = (float) fPop; f.click = (float) fClick;
+        f.drIn = toDbF (fDrIn); f.drOut = toDbF (fDrOut); f.drRed = (float) deReverb.reductionDb();
+        f.satIn = (float) fSat; f.lofiOut = (float) lofi.level();
+        scopeRing.push (f);
+        fCount = 0; fIn = fDrIn = fDrOut = fSat = 0; fPop = 0; fClick = 0;
+    }
 };
 
 //==============================================================================
@@ -339,6 +366,7 @@ public:
         creative.prepare (fs); delay.prepare (fs); reverb.prepare (fs); limiter.prepare (fs); hfx.prepare (fs);
         for (auto& d : harmDelay) d.prepare ((int) (9.0 * fs));
         fadeStep = 1.0 / (0.02 * fs);
+        fLen = scopeFrameLen (fs); fCount = 0;
         outC = timeCoef (20.0, fs); outG = 1.0;
         reset();
     }
@@ -351,6 +379,7 @@ public:
     // HARMONIC FX (ARA EXTENDED): ersetzt Delay bzw. Hall durch die Harmonie-Versionen
     void setHarmonicFx (const hfx::Context& c, const hfx::DelayParams& d, const hfx::ReverbParams& r) { hfxAny = d.on || r.on; hfxOn = hfxAny || hfxTail > 0; hfx.setBlock (c, d, r); }
     const hfx::Meters& harmonicMeters() const { return hfx.meters(); }
+    const ScopeRing& scope() const { return scopeRing; }
     void setFxOnly (bool b) { fxOnly = b; }
 
     // hL/hR (optional): Harmonien, werden nach Creative (gleich verzögert) dazugemischt – vor Delay und Hall
@@ -379,6 +408,7 @@ public:
             }
 
             double oL = l, oR = r;
+            fFx = std::max (fFx, std::max (std::abs (l), std::abs (r)));
             dlyFade = std::clamp (dlyFade + ((p.dlyOn && p.spaceOn && p.chainOn) ? fadeStep : -fadeStep), 0.0, 1.0);
             revFade = std::clamp (revFade + ((p.revOn && p.spaceOn && p.chainOn) ? fadeStep : -fadeStep), 0.0, 1.0);
             if (dlyFade > 0.0) delay.process (l, r, numCh, oL, oR, p.bpm, p.dlyDiv, p.dlyFb, p.dlyMix * dlyFade, p.dlyDuck, p.dlyWidth);
@@ -393,6 +423,16 @@ public:
             ch[0][i] = (float) oL;
             if (numCh > 1) ch[1][i] = (float) oR;
             outPk = std::max (outPk, std::max (std::abs (oL), std::abs (oR)));
+            if (++fCount >= fLen)
+            {
+                ScopeFrame f;
+                f.fxIn = toDbF (fFx);
+                f.dlyWet = dlyFade > 0 ? toDbF (delay.wetLevel() * 2.0) : -100.0f; f.dlyDuck = dlyFade > 0 ? (float) delay.duckDb() : 0.0f;
+                f.revWet = revFade > 0 ? toDbF (reverb.wetLevel() * 2.0) : -100.0f; f.revDuck = revFade > 0 ? (float) reverb.duckDb() : 0.0f;
+                { const auto cm = creative.meters(); for (size_t c = 0; c < cm.level.size() && c < f.cre.size(); ++c) f.cre[c] = toDbF (cm.level[c] * 1.4); }
+                scopeRing.push (f);
+                fCount = 0; fFx = 0;
+            }
         }
         m.limitDb = (float) limiter.reductionDb();
         m.dlyLevel = (float) (dlyFade > 0 ? delay.wetLevel() : 0.0);
@@ -415,6 +455,7 @@ private:
     std::array<DelayLine, 2> harmDelay;
     bool hasHarm = false;
     double leadGain = 1.0;
+    ScopeRing scopeRing; int fLen = 240, fCount = 0; double fFx = 0;   // Messverlauf Delay/Hall
 };
 
 } // namespace km

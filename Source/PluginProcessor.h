@@ -99,7 +99,7 @@ struct MeterBus
     std::atomic<float> denoiseDb { 0 }, denoiseBreath { 0 };
     std::atomic<float> burp { 0 }, popDb { 0 }, clickAct { 0 }, breathDb { 0 }, breathK { 0 };
     std::atomic<int>   latencyMs { 0 };
-    std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {};
+    std::array<std::atomic<float>, km::DeHarsh::kBands> harsh {}, harshLvl {};
 };
 
 class KMVocalPushProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
@@ -175,6 +175,8 @@ public:
     bool chordDetectorLinked() const { return chordTl != nullptr && ! chordTl->empty(); }   // Message-Thread
     std::shared_ptr<const kmchord::Timeline> chordTimeline() const { return chordTl; }      // Message-Thread
     const km::hfx::Meters& harmonicFxMeters() const { return post.harmonicMeters(); }
+    const km::ScopeRing& chainScope() const { return core.scope(); }   // feine Messverläufe für die Grafiken
+    const km::ScopeRing& spaceScope() const { return post.scope(); }
     static juce::Array<juce::File> harmonyFolderCandidates();
     void rescanHarmony();
     void setHarmonyUseGpu (bool gpu);

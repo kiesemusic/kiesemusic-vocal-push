@@ -78,7 +78,7 @@ public:
             dL += w; dR += w;
         }
 
-        const double fbGain = (type == Slapback) ? 0.3 * feedback : (type == Dub ? 1.05 : 0.9) * feedback;
+        const double fbGain = feedbackGain (type, feedback);
         const double mono = numCh > 1 ? 0.5 * (inL + inR) : inL;
 
         double xL, xR;
@@ -108,6 +108,9 @@ public:
     double wetLevel() const { return level; }
     double duckDb() const { return ducker.reductionDb(); }
     double currentTimeSec() const { return curL / fs; }
+    // für die Grafik: dieselben Rechenwege wie in process()
+    static double feedbackGain (int t, double feedback) { return (t == Slapback) ? 0.3 * feedback : (t == Dub ? 1.05 : 0.9) * feedback; }
+    static double delaySeconds (int t, int division, double bpm) { return t == Slapback ? 0.105 : divisionQuarters (division) * 60.0 / std::clamp (bpm, 30.0, 300.0); }
 
 private:
     void configure (int t)
@@ -163,13 +166,13 @@ public:
         t = std::clamp (t, 0, (int) NumTypes - 1);
         if (t == type && std::abs (sizeKnob - applied) < 0.002) return;
         type = t; applied = sizeKnob;
-        //                         Hall  Plate Room  Chamber Cathedral
         static const double size[] = { 1.0,  0.65, 0.45, 0.8,  1.6  };
-        static const double rt60[] = { 2.8,  1.8,  0.6,  1.4,  5.5  };
-        static const double dmpF[] = { 5000, 9000, 6000, 7000, 4000 };
-        static const double preM[] = { 25,   0,    5,    12,   40   };
-        configureCustom (size[t], rt60[t] * (0.35 + 1.3 * sizeKnob), dmpF[t], preM[t], t == Plate ? 0.7 : 0.6, t == Room ? 0.6 : 1.0);
+        configureCustom (size[t], rt60For (t, sizeKnob), dampHzFor (t), preDelayMsFor (t), t == Plate ? 0.7 : 0.6, t == Room ? 0.6 : 1.0);
     }
+    //                                   Hall  Plate Room  Chamber Cathedral
+    static double rt60For (int t, double sizeKnob) { static const double rt[] = { 2.8, 1.8, 0.6, 1.4, 5.5 }; return rt[std::clamp (t, 0, 4)] * (0.35 + 1.3 * sizeKnob); }
+    static double dampHzFor (int t)     { static const double d[] = { 5000, 9000, 6000, 7000, 4000 }; return d[std::clamp (t, 0, 4)]; }
+    static double preDelayMsFor (int t) { static const double p[] = { 25, 0, 5, 12, 40 }; return p[std::clamp (t, 0, 4)]; }
 
     // Freie Konfiguration (z. B. für LOFI-Räume, Chor, Reverse Hall)
     void configureCustom (double sizeScale, double rt, double dampHz, double preMs, double diffusion = 0.6, double apScale = 1.0, double modMs = 0.3)

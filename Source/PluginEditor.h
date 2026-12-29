@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "KMGui.h"
+#include "KMScopeDraw.h"
 
 //==============================================================================
 class MainMeters : public juce::Component
@@ -168,6 +169,9 @@ private:
     int riderPos = 0, breathPos = 0;
     float popV = 0, clickV = 0, breathV = 0, pBreath = -1, pPop = -1;
     std::array<float, km::DeHarsh::kBands> harsh {};
+    std::array<float, km::DeHarsh::kBands> harshL {};      // Spektrum (Pegel je Band)
+    kmscope::Hist chainH, spaceH;                           // feine Messverläufe (Kette, Delay/Hall)
+    float satPk = 0.0f, refShown = -30.0f;
     float deessV = 0, dereverbV = 0, satV = 0, lofiV = 0, dlyV = 0, dlyDuckV = 0, revV = 0, revDuckV = 0;
     float pRider = 1e9f, pHarsh = 1e9f, pDeess = 1e9f, pDerev = 1e9f, pSat = 1e9f, pLofi = 1e9f, pDly = 1e9f, pRev = 1e9f;
 
@@ -186,6 +190,7 @@ public:
     void tick (float phase);
 
 private:
+    kmscope::Hist creH;                               // Pegelverläufe der Ebenen
     void renderStatic (juce::Graphics&);
     KMVocalPushProcessor& proc;
     kmui::BackgroundCache cache;
@@ -445,6 +450,7 @@ private:
     std::shared_ptr<const kmchord::Timeline> tl;
     static constexpr int kHist = 300;
     std::array<std::array<float, kHist>, km::hfx::kMaxRevVoices> revHist {};
+    std::array<std::array<float, kHist>, km::hfx::kMaxRevVoices> revLvlHist {};
     std::array<float, kHist> leadHist {};
     int histPos = 0; float ph = 0, leadRef = 62.0f;
 };
