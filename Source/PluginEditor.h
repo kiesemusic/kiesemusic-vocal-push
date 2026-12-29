@@ -172,6 +172,7 @@ private:
     std::array<float, km::DeHarsh::kBands> harshL {};      // Spektrum (Pegel je Band)
     kmscope::Hist chainH, spaceH;                           // feine Messverläufe (Kette, Delay/Hall)
     float satPk = 0.0f, refShown = -30.0f;
+    int scrollTick = 0;
     float deessV = 0, dereverbV = 0, satV = 0, lofiV = 0, dlyV = 0, dlyDuckV = 0, revV = 0, revDuckV = 0;
     float pRider = 1e9f, pHarsh = 1e9f, pDeess = 1e9f, pDerev = 1e9f, pSat = 1e9f, pLofi = 1e9f, pDly = 1e9f, pRev = 1e9f;
 

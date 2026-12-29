@@ -794,7 +794,8 @@ public:
     template <typename Fn>
     void draw (Graphics& g, Component& c, Fn&& renderStatic)
     {
-        const float scale = jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        // genau in Bildschirm-Pixeln zwischenspeichern (auch bei verkleinertem Fenster), dann ist das Zurückkopieren ein reines Umkopieren
+        const float scale = jmax (0.25f, g.getInternalContext().getPhysicalPixelScaleFactor());
         const int w = roundToInt (c.getWidth() * scale), h = roundToInt (c.getHeight() * scale);
         if (img.isNull() || img.getWidth() != w || img.getHeight() != h || version != themeVersion())
         {
@@ -804,6 +805,8 @@ public:
             renderStatic (ig);
             version = themeVersion();
         }
+        Graphics::ScopedSaveState ss (g);
+        g.setImageResamplingQuality (Graphics::lowResamplingQuality);   // Bild hat schon die richtige Pixelgröße
         g.drawImage (img, c.getLocalBounds().toFloat());
     }
     void invalidate() { img = {}; }

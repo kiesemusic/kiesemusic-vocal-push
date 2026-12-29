@@ -39,7 +39,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.2", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.3", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -571,6 +571,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
         const float lo = refShown - 30.0f, hi = refShown + 12.0f;
         kmscope::hGrid (g, r, lo, hi, 6.0f);
         Path raw, out; bool started = false;
+        RectangleList<float> lifts, tames;          // alle Balken gesammelt und auf einmal gezeichnet (spart Rechenzeit)
         raw.startNewSubPath (r.getX(), r.getBottom());
         const float sMid = strip.getCentreY();
         g.setColour (Colours::white.withAlpha (0.06f)); g.fillRect (strip.getX(), sMid, strip.getWidth(), 1.0f);
@@ -582,8 +583,9 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
             const float yo = yOf (r, mo, lo, hi);
             if (! started) { out.startNewSubPath (x, yo); started = true; } else out.lineTo (x, yo);
             const float gm = gsum / (float) (k1 - k0), hgt = jlimit (0.0f, 1.0f, std::abs (gm) / 12.0f) * strip.getHeight() * 0.5f;
-            if (hgt > 0.3f) { g.setColour (gm > 0 ? col::gold : col::red); g.fillRect (x - 0.5f, gm > 0 ? sMid - hgt : sMid + 1.0f, 1.0f, hgt); }
+            if (hgt > 0.3f) (gm > 0 ? lifts : tames).addWithoutMerging ({ x - 0.5f, gm > 0 ? sMid - hgt : sMid + 1.0f, 1.0f, hgt });
         });
+        g.setColour (col::gold); g.fillRectList (lifts); g.setColour (col::red); g.fillRectList (tames);
         raw.lineTo (r.getRight(), r.getBottom()); raw.closeSubPath();
         g.setColour (faint); g.fillPath (raw);
         g.setColour (col::gold); g.strokePath (out, PathStrokeType (1.3f));
@@ -604,17 +606,19 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
         const float lo = -72.0f, hi = -6.0f;
         kmscope::hGrid (g, plot, lo, hi, 12.0f);
         Path sib; sib.startNewSubPath (plot.getX(), plot.getBottom());
+        RectangleList<float> grs;
         float worst = 0.0f;
         kmscope::columns (plot, 3.0, 1.0f, [&] (float x, int k0, int k1)
         {
             float s = -100.0f, gr = 0.0f;
             for (int k = k0; k < k1; ++k) { const auto& f = chainH.ago (k); s = jmax (s, f.sibDb); gr = jmax (gr, f.deessGr); }
             sib.lineTo (x, yOf (plot, s, lo, hi));
-            if (gr > 0.05f) { g.setColour (col::red.withAlpha (0.85f)); g.fillRect (x - 0.5f, plot.getY(), 1.0f, jlimit (0.0f, 1.0f, gr / 18.0f) * plot.getHeight() * 0.8f); }
+            if (gr > 0.05f) grs.addWithoutMerging ({ x - 0.5f, plot.getY(), 1.0f, jlimit (0.0f, 1.0f, gr / 18.0f) * plot.getHeight() * 0.8f });
             worst = jmax (worst, gr);
         });
         sib.lineTo (plot.getRight(), plot.getBottom()); sib.closeSubPath();
         g.setColour (faint); g.fillPath (sib);
+        g.setColour (col::red.withAlpha (0.85f)); g.fillRectList (grs);
         if (amt > 0.001f)
         {
             const float yT = std::round (yOf (plot, (float) km::DeEsser::thresholdDb (amt), lo, hi));
@@ -637,6 +641,7 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
         r = r.withTrimmedTop (12.0f);
         const float lo = -66.0f, hi = 0.0f;
         bool prev = false;
+        RectangleList<float> before_, after_, breath_;
         kmscope::columns (r, 4.0, 2.0f, [&] (float x, int k0, int k1)
         {
             float before = -100.0f, after = -100.0f, bk = 0.0f;
@@ -645,9 +650,12 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
             const bool br = bk > 0.5f;
             if (br && ! prev) ++nBreath;
             prev = br;
-            g.setColour (Colours::white.withAlpha (0.10f)); g.fillRect (x - 0.7f, y0, 1.4f, r.getBottom() - y0);
-            g.setColour (br ? col::orange.withAlpha (0.4f + 0.6f * bk) : Colours::white.withAlpha (0.30f)); g.fillRect (x - 0.7f, y1, 1.4f, r.getBottom() - y1);
+            before_.addWithoutMerging ({ x - 0.7f, y0, 1.4f, r.getBottom() - y0 });
+            (br ? breath_ : after_).addWithoutMerging ({ x - 0.7f, y1, 1.4f, r.getBottom() - y1 });
         });
+        g.setColour (Colours::white.withAlpha (0.10f)); g.fillRectList (before_);
+        g.setColour (Colours::white.withAlpha (0.30f)); g.fillRectList (after_);
+        g.setColour (col::orange.withAlpha (0.9f)); g.fillRectList (breath_);
         tag (g, Rectangle<float> (r.getX(), r.getY() - 12.0f, 90.0f, 10.0f), String (nBreath) + tr (" breaths", " Atmer"), Justification::centredLeft, col::orange.withAlpha (0.9f), 7.5f);
     };
 
@@ -656,19 +664,23 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     {
         auto t = r.withTrimmedTop (11.0f);
         int pops = 0, clicks = 0; bool pp = false, pc = false;
+        RectangleList<float> env_, pop_, clk_;
         kmscope::columns (t, 3.0, 1.0f, [&] (float x, int k0, int k1)
         {
             float lv = -100.0f, pop = 0.0f, clk = 0.0f;
             for (int k = k0; k < k1; ++k) { const auto& f = chainH.ago (k); lv = jmax (lv, f.inDb); pop = jmin (pop, f.popGr); clk = jmax (clk, f.click); }
             const float y = yOf (t, lv, -60.0f, 0.0f);
-            g.setColour (Colours::white.withAlpha (0.12f)); g.fillRect (x - 0.5f, y, 1.0f, t.getBottom() - y);
+            env_.addWithoutMerging ({ x - 0.5f, y, 1.0f, t.getBottom() - y });
             const bool isPop = pop < -0.5f, isClk = clk > 0.6f;
-            if (isPop) { g.setColour (col::red.withAlpha (0.9f)); g.fillRect (x - 0.5f, t.getY(), 1.0f, jlimit (0.0f, 1.0f, -pop / 22.0f) * t.getHeight()); }
-            if (isClk && ! pc) { g.setColour (col::orange); g.fillRect (x - 0.75f, t.getY(), 1.5f, t.getHeight()); }
+            if (isPop) pop_.addWithoutMerging ({ x - 0.5f, t.getY(), 1.0f, jlimit (0.0f, 1.0f, -pop / 22.0f) * t.getHeight() });
+            if (isClk && ! pc) clk_.addWithoutMerging ({ x - 0.75f, t.getY(), 1.5f, t.getHeight() });
             if (isPop && ! pp) ++pops;
             if (isClk && ! pc) ++clicks;
             pp = isPop; pc = isClk;
         });
+        g.setColour (Colours::white.withAlpha (0.12f)); g.fillRectList (env_);
+        g.setColour (col::red.withAlpha (0.9f)); g.fillRectList (pop_);
+        g.setColour (col::orange); g.fillRectList (clk_);
         tag (g, r.withHeight (10.0f), tr ("POP  ", "PLOPP  ") + String (pops), Justification::topLeft, col::red.brighter (0.4f), 8.0f);
         tag (g, r.withHeight (10.0f), String (clicks) + tr ("  CLICK", "  KLICK"), Justification::topRight, col::orange, 8.0f);
     };
@@ -1046,7 +1058,8 @@ void ChainPage::tick (float)
     // nur neu zeichnen, was sich wirklich geändert hat
     if (meters.setValues (m.grDown.load(), m.up.load(), m.net.load(), m.limit.load(), m.inPeak.load(), m.outPeak.load())) meters.repaint();
     // Verläufe laufen weiter, solange Audio kommt; sonst nur bei Änderungen neu zeichnen
-    const bool flowing = nNew > 0;
+    // laufende Verläufe mit 20 Bildern pro Sekunde (2 von 3 Takten) – sieht flüssig aus und spart ein Drittel Rechenzeit
+    const bool flowing = nNew > 0 && (++scrollTick % 3) != 0;
     if (flowing || changed (pRider, rv, 0.02f)) riderScreen.repaint();
     if (flowing || changed (pHarsh, hs, 0.05f)) harshScreen.repaint();
     if (flowing || changed (pDeess, deessV + param (proc, pid::deess), 0.05f)) deessScreen.repaint();
@@ -1161,15 +1174,17 @@ CreativePage::CreativePage (KMVocalPushProcessor& p)
     auto envelope = [this] (Graphics& g, Rectangle<float> r, int idx, Colour c1, Colour c2, bool mirror, float step = 1.0f)
     {
         const float lo = -54.0f, hi = -6.0f;
+        RectangleList<float> bars;
         kmscope::columns (r, 4.0, step, [&] (float x, int k0, int k1)
         {
             float v = -100.0f; for (int k = k0; k < k1; ++k) v = jmax (v, creH.ago (k).cre[(size_t) idx]);
             const float h = jlimit (0.0f, 1.0f, (v - lo) / (hi - lo));
             if (h <= 0.005f) return;
-            g.setColour (c1.interpolatedWith (c2, (x - r.getX()) / jmax (1.0f, r.getWidth())).withAlpha (0.35f + 0.6f * h));
-            if (mirror) g.fillRect (x - step * 0.4f, r.getCentreY() - h * r.getHeight() * 0.5f, jmax (0.8f, step * 0.8f), jmax (1.0f, h * r.getHeight()));
-            else g.fillRect (x - step * 0.4f, r.getBottom() - h * r.getHeight(), jmax (0.8f, step * 0.8f), h * r.getHeight());
+            if (mirror) bars.addWithoutMerging ({ x - step * 0.4f, r.getCentreY() - h * r.getHeight() * 0.5f, jmax (0.8f, step * 0.8f), jmax (1.0f, h * r.getHeight()) });
+            else bars.addWithoutMerging ({ x - step * 0.4f, r.getBottom() - h * r.getHeight(), jmax (0.8f, step * 0.8f), h * r.getHeight() });
         });
+        g.setGradientFill (ColourGradient (c1.withAlpha (0.85f), r.getX(), 0, c2.withAlpha (0.85f), r.getRight(), 0, false));
+        g.fillRectList (bars);
     };
     auto dbTag = [this] (Graphics& g, Rectangle<float> r, int idx, Justification j = Justification::bottomLeft)
     {
