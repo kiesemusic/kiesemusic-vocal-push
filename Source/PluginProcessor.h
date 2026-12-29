@@ -185,6 +185,8 @@ public:
     km::HarmonyEngine harmony;
     void setHarmonyFolder (const juce::File& dir, bool remember = true);   // Ordner mit contentvec.onnx + Stimmen (wird dauerhaft gemerkt)
     static juce::File rememberedHarmonyFolder();
+    static float savedFontScale();                 // Schriftgröße der Oberfläche (pro Rechner)
+    static void saveFontScale (float s);
     juce::File getHarmonyFolder() const;
     static juce::File defaultHarmonyFolder() { return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KieseMusic Stimmen"); }
     juce::StringArray harmonySlotNames() const;

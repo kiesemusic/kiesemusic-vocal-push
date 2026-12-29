@@ -1,8 +1,11 @@
-// KieseMusic Vocal Push – GUI-Bausteine v4 „Studio Glass“
+// KieseMusic Vocal Mix Designer – GUI-Bausteine v5 „Frost warm“ (B09)
 // Performance: keine Weichzeichner-Schatten in Komponenten, statische Flächen werden gecacht.
 #pragma once
 #include <JuceHeader.h>
 #include "KMLang.h"
+#if KM_HAS_UIFONT
+ #include "BinaryData.h"
+#endif
 
 namespace kmui
 {
@@ -15,8 +18,8 @@ struct Theme
 };
 inline const Theme& darkTheme()
 {
-    static const Theme t { Colour (0xff0b0d12), Colour (0x2aea7321), Colour (0x22c40c0c), Colours::white.withAlpha (0.045f), Colours::white.withAlpha (0.10f),
-                           Colours::white.withAlpha (0.05f), Colour (0xffeef0f4), Colour (0xff8a90a0), Colours::white.withAlpha (0.42f),
+    static const Theme t { Colour (0xff0b0d12), Colour (0x47ea7321), Colour (0x3dc40c0c), Colours::white.withAlpha (0.07f), Colours::white.withAlpha (0.16f),
+                           Colours::white.withAlpha (0.09f), Colour (0xffeef0f4), Colour (0xff8f95a5), Colours::white.withAlpha (0.50f),
                            Colours::white.withAlpha (0.08f), Colours::white.withAlpha (0.04f), Colours::white.withAlpha (0.09f) };
     return t;
 }
@@ -42,7 +45,43 @@ namespace col
     const Colour sDim    { 0xff7c8090 };
 }
 
-inline Font font (float h, bool bold = true) { return Font (FontOptions (h, bold ? Font::bold : Font::plain)); }
+namespace col
+{
+    const Colour label   { 0xffc9cdd6 };   // Beschriftung (Tabs, Knöpfe)
+    const Colour tile    { 0xffc2c6cf };
+    const Colour tileOn  { 0xffffd9b8 };
+    const Colour onText  { 0xff1b0a02 };   // Text auf dem Marken-Verlauf
+}
+
+// Oberflächen-Schrift: Manrope (eingebettet, sieht auf Windows und Mac gleich aus)
+inline Typeface::Ptr uiFace (bool bold)
+{
+   #if KM_HAS_UIFONT
+    static Typeface::Ptr f5 = Typeface::createSystemTypefaceFor (BinaryData::manrope5_ttf, BinaryData::manrope5_ttfSize);
+    static Typeface::Ptr f7 = Typeface::createSystemTypefaceFor (BinaryData::manrope7_ttf, BinaryData::manrope7_ttfSize);
+    return bold ? f7 : f5;
+   #else
+    ignoreUnused (bold); return nullptr;
+   #endif
+}
+// Schriftgröße (AA-Knopf im Header): wirkt nur auf die Schriften, gilt pro Rechner
+inline float& fontScale() { static float s = 1.0f; return s; }
+constexpr float kFontScaleMin = 0.80f, kFontScaleMax = 1.40f;
+
+inline Font font (float h, bool bold = true)
+{
+    h *= fontScale();
+    if (auto f = uiFace (bold)) return Font (FontOptions (f).withHeight (h * 1.08f));
+    return Font (FontOptions (h, bold ? Font::bold : Font::plain));
+}
+
+// Marken-Verlauf Gold -> Orange -> Rot zwischen zwei Punkten
+inline ColourGradient brandGradient (float x1, float y1, float x2, float y2, float alpha = 1.0f)
+{
+    ColourGradient gr (col::gold.withMultipliedAlpha (alpha), x1, y1, col::red.withMultipliedAlpha (alpha), x2, y2, false);
+    gr.addColour (0.55, col::orange.withMultipliedAlpha (alpha));
+    return gr;
+}
 
 inline Colour brand (float t)
 {
@@ -55,10 +94,26 @@ inline void drawBackground (Graphics& g, Rectangle<float> r)
 {
     const auto& t = th();
     g.setColour (t.bg); g.fillRect (r);
-    g.setGradientFill (ColourGradient (t.glowA, r.getWidth() * 0.15f, r.getHeight() * 0.1f, Colours::transparentBlack, r.getWidth() * 0.15f + 520, r.getHeight() * 0.1f, true));
-    g.fillRect (r);
-    g.setGradientFill (ColourGradient (t.glowB, r.getWidth() * 0.85f, r.getHeight() * 0.9f, Colours::transparentBlack, r.getWidth() * 0.85f + 560, r.getHeight() * 0.9f, true));
-    g.fillRect (r);
+    if (! darkFlag())
+    {
+        g.setGradientFill (ColourGradient (t.glowA, r.getWidth() * 0.15f, r.getHeight() * 0.1f, Colours::transparentBlack, r.getWidth() * 0.15f + 520, r.getHeight() * 0.1f, true));
+        g.fillRect (r);
+        g.setGradientFill (ColourGradient (t.glowB, r.getWidth() * 0.85f, r.getHeight() * 0.9f, Colours::transparentBlack, r.getWidth() * 0.85f + 560, r.getHeight() * 0.9f, true));
+        g.fillRect (r);
+        return;
+    }
+    // warmes Licht als Ellipsen: links oben Orange, rechts unten Rot
+    auto ellipseGlow = [&] (Colour c, float fx, float fy)
+    {
+        const float cx = r.getX() + r.getWidth() * fx, cy = r.getY() + r.getHeight() * fy;
+        const float rx = r.getWidth() * 0.55f * 0.72f, ry = r.getHeight() * 0.60f * 0.72f;
+        Graphics::ScopedSaveState ss (g);
+        g.addTransform (AffineTransform::scale (1.0f, ry / rx, cx, cy));
+        g.setGradientFill (ColourGradient (c, cx, cy, c.withAlpha (0.0f), cx + rx, cy, true));
+        g.fillRect (r.getX(), cy - (cy - r.getY()) * rx / ry - 2, r.getWidth(), r.getHeight() * rx / ry + 4);
+    };
+    ellipseGlow (t.glowA, 0.18f, 0.12f);
+    ellipseGlow (t.glowB, 0.82f, 0.92f);
 }
 
 // Glas-Kachel mit großer, blasser Nummer
@@ -70,18 +125,28 @@ inline void drawGlassCard (Graphics& g, Rectangle<float> r, const String& number
         g.setColour (Colours::black.withAlpha (0.05f));
         g.fillRoundedRectangle (r.translated (0, 3), radius);
     }
-    g.setColour (t.card); g.fillRoundedRectangle (r, radius);
-    g.setGradientFill (ColourGradient (Colours::white.withAlpha (darkFlag() ? 0.05f : 0.35f), r.getX(), r.getY(), Colours::transparentWhite, r.getX(), r.getY() + 90, false));
-    g.fillRoundedRectangle (r.withHeight (90), radius);
+    if (darkFlag())
+    {
+        // Milchglas: oben heller, unten zarter
+        radius += 2.0f;
+        g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.10f), r.getX(), r.getY(), Colours::white.withAlpha (0.04f), r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, radius);
+    }
+    else
+    {
+        g.setColour (t.card); g.fillRoundedRectangle (r, radius);
+        g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.35f), r.getX(), r.getY(), Colours::transparentWhite, r.getX(), r.getY() + 90, false));
+        g.fillRoundedRectangle (r.withHeight (90), radius);
+    }
     g.setColour (t.cardBorder); g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
     if (number.isNotEmpty())
     {
-        g.setColour (t.cardNumber); g.setFont (font (44.0f));
+        g.setColour (t.cardNumber); g.setFont (font (44.0f));   // große, blasse Nummer hinter dem Titel
         g.drawText (number, r.getX() + 16, r.getY() + 2, 90, 52, Justification::topLeft);
     }
     if (title.isNotEmpty())
     {
-        g.setColour (t.dim); g.setFont (font (10.5f));
+        g.setColour (darkFlag() ? col::label : t.dim); g.setFont (font (10.5f));
         g.drawText (title, r.getX() + 18, r.getY() + 14, r.getWidth() - 36, 14, Justification::centredLeft);
     }
 }
@@ -100,15 +165,25 @@ inline void drawSectionLabel (Graphics& g, Rectangle<float> r, const String& s)
 {
     g.setColour (th().dim); g.setFont (font (12.0f));
     String spaced; for (auto c : s) { spaced << String::charToString (c) << " "; }
-    g.drawText (spaced.trimEnd(), r, Justification::centred);
+    spaced = spaced.trimEnd();
+    g.drawText (spaced, r, Justification::centred);
+    if (darkFlag())
+    {
+        // feine Linien links und rechts der Überschrift (links Platz für den Ein/Aus-Knopf)
+        const float tw = GlyphArrangement::getStringWidth (font (12.0f), spaced);
+        const float y = r.getCentreY() + 0.5f, x0 = r.getX() + 36.0f, x1 = r.getRight() - 8.0f;
+        g.setColour (Colours::white.withAlpha (0.08f));
+        if (r.getCentreX() - tw * 0.5f - 14.0f > x0) g.fillRect (x0, y, r.getCentreX() - tw * 0.5f - 14.0f - x0, 1.0f);
+        if (x1 > r.getCentreX() + tw * 0.5f + 14.0f) g.fillRect (r.getCentreX() + tw * 0.5f + 14.0f, y, x1 - (r.getCentreX() + tw * 0.5f + 14.0f), 1.0f);
+    }
 }
 
 // Glas-Screen (dunkel in beiden Modi), ohne Schatten = schnell
-inline void drawScreen (Graphics& g, Rectangle<float> r, float radius = 12.0f)
+inline void drawScreen (Graphics& g, Rectangle<float> r, float radius = 10.0f)
 {
-    g.setGradientFill (ColourGradient (col::screen2, r.getX(), r.getY(), col::screen, r.getX(), r.getBottom(), false));
+    g.setGradientFill (ColourGradient (col::screen2.interpolatedWith (col::screen, 0.5f), r.getX(), r.getY(), col::screen, r.getX(), r.getBottom(), false));
     g.fillRoundedRectangle (r, radius);
-    g.setColour (Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+    g.setColour (Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
 }
 
 inline void drawPowerIcon (Graphics& g, Rectangle<float> r, bool on)
@@ -162,7 +237,7 @@ public:
         const float ang = a0 + pos * (a1 - a0);
         const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
         const bool active = s.isMouseOverOrDragging();
-        const float strokeW = R > 60 ? 3.5f : 2.6f;
+        const float strokeW = R > 60 ? 4.0f : 3.0f;
 
         Path track; track.addCentredArc (c.x, c.y, R, R, 0, a0, a1, true);
         g.setColour (t.track); g.strokePath (track, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
@@ -174,20 +249,31 @@ public:
             Path arc; arc.addCentredArc (c.x, c.y, R, R, 0, lo, hi, true);
             const bool xtr = (bool) s.getProperties().getWithDefault ("extreme", false);   // EXTREME (PUSH 100 .. 200 %)
             g.setGradientFill (xtr ? ColourGradient (col::red, c.x - R, c.y + R, Colour (0xffff2d55), c.x + R, c.y - R, false)
-                                   : ColourGradient (col::gold, c.x - R, c.y + R, col::red, c.x + R, c.y - R, false));
+                                   : brandGradient (c.x - R, c.y + R, c.x + R, c.y - R));
             g.strokePath (arc, PathStrokeType (strokeW, PathStrokeType::curved, PathStrokeType::rounded));
         }
 
         // innerer Glaskreis
         const float ir = R * 0.70f;
-        g.setColour (darkFlag() ? Colours::white.withAlpha (active ? 0.07f : 0.035f) : Colours::white.withAlpha (active ? 0.95f : 0.75f));
-        g.fillEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2);
-        g.setColour (t.cardBorder.withMultipliedAlpha (1.6f)); g.drawEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2, 1.0f);
+        if (darkFlag())
+        {
+            // Milchglas-Körper: Licht von links oben
+            const float hx = c.x - ir + ir * 2 * 0.38f, hy = c.y - ir + ir * 2 * 0.28f;
+            g.setGradientFill (ColourGradient (Colours::white.withAlpha (active ? 0.20f : 0.16f), hx, hy, Colours::white.withAlpha (0.03f), hx + ir * 1.56f, hy, true));
+            g.fillEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2);
+            g.setColour (Colours::white.withAlpha (0.24f)); g.drawEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2, 1.0f);
+        }
+        else
+        {
+            g.setColour (Colours::white.withAlpha (active ? 0.95f : 0.75f));
+            g.fillEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2);
+            g.setColour (t.cardBorder.withMultipliedAlpha (1.6f)); g.drawEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2, 1.0f);
+        }
 
         // Punkt mit Glow
         const Point<float> d (c.x + std::sin (ang) * R, c.y - std::cos (ang) * R);
         const float dr = R > 60 ? 6.0f : 4.2f;
-        g.setColour (col::orange.withAlpha (active ? 0.35f : 0.22f)); g.fillEllipse (d.x - dr * 2.1f, d.y - dr * 2.1f, dr * 4.2f, dr * 4.2f);
+        g.setColour (col::orange.withAlpha (active ? 0.45f : 0.35f)); g.fillEllipse (d.x - dr * 2.1f, d.y - dr * 2.1f, dr * 4.2f, dr * 4.2f);
         g.setColour (darkFlag() ? Colours::white : Colour (0xff2a2d36)); g.fillEllipse (d.x - dr, d.y - dr, dr * 2, dr * 2);
 
         // Wert im Knob: dezent, beim Bewegen/Hover hervorgehoben
@@ -244,27 +330,49 @@ public:
         const auto& t = th();
         auto r = b.getLocalBounds().toFloat().reduced (1.0f);
         const bool on = b.getToggleState();
-        if (on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getRight(), r.getBottom(), false)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
-        else    { g.setColour (t.well); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
-        g.setColour (on ? col::gold : (hi ? col::orange : t.wellBorder)); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
-        g.setColour (on ? Colours::black : t.text); g.setFont (font (jmin (11.0f, r.getHeight() * 0.5f)));
+        drawTile (g, r, on, hi, jmin (9.0f, r.getHeight() * 0.5f));
+        g.setColour (tileText (on)); g.setFont (font (jmin (11.0f, r.getHeight() * 0.5f)));
         g.drawText (b.getButtonText(), r, Justification::centred);
     }
 
+    // Kachel-Stil: aus = zartes Glas, an = orange getönt mit orangem Rand
+    static void drawTile (Graphics& g, Rectangle<float> r, bool on, bool hi, float radius)
+    {
+        const auto& t = th();
+        if (! darkFlag())
+        {
+            if (on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getRight(), r.getBottom(), false)); g.fillRoundedRectangle (r, radius); }
+            else    { g.setColour (t.well); g.fillRoundedRectangle (r, radius); }
+            g.setColour (on ? col::gold : (hi ? col::orange : t.wellBorder)); g.drawRoundedRectangle (r, radius, 1.0f);
+            return;
+        }
+        g.setColour (on ? col::orange.withAlpha (0.18f) : Colours::white.withAlpha (hi ? 0.07f : 0.04f)); g.fillRoundedRectangle (r, radius);
+        g.setColour (on ? col::orange : (hi ? col::orange.withAlpha (0.6f) : Colours::white.withAlpha (0.08f))); g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+    }
+    static Colour tileText (bool on) { return darkFlag() ? (on ? col::tileOn : col::tile) : (on ? Colours::black : th().text); }
+
+    // Text-Knöpfe (Seiten-Tabs, LIMITER, SAVE …): an = Marken-Verlauf
     void drawButtonBackground (Graphics& g, Button& b, const Colour&, bool hi, bool down) override
     {
         const auto& t = th();
         auto r = b.getLocalBounds().toFloat().reduced (1.0f);
         const bool on = b.getToggleState();
-        if (down || on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getRight(), r.getBottom(), false)); }
-        else g.setColour (t.well);
-        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-        g.setColour (hi ? col::orange : t.wellBorder); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        const float rad = darkFlag() ? jmin (10.0f, r.getHeight() * 0.5f) : r.getHeight() * 0.5f;
+        if (down || on) g.setGradientFill (darkFlag() ? brandGradient (r.getX(), r.getY(), r.getRight(), r.getY())
+                                                      : ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getRight(), r.getBottom(), false));
+        else g.setColour (darkFlag() ? Colours::white.withAlpha (hi ? 0.07f : 0.04f) : t.well);
+        g.fillRoundedRectangle (r, rad);
+        if (! (darkFlag() && (down || on)))
+        {
+            g.setColour (hi ? col::orange : (darkFlag() ? Colours::white.withAlpha (0.10f) : t.wellBorder));
+            g.drawRoundedRectangle (r.reduced (darkFlag() ? 0.5f : 0.0f), rad, 1.0f);
+        }
     }
     void drawButtonText (Graphics& g, TextButton& b, bool, bool) override
     {
-        g.setColour (b.getToggleState() ? Colours::black : th().text);
-        g.setFont (font (11.0f));
+        g.setColour (b.getToggleState() ? (darkFlag() ? col::onText : Colours::black) : (darkFlag() ? col::label : th().text));
+        const float fixedH = (float) b.getProperties().getWithDefault ("fixedFont", 0.0);    // feste Größe (z. B. die A-Knöpfe im Schriftgrößen-Fenster)
+        g.setFont (fixedH > 0.0f ? font (fixedH / fontScale()) : font (11.0f));
         g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedRight ((int) b.getProperties().getWithDefault ("iconPad", 0)), Justification::centred);
     }
 
@@ -343,8 +451,12 @@ public:
         g.setColour (t.wellBorder); g.drawRoundedRectangle (pill, 8.0f, 1.0f);
         g.setColour (t.text); g.setFont (font (10.0f));
         g.drawText (slider.getTextFromValue (slider.getValue()), pill, Justification::centred);
-        g.setColour (t.text.withAlpha (0.9f)); g.setFont (font (9.5f));
-        g.drawFittedText (name, r.removeFromBottom (26).toNearestInt(), Justification::centred, 2, 0.8f);
+        // Titel: bei großer Schrift so weit verkleinern, dass das längste Wort in die Spalte passt
+        float h = 9.5f, widest = 0.0f;
+        for (auto& w : StringArray::fromTokens (name, " -", "")) widest = jmax (widest, GlyphArrangement::getStringWidth (font (h), w));
+        if (widest > r.getWidth() - 2.0f) h *= (r.getWidth() - 2.0f) / widest;
+        g.setColour (t.text.withAlpha (0.9f)); g.setFont (font (h));
+        g.drawFittedText (name, r.removeFromBottom (26).toNearestInt(), Justification::centred, 2, 0.9f);
     }
     void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (24).withTrimmedBottom (28)); }
     Slider slider;
@@ -546,13 +658,8 @@ public:
         {
             auto r = cell (i).reduced (2.0f);
             const bool on = i == current;
-            if (on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getRight(), r.getBottom(), false)); g.fillRoundedRectangle (r, 8.0f); }
-            else
-            {
-                g.setColour (t.well); g.fillRoundedRectangle (r, 8.0f);
-                g.setColour (i == hover ? col::orange : t.wellBorder); g.drawRoundedRectangle (r, 8.0f, 1.0f);
-            }
-            g.setColour (on ? Colours::black : t.text); g.setFont (font (9.5f));
+            LookAndFeel::drawTile (g, r, on, i == hover, darkFlag() ? 9.0f : 8.0f);
+            g.setColour (LookAndFeel::tileText (on)); g.setFont (font (9.5f));
             g.drawFittedText (names[i], r.toNearestInt().reduced (2, 0), Justification::centred, 1, 0.7f);
         }
     }
@@ -656,9 +763,8 @@ public:
         {
             auto r = Rectangle<float> (i * w, 0, w, (float) getHeight()).reduced (2.0f, 1.0f);
             const bool on = i == current;
-            if (on) { g.setGradientFill (ColourGradient (col::gold, r.getX(), r.getY(), col::orange, r.getRight(), r.getBottom(), false)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
-            else    { g.setColour (t.well); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); g.setColour (t.wellBorder); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f); }
-            g.setColour (on ? Colours::black : t.text); g.setFont (font (10.5f));
+            LookAndFeel::drawTile (g, r, on, false, darkFlag() ? jmin (9.0f, r.getHeight() * 0.5f) : r.getHeight() * 0.5f);
+            g.setColour (LookAndFeel::tileText (on)); g.setFont (font (10.5f));
             g.drawFittedText (names[i], r.toNearestInt(), Justification::centred, 1, 0.62f);
         }
     }

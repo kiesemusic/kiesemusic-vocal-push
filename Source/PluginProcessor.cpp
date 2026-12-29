@@ -1318,6 +1318,14 @@ static void writeSetting (const String& key, const String& value)
 }
 static void rememberHarmonyFolder (const File& dir) { writeSetting ("harmonyFolder", dir.getFullPathName()); }
 
+float KMVocalPushProcessor::savedFontScale()
+{
+    if (auto xml = parseXML (settingsFile()))
+        return jlimit (kmui::kFontScaleMin, kmui::kFontScaleMax, (float) xml->getDoubleAttribute ("fontScale", 1.0));
+    return 1.0f;
+}
+void KMVocalPushProcessor::saveFontScale (float s) { writeSetting ("fontScale", String (s, 2)); }
+
 // Grafikkarte / CPU: gilt pro Rechner (nicht pro Projekt)
 void KMVocalPushProcessor::setHarmonyUseGpu (bool gpu)
 {

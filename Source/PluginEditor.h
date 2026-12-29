@@ -120,6 +120,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void tick (float phase);
+    void lookAndFeelChanged() override;
 
 private:
     void renderStatic (juce::Graphics&);
@@ -365,6 +366,32 @@ public:
     void paintButton (juce::Graphics&, bool hi, bool down) override;
 };
 
+// AA-Knopf: öffnet den Regler für die Schriftgröße
+class FontSizeButton : public juce::Button
+{
+public:
+    FontSizeButton() : juce::Button ("fontsize") {}
+    void paintButton (juce::Graphics&, bool hi, bool down) override;
+    bool open = false;
+};
+
+// Kleines Fenster: A  ——o——  A   100 %   (Doppelklick auf den Regler = normal)
+class FontSizePanel : public juce::Component
+{
+public:
+    explicit FontSizePanel (std::function<void (float, bool)> apply);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+private:
+    void step (int d);
+public:
+    void sync();                                    // Regler auf die aktuelle Schriftgröße stellen
+private:
+    std::function<void (float, bool)> onApply;      // (Faktor, endgültig = speichern)
+    juce::TextButton smaller { "A" }, bigger { "A" };
+    juce::Slider slider;
+};
+
 //==============================================================================
 // Verstecktes Gadget: kleiner roter Punkt im Footer -> Panel mit dem großen roten Knopf
 class BigRedButton : public juce::Button
@@ -498,6 +525,11 @@ private:
         void tick();
         void showPage (int);
         void toggleTheme();
+        void openFontSize();
+        void showFontSize (bool show);
+        void mouseDown (const juce::MouseEvent&) override;
+        bool keyPressed (const juce::KeyPress&) override;
+        void applyFontScale (float s, bool save);
 
         void refreshPresets();
         void presetChosen();
@@ -517,6 +549,8 @@ private:
         kmui::PowerButton chainBypass, creativeBypass, harmonyBypass, hfxBypass;     // Modul-Bypass direkt im Seiten-Button
         FistButton fist;
         ThemeButton themeBtn;
+        FontSizeButton fontBtn;
+        FontSizePanel fontPanel { [this] (float s, bool save) { applyFontScale (s, save); } };
         kmui::HFader output;
         juce::ComboBox presetBox;
         juce::TextButton prev { "<" }, next { ">" }, save { "SAVE" };

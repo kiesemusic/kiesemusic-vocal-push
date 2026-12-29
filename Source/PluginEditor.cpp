@@ -38,7 +38,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.0", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.1", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -842,6 +842,13 @@ void ChainPage::resized()
       revMix.setBounds (c.getX(), y, kw, cardRev.getBottom() - y - 12); revDuck.setBounds (c.getX() + kw, y, kw, cardRev.getBottom() - y - 12); }
 }
 
+// Schriftgröße geändert: fest gesetzte Schriften nachziehen
+void ChainPage::lookAndFeelChanged()
+{
+    for (auto* l : { &dlyHfxNote, &revHfxNote }) l->setFont (font (10.0f));
+    repaint();
+}
+
 void ChainPage::tick (float)
 {
     if (const bool x = param (proc, pid::pushX) > 0.5f; x != pushXShown)
@@ -1417,7 +1424,7 @@ KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel&
       output (p.apvts, pid::output, tr ("OUTPUT", "AUSGANG"))
 {
     logo = kmLogo();
-    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &harmony, &hfxPage, &pageChain, &pageCreative, &pageHarmony, &pageHfx, &chainBypass, &creativeBypass, &harmonyBypass, &hfxBypass, &fist, &themeBtn, &output, &presetBox, &prev, &next, &save })
+    for (auto* c : std::initializer_list<Component*> { &chain, &creative, &harmony, &hfxPage, &pageChain, &pageCreative, &pageHarmony, &pageHfx, &chainBypass, &creativeBypass, &harmonyBypass, &hfxBypass, &fist, &themeBtn, &fontBtn, &output, &presetBox, &prev, &next, &save })
         addAndMakeVisible (c);
     pageChain.getProperties().set ("iconPad", 22); pageCreative.getProperties().set ("iconPad", 22); pageHarmony.getProperties().set ("iconPad", 22); pageHfx.getProperties().set ("iconPad", 22);
     harmonyBypass.setTooltip (tr ("HARMONY on/off (bypass)", "HARMONIE komplett an/aus (Umgehung)"));
@@ -1447,6 +1454,11 @@ KMVocalPushEditor::Content::Content (KMVocalPushProcessor& p, kmui::LookAndFeel&
     pageChain.onClick = [this] { showPage (0); };
     pageCreative.onClick = [this] { showPage (1); };
     themeBtn.onClick = [this] { toggleTheme(); };
+    fontBtn.onClick = [this] { openFontSize(); };
+    addChildComponent (fontPanel);
+    addMouseListener (this, true);                     // Klick irgendwo daneben schließt das Schriftgrößen-Fenster
+    setWantsKeyboardFocus (false);
+    fontBtn.setTooltip (tr ("Text size", "Schriftgröße"));
     themeBtn.setTooltip (tr ("Light / Dark Mode", "Hell / Dunkel"));
     output.setTooltip (tr ("Overall level at the end of the chain (before the limiter). Drag = fine (Shift = extra fine), mouse wheel = 0.1 dB steps, click the number to type a value, double-click = 0 dB",
                            "Gesamtlautstärke am Ende der Kette (vor dem Limiter). Ziehen = fein (mit Shift extra fein), Mausrad = 0,1-dB-Schritte, Klick auf die Zahl = Wert eintippen, Doppelklick = 0 dB"));
@@ -1469,6 +1481,100 @@ void KMVocalPushEditor::Content::showPage (int i)
     pageHarmony.setToggleState (i == 2, dontSendNotification);
     chainBypass.getProperties().set ("onActive", i == 0); creativeBypass.getProperties().set ("onActive", i == 1); harmonyBypass.getProperties().set ("onActive", i == 2); hfxBypass.getProperties().set ("onActive", i == 3);
     chainBypass.repaint(); creativeBypass.repaint(); harmonyBypass.repaint(); hfxBypass.repaint();
+}
+
+void FontSizeButton::paintButton (Graphics& g, bool hi, bool)
+{
+    const auto& t = th();
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (open ? col::orange.withAlpha (0.18f) : t.well); g.fillEllipse (r);
+    g.setColour (open || hi ? col::orange : t.wellBorder); g.drawEllipse (r, 1.0f);
+    // feste Größe: der Knopf selbst wächst nicht mit
+    auto f = [] (float h) { if (auto tf = kmui::uiFace (true)) return Font (FontOptions (tf).withHeight (h)); return Font (FontOptions (h, Font::bold)); };
+    g.setColour (open ? col::orange : (darkFlag() ? col::label : t.text));
+    g.setFont (f (10.0f)); g.drawText ("A", Rectangle<float> (r.getX() + 3, r.getY(), 10, r.getHeight() - 1), Justification::centredRight);
+    g.setFont (f (15.0f)); g.drawText ("A", Rectangle<float> (r.getX() + 13.5f, r.getY(), 12, r.getHeight() - 1), Justification::centredLeft);
+}
+
+FontSizePanel::FontSizePanel (std::function<void (float, bool)> apply) : onApply (std::move (apply))
+{
+    smaller.setTooltip (tr ("5 % smaller", "5 % kleiner")); bigger.setTooltip (tr ("5 % bigger", "5 % größer"));
+    smaller.onClick = [this] { step (-5); }; bigger.onClick = [this] { step (5); };
+    smaller.getProperties().set ("fixedFont", 10.0); bigger.getProperties().set ("fixedFont", 15.0);
+    slider.setSliderStyle (Slider::LinearHorizontal);
+    slider.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+    slider.setRange (kmui::kFontScaleMin * 100.0, kmui::kFontScaleMax * 100.0, 5.0);
+    slider.setValue (std::round (kmui::fontScale() * 20.0f) * 5.0, dontSendNotification);
+    slider.setDoubleClickReturnValue (true, 100.0);
+    slider.setTooltip (tr ("Text size of the whole plugin. Double-click: normal (100 %)", "Schriftgröße im ganzen Plugin. Doppelklick: normal (100 %)"));
+    slider.onValueChange = [this] { onApply ((float) slider.getValue() / 100.0f, ! slider.isMouseButtonDown()); repaint(); };
+    slider.onDragEnd = [this] { onApply ((float) slider.getValue() / 100.0f, true); };
+    for (auto* c : std::initializer_list<Component*> { &smaller, &bigger, &slider }) addAndMakeVisible (c);
+    setSize (300, 66);
+}
+void FontSizePanel::sync() { slider.setValue (std::round (kmui::fontScale() * 20.0f) * 5.0, dontSendNotification); repaint(); }
+void FontSizePanel::step (int d) { slider.setValue (jlimit (slider.getMinimum(), slider.getMaximum(), slider.getValue() + d), sendNotificationSync); }
+void FontSizePanel::paint (Graphics& g)
+{
+    // eigene, deckende Glas-Fläche (liegt über der Seite)
+    {
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (darkFlag() ? Colour (0xff181b22) : Colour (0xfff7f8fb)); g.fillRoundedRectangle (r, 14.0f);
+        g.setColour (darkFlag() ? Colours::white.withAlpha (0.16f) : Colours::black.withAlpha (0.10f)); g.drawRoundedRectangle (r, 14.0f, 1.0f);
+    }
+    // Überschrift und Prozent in fester Größe, damit das Fenster nicht mitwächst
+    auto f = [] (float h, bool b) { if (auto tf = kmui::uiFace (b)) return Font (FontOptions (tf).withHeight (h)); return Font (FontOptions (h, b ? Font::bold : Font::plain)); };
+    g.setColour (th().dim); g.setFont (f (11.0f, true));
+    g.drawText (tr ("TEXT SIZE", "SCHRIFTGRÖSSE"), 14, 6, getWidth() - 28, 16, Justification::centredLeft);
+    g.setColour (th().text); g.setFont (f (13.0f, true));
+    g.drawText (String (roundToInt (slider.getValue())) + " %", getWidth() - 62, 28, 50, 28, Justification::centredRight);
+}
+void FontSizePanel::resized()
+{
+    smaller.setBounds (12, 30, 26, 24);
+    bigger.setBounds (getWidth() - 100, 30, 30, 24);
+    slider.setBounds (44, 28, getWidth() - 150, 28);
+}
+
+void KMVocalPushEditor::Content::applyFontScale (float s, bool save)
+{
+    s = jlimit (kmui::kFontScaleMin, kmui::kFontScaleMax, s);
+    if (std::abs (s - kmui::fontScale()) > 1.0e-4f)
+    {
+        kmui::fontScale() = s;
+        ++themeVersion();                                   // gecachte Seiten neu zeichnen
+        if (auto* top = getParentComponent()) top->sendLookAndFeelChange();
+        repaint();
+    }
+    if (save) KMVocalPushProcessor::saveFontScale (s);
+}
+
+// AA-Knopf: Fenster unter dem Knopf auf/zu (zu auch per Klick daneben oder Esc)
+void KMVocalPushEditor::Content::openFontSize()
+{
+    showFontSize (! fontPanel.isVisible());
+}
+void KMVocalPushEditor::Content::showFontSize (bool show)
+{
+    if (show)
+    {
+        fontPanel.sync();
+        fontPanel.setTopRightPosition (fontBtn.getRight() + 6, fontBtn.getBottom() + 8);
+        fontPanel.toFront (false);
+    }
+    fontPanel.setVisible (show);
+    fontBtn.open = show; fontBtn.repaint();
+}
+void KMVocalPushEditor::Content::mouseDown (const MouseEvent& e)
+{
+    if (! fontPanel.isVisible()) return;
+    auto* c = e.eventComponent;
+    if (c != &fontBtn && c != &fontPanel && ! fontPanel.isParentOf (c)) showFontSize (false);
+}
+bool KMVocalPushEditor::Content::keyPressed (const KeyPress& k)
+{
+    if (k == KeyPress::escapeKey && fontPanel.isVisible()) { showFontSize (false); return true; }
+    return false;
 }
 
 void KMVocalPushEditor::Content::toggleTheme()
@@ -1504,12 +1610,13 @@ void KMVocalPushEditor::Content::resized()
         fistRight = x + 30;
     }
     themeBtn.setBounds (getWidth() - 46, 16, 28, 28);
+    fontBtn.setBounds (themeBtn.getX() - 36, 16, 28, 28);
     int x = fistRight + 14;
     pageChain.setBounds (x, 16, 128, 28); x += 132;
     pageCreative.setBounds (x, 16, 112, 28); x += 116;
     pageHarmony.setBounds (x, 16, 112, 28); x += 116;
     pageHfx.setBounds (x, 16, 130, 28); x += 140;
-    output.setBounds (themeBtn.getX() - 12 - 180, 16, 180, 28);
+    output.setBounds (fontBtn.getX() - 10 - 180, 16, 180, 28);
     auto bar = Rectangle<int> (x, 16, output.getX() - 12 - x, 28);
     prev.setBounds (bar.removeFromLeft (26));
     save.setBounds (bar.removeFromRight (46)); bar.removeFromRight (4);
@@ -1623,6 +1730,7 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
       content (std::make_unique<Content> (p, lnf))
 {
     darkFlag() = p.isDarkMode();
+    kmui::fontScale() = KMVocalPushProcessor::savedFontScale();
     ++themeVersion();
     lnf.applyTheme();
     setLookAndFeel (&lnf);
@@ -1634,6 +1742,44 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / H);
     setSize (W * 85 / 100, H * 85 / 100);
     startTimerHz (30);
+   #if KM_SHOT_BUILD
+    // Nur im Bildschirmfoto-Werkzeug (nie im Plugin): alle vier Seiten als PNG speichern und beenden
+    kmbrand::introShown() = true;
+    if (const char* outDir = std::getenv ("KM_SHOT"))
+    {
+        auto sp = Component::SafePointer<KMVocalPushEditor> (this);
+        const String dir (outDir);
+        Timer::callAfterDelay (2500, [sp, dir]
+        {
+            if (sp == nullptr) return;
+            sp->setSize (W, H);
+            // Bühne für das Foto: vier Stimmen einschalten und verteilen
+            const int slots[4] = { 0, 1, 8, 9 }; const float pans[4] = { -62.0f, -22.0f, 26.0f, 64.0f }, lvls[4] = { 70.0f, 95.0f, 85.0f, 60.0f };
+            for (int k = 0; k < 4; ++k)
+            {
+                auto set = [&] (const String& id, float v) { if (auto* p = sp->content->proc.apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+                set (pid::hOn (slots[k]), 1.0f); set (pid::hPan (slots[k]), pans[k]); set (pid::hLvl (slots[k]), lvls[k]);
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                sp->content->showPage (i);
+                for (int k = 0; k < 20; ++k) sp->content->tick();
+                auto img = sp->createComponentSnapshot (sp->getLocalBounds(), true, 1.0f);
+                File (dir).getChildFile ("seite" + String (i + 1) + ".png").deleteFile();
+                FileOutputStream os (File (dir).getChildFile ("seite" + String (i + 1) + ".png"));
+                PNGImageFormat().writeImageToStream (img, os);
+            }
+            {   // zusätzlich: Seite 1 mit offenem Schriftgrößen-Fenster
+                sp->content->showPage (0); sp->content->showFontSize (true);
+                auto img = sp->createComponentSnapshot (sp->getLocalBounds(), true, 1.0f);
+                File (dir).getChildFile ("panel.png").deleteFile();
+                FileOutputStream os (File (dir).getChildFile ("panel.png"));
+                PNGImageFormat().writeImageToStream (img, os);
+            }
+            JUCEApplicationBase::quit();
+        });
+    }
+   #endif
     if (! kmbrand::introShown())
     {   // Start-Animation wie im Session Director: Name baut sich auf und fliegt ins Logo oben links
         auto sp = Component::SafePointer<KMVocalPushEditor> (this);
@@ -2909,6 +3055,8 @@ void HarmonicFxPage::resized()
 void HarmonicFxPage::renderStatic (Graphics& g)
 {
     const auto& t = th();
+    drawBackground (g, getLocalBounds().toFloat());          // fehlte: Seite war ohne Hintergrund, Logo und Fußzeile
+    drawHeader (g, kmLogo(), getWidth(), getHeight());
     drawGlassCard (g, chordCard.toFloat(), "", tr ("CHORDS", "AKKORDE"));
     drawGlassCard (g, dlyCard.toFloat(), "01", tr ("HARMONIC DELAY", "HARMONIE-ECHO"));
     drawGlassCard (g, revCard.toFloat(), "02", tr ("CHORD REVERB", "AKKORD-HALL"));
