@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "KMBrand.h"
 #if KM_HAS_LOGO
  #include "BinaryData.h"
 #endif
@@ -28,22 +29,16 @@ static const Image& kmLogo()
 
 //==============================================================================
 // Header (Logo, Titel, Footer) – auf beiden Seiten gleich, Teil des gecachten Seiten-Hintergrunds
+static kmbrand::Logo headerLogo() { return kmbrand::logoLayout (18.0f, 9.0f, 1.3f); }   // Schrift-Logo oben links (wie Session Director)
+
 static void drawHeader (Graphics& g, const Image& logo, int width, int height)
 {
+    ignoreUnused (logo);
     const auto& t = th();
-    if (logo.isValid()) g.drawImage (logo, Rectangle<float> (18, 6, 104, 52), RectanglePlacement::xLeft | RectanglePlacement::yMid);
-    GlyphArrangement ga; ga.addLineOfText (font (24.0f), "VOCAL PUSH", 0, 0);
-    Path title; ga.createPath (title);
-    auto tb = title.getBounds();
-    title.applyTransform (AffineTransform::translation (136 - tb.getX(), 28 - tb.getCentreY()));
-    tb = title.getBounds();
-    g.setGradientFill (ColourGradient (col::gold, tb.getX(), 0, col::red, tb.getRight(), 0, false));
-    g.fillPath (title);
-    g.setColour (t.dim); g.setFont (font (9.0f));
-    g.drawText (String::fromUTF8 ("\xe2\x98\x86 MAXIMUM QUALITY \xe2\x98\x86"), Rectangle<float> (tb.getX(), tb.getBottom() + 4, tb.getWidth(), 11), Justification::centred);
+    if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Push v20.13", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.0", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -1388,7 +1383,7 @@ void SecretOverlay::paint (Graphics& g)
     if (! gadget)
     {
         g.setColour (Colours::white); g.setFont (font (22.0f));
-        g.drawText ("KieseMusic Vocal Push", card.withHeight (56).translated (0, 22), Justification::centred);
+        g.drawText ("KieseMusic Vocal Mix Designer", card.withHeight (56).translated (0, 22), Justification::centred);
         g.setColour (Colours::white.withAlpha (0.85f)); g.setFont (font (18.0f, false));
         g.drawText (tr ("Are you sure you want this?", "Bist du dir sicher, dass du das willst?"), card.withHeight (40).translated (0, 84), Justification::centred);
     }
@@ -1500,12 +1495,11 @@ void KMVocalPushEditor::Content::resized()
     hfxPage.setBounds (getLocalBounds());
     langDe.setBounds (getWidth() - 140, getHeight() - 22, 30, 18);
     langEn.setBounds (langDe.getX() - 32, getHeight() - 22, 30, 18);
-    // Header (von links): VOCAL PUSH · Faust · 4 Reiter · Presets (kompakt) · OUTPUT · Theme
+    // Header (von links): Logo VOCAL MIX DESIGNER · Faust · 4 Reiter · Presets (kompakt) · OUTPUT · Theme
     int fistRight;
-    {   // Faust direkt rechts neben dem Schriftzug VOCAL PUSH
-        GlyphArrangement ga; ga.addLineOfText (font (24.0f), "VOCAL PUSH", 0, 0);
-        Path tp; ga.createPath (tp);
-        const int x = 136 + (int) std::ceil (tp.getBounds().getWidth()) + 8;
+    {   // Faust direkt rechts neben dem Schrift-Logo
+        const auto L = headerLogo();
+        const int x = (int) std::ceil (L.x + L.title.width) + 12;
         fist.setBounds (x, 13, 30, 30);
         fistRight = x + 30;
     }
@@ -1603,7 +1597,7 @@ void KMVocalPushEditor::Content::importPresets()
                                   presetBox.setText (first.getFileNameWithoutExtension(), dontSendNotification);
                               else if (! fc.getResults().isEmpty() && first == File())
                                   AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, tr ("Import", "Importieren"),
-                                                                    tr ("The selected file is not a KieseMusic Vocal Push preset.", "Die gewählte Datei ist keine KieseMusic Vocal Push Vorlage."));
+                                                                    tr ("The selected file is not a Vocal Mix Designer preset.", "Die gewählte Datei ist keine Vocal-Mix-Designer-Vorlage."));
                           });
 }
 
@@ -1640,13 +1634,31 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / H);
     setSize (W * 85 / 100, H * 85 / 100);
     startTimerHz (30);
+    if (! kmbrand::introShown())
+    {   // Start-Animation wie im Session Director: Name baut sich auf und fliegt ins Logo oben links
+        auto sp = Component::SafePointer<KMVocalPushEditor> (this);
+        intro = std::make_unique<kmbrand::Intro> (
+            [sp] { const float s = sp != nullptr ? (float) sp->getWidth() / W : 1.0f; return kmbrand::logoLayout (18.0f * s, 9.0f * s, 1.3f * s); },
+            [sp]
+            {
+                if (sp == nullptr) return;
+                sp->intro.reset();
+                ++themeVersion();                 // Kopfzeilen neu zeichnen – jetzt mit Logo
+                if (sp->content) sp->content->repaint();
+            });
+        ++themeVersion();
+        addAndMakeVisible (*intro);
+        intro->setBounds (getLocalBounds());
+        intro->toFront (true);
+    }
 }
 
-KMVocalPushEditor::~KMVocalPushEditor() { stopTimer(); setLookAndFeel (nullptr); }
+KMVocalPushEditor::~KMVocalPushEditor() { stopTimer(); intro.reset(); kmbrand::introActive() = false; setLookAndFeel (nullptr); }
 
 void KMVocalPushEditor::resized()
 {
     content->setTransform (AffineTransform::scale ((float) getWidth() / W, (float) getHeight() / H));
+    if (intro) { intro->setBounds (getLocalBounds()); intro->toFront (false); }
 }
 
 void KMVocalPushEditor::timerCallback() { if (content) content->tick(); }
@@ -2434,7 +2446,7 @@ void HarmonyPage::showChordHelp()
         "Let the harmonies follow the chords of your song automatically.\n\n"
         "1.  Put \"Chord Detector\" on a track that plays the chords (piano, guitar, pad – or a simple chord guide track without drums). In Reaper insert it as an ARA effect.\n\n"
         "2.  Wait until it shows \"Ready\" and the chord timeline. If a chord is wrong, click it and pick the right one.\n\n"
-        "3.  On your lead vocal, load KieseMusic Vocal Push via ARA, switch HARMONY on and choose CHORD DETECTOR.\n\n"
+        "3.  On your lead vocal, load Vocal Mix Designer via ARA, switch HARMONY on and choose CHORD DETECTOR.\n\n"
         "4.  Turn on voices and pick an interval for each (3rd / 5th above or below). Every chord change is followed automatically – the harmonies are rendered in the background.\n\n"
         "Tip: Without ARA you can send the chord track to the plugin's sidechain input instead (needs much more CPU).");
     AlertWindow::showAsync (MessageBoxOptions().withIconType (MessageBoxIconType::InfoIcon).withTitle ("CHORD DETECTOR  -  Quick Guide")

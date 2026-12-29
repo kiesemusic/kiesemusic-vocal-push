@@ -33,7 +33,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Adresse auflösen
         run: |
-          M=$(find sym -name "*.map" | grep -i "vocal push" | grep -vi chord | head -1)
+          M=$(find sym -name "*.map" | grep -i -E "vocal push|vocal mix designer" | grep -vi chord | head -1)
           echo "Map: $M"
           python3 - "$M" "${{ github.event.inputs.offset }}" <<'PY'
           import sys,re

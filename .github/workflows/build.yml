@@ -1,4 +1,4 @@
-# Baut KieseMusic Vocal Push automatisch für Windows und macOS.
+# Baut KieseMusic Vocal Mix Designer automatisch für Windows und macOS.
 # Ergebnis: unter "Actions" -> letzter Lauf -> "Artifacts" als ZIP herunterladen.
 name: Build Plugin
 
@@ -63,27 +63,27 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          cp -r "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
+          cp -r "build/KMVocalPush_artefacts/Release/VST3/Vocal Mix Designer.vst3" out/
           cp -r "build/KMChordDetector_artefacts/Release/VST3/Chord Detector.vst3" out/
           # keine Standalone-.exe im Download (Chrome stuft unsignierte .exe-Dateien als "schädlich" ein)
           # ONNX Runtime für die Harmony Engine neben das Plugin legen (eigener Name, damit keine fremde Version greift)
-          D="out/KieseMusic Vocal Push.vst3/Contents/x86_64-win"
+          D="out/Vocal Mix Designer.vst3/Contents/x86_64-win"
           # nur noch Prozessor-Version (Grafikkarte entfernt); gleicher Name ersetzt beim Drüberkopieren die alte Datei
           cp build/ort/onnxruntime-pkg/lib/onnxruntime.dll "$D/kmonnxruntime.dll"
           ls -la "$D"
           echo "--- ARA-Check ---"
-          grep -a -c "arafactory" "$D/KieseMusic Vocal Push.vst3" || echo "KEIN ARA im Binary!"
-          cat "out/KieseMusic Vocal Push.vst3/Contents/Resources/moduleinfo.json" || echo "keine moduleinfo.json"
+          grep -a -c "arafactory" "$D/Vocal Mix Designer.vst3" || echo "KEIN ARA im Binary!"
+          cat "out/Vocal Mix Designer.vst3/Contents/Resources/moduleinfo.json" || echo "keine moduleinfo.json"
 
       - name: Collect + Ad-hoc-Signatur (macOS)
         if: runner.os == 'macOS'
         run: |
           mkdir -p out
-          cp -R "build/KMVocalPush_artefacts/Release/VST3/KieseMusic Vocal Push.vst3" out/
-          cp -R "build/KMVocalPush_artefacts/Release/AU/KieseMusic Vocal Push.component" out/
-          cp -R "build/KMVocalPush_artefacts/Release/Standalone/KieseMusic Vocal Push.app" out/ || true
+          cp -R "build/KMVocalPush_artefacts/Release/VST3/Vocal Mix Designer.vst3" out/
+          cp -R "build/KMVocalPush_artefacts/Release/AU/Vocal Mix Designer.component" out/
+          cp -R "build/KMVocalPush_artefacts/Release/Standalone/Vocal Mix Designer.app" out/ || true
           ORT=$(ls build/ort/*/lib/libonnxruntime.*.dylib | head -1)
-          for b in "out/KieseMusic Vocal Push.vst3" "out/KieseMusic Vocal Push.component" "out/KieseMusic Vocal Push.app"; do
+          for b in "out/Vocal Mix Designer.vst3" "out/Vocal Mix Designer.component" "out/Vocal Mix Designer.app"; do
             [ -d "$b" ] || continue
             mkdir -p "$b/Contents/Frameworks"
             cp "$ORT" "$b/Contents/Frameworks/libkmonnxruntime.dylib"
@@ -93,7 +93,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KieseMusic-Vocal-Push-${{ matrix.name }}
+          name: Vocal-Mix-Designer-${{ matrix.name }}
           path: out
 
       - name: Symbole sammeln (nur zur Fehlersuche, nicht zum Installieren)
@@ -103,7 +103,7 @@ jobs:
           mkdir -p sym
           find build -name "*.map" -path "*VST3*" -exec cp {} sym/ \;
           find build -name "*.pdb" -path "*VST3*" -exec cp {} sym/ \; || true
-          python - "out/KieseMusic Vocal Push.vst3/Contents/x86_64-win/KieseMusic Vocal Push.vst3" <<'PY'
+          python - "out/Vocal Mix Designer.vst3/Contents/x86_64-win/Vocal Mix Designer.vst3" <<'PY'
           import struct,sys
           d=open(sys.argv[1],'rb').read(); pe=struct.unpack_from('<I',d,0x3c)[0]
           print('PE timestamp: 0x%08x'%struct.unpack_from('<I',d,pe+8)[0])

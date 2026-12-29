@@ -489,6 +489,7 @@ public:
     static constexpr int W = 1400, H = 760;
 
 private:
+    std::unique_ptr<juce::Component> intro;   // Start-Animation (nur beim ersten Öffnen nach DAW-Start)
     struct Content : public juce::Component
     {
         Content (KMVocalPushProcessor&, kmui::LookAndFeel&);

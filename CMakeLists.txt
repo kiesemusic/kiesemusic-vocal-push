@@ -39,7 +39,7 @@ juce_add_plugin(KMVocalPush
     COMPANY_NAME                "KieseMusic"
     COMPANY_WEBSITE             "https://www.kiesemusic.de"
     BUNDLE_ID                   "de.kiesemusic.vocalpush"
-    PRODUCT_NAME                "KieseMusic Vocal Push"
+    PRODUCT_NAME                "Vocal Mix Designer"
     PLUGIN_MANUFACTURER_CODE    Kmus
     PLUGIN_CODE                 Kvp1
     FORMATS                     ${KM_FORMATS}
@@ -103,6 +103,10 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/burps.bin")
     list(APPEND KM_ASSETS Assets/burps.bin)
     target_compile_definitions(KMVocalPush PRIVATE KM_HAS_BURPS=1)
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/marke6.ttf" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/marke7.ttf")
+    list(APPEND KM_ASSETS Assets/marke6.ttf Assets/marke7.ttf)
+    target_compile_definitions(KMVocalPush PRIVATE KM_HAS_BRANDFONT=1)
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/preview.bin")
     list(APPEND KM_ASSETS Assets/preview.bin)

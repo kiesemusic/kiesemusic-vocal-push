@@ -1,4 +1,4 @@
-// Chord Detector – kleines Begleit-Plugin für "KieseMusic Vocal Push"
+// Chord Detector – kleines Begleit-Plugin für "Vocal Mix Designer" (früher Vocal Push)
 // Kommt per ARA auf die Akkord-Spur, erkennt dort im Hintergrund die Akkorde und gibt sie an das
 // große Plugin weiter (BEAT-Modus über ARA). Der Ton der Akkord-Spur bleibt unverändert.
 #include <JuceHeader.h>
@@ -231,7 +231,7 @@ public:
                                                               : kmlang::tr ("Showing the previous result until the new analysis is finished.", "Bis die neue Analyse fertig ist, wird das bisherige Ergebnis gezeigt."); sc = cDim; }
         else { status = kmlang::tr ("Ready ✓  ", "Bereit ✓  ") + juce::String ((int) tl.segs.size()) + kmlang::tr (" sections", " Abschnitte")
                         + (tl.trackName.isNotEmpty() ? kmlang::tr ("  ·  track: ", "  ·  Spur: ") + tl.trackName : juce::String())
-                        + kmlang::tr ("  ·  sent to Vocal Push (BEAT mode)", "  ·  wird an Vocal Push weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
+                        + kmlang::tr ("  ·  sent to Vocal Mix Designer (BEAT mode)", "  ·  wird an Vocal Mix Designer weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
         g.setColour (sc); g.setFont (juce::FontOptions (11.5f));
         g.drawFittedText (status, r.removeFromTop (30), juce::Justification::centredLeft, 2);
 

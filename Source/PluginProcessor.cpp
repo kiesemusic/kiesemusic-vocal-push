@@ -892,7 +892,10 @@ void KMVocalPushProcessor::setCurrentProgram (int index)
 //==============================================================================
 File KMVocalPushProcessor::userPresetFolder()
 {
-    auto dir = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("KieseMusic").getChildFile ("Vocal Push Presets");
+    auto base = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("KieseMusic");
+    auto dir = base.getChildFile ("Vocal Mix Designer Presets");
+    auto old = base.getChildFile ("Vocal Push Presets");          // alter Name: Vorlagen einmalig mitnehmen
+    if (! dir.isDirectory() && old.isDirectory()) old.moveFileTo (dir);
     dir.createDirectory();
     return dir;
 }
