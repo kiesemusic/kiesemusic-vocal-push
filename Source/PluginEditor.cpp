@@ -1034,7 +1034,8 @@ void ChainPage::openEq()
     auto* host = getParentComponent();               // über alle Seiten legen (inkl. Kopfzeile)
     if (host == nullptr || eqWindow != nullptr) return;
     auto w = std::make_unique<kmeq::EqWindow> (proc);
-    w->onClose = [this] { MessageManager::callAsync ([sp = Component::SafePointer<ChainPage> (this)] { if (sp != nullptr) sp->eqWindow.reset(); }); };
+    Component::SafePointer<ChainPage> self (this);
+    w->onClose = [self] { MessageManager::callAsync ([self] { if (auto* cp = self.getComponent()) cp->eqWindow.reset(); }); };
     w->setBounds (host->getLocalBounds());
     host->addAndMakeVisible (*w);
     w->grabKeyboardFocus();
