@@ -143,6 +143,26 @@ target_link_libraries(KMVocalPush
 
 # ---------------------------------------------------------------------------
 # Chord Detector: kleines ARA-Begleit-Plugin für die Akkord-Spur (BEAT-Modus über ARA)
+# Songtext: whisper.cpp (MIT), fest eingebunden, nur Prozessor, ohne Zusatz-DLLs
+set(KM_WHISPER "" CACHE PATH "lokale whisper.cpp-Quellen (leer = von GitHub laden)")
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+foreach(o GGML_NATIVE GGML_OPENMP GGML_BLAS GGML_LLAMAFILE GGML_CCACHE GGML_METAL WHISPER_BUILD_TESTS WHISPER_BUILD_EXAMPLES WHISPER_BUILD_SERVER WHISPER_ALL_WARNINGS)
+    set(${o} OFF CACHE BOOL "" FORCE)
+endforeach()
+foreach(o GGML_AVX GGML_AVX2 GGML_FMA GGML_F16C GGML_BMI2 GGML_SSE42)
+    set(${o} ON CACHE BOOL "" FORCE)
+endforeach()
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+include(cmake/WhisperAbbruch.cmake)
+if(KM_WHISPER)
+    km_patch_whisper(${KM_WHISPER})
+    add_subdirectory(${KM_WHISPER} ${CMAKE_BINARY_DIR}/whisper EXCLUDE_FROM_ALL)
+else()
+    FetchContent_Declare(whisper GIT_REPOSITORY https://github.com/ggml-org/whisper.cpp.git GIT_TAG v1.7.6 GIT_SHALLOW ON)
+    FetchContent_MakeAvailable(whisper)
+    km_patch_whisper(${whisper_SOURCE_DIR})
+endif()
+
 juce_add_plugin(KMChordDetector
     COMPANY_NAME                "KieseMusic"
     COMPANY_WEBSITE             "https://www.kiesemusic.de"
@@ -160,7 +180,8 @@ juce_add_plugin(KMChordDetector
 juce_generate_juce_header(KMChordDetector)
 target_sources(KMChordDetector PRIVATE
     Source/ChordDetector/CDPlugin.cpp
-    Source/ChordDetector/CDAra.cpp)
+    Source/ChordDetector/CDAra.cpp
+    Source/ChordDetector/CDText.cpp)
 target_compile_definitions(KMChordDetector PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
@@ -176,8 +197,25 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/logo.png")
 endif()
 target_link_libraries(KMChordDetector
     PRIVATE
+        whisper
+        juce::juce_cryptography
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Prüfung des Chord Detectors ohne DAW (nur mit -DKM_TESTS=ON)
+option(KM_TESTS "Tests bauen" OFF)
+if(KM_TESTS)
+    juce_add_console_app(detector_ara_test)
+    juce_generate_juce_header(detector_ara_test)
+    get_target_property(KM_JUCE_CORE juce::juce_core INTERFACE_JUCE_MODULE_PATH)
+    target_sources(detector_ara_test PRIVATE tests/detector_ara_test.cpp "${KM_JUCE_CORE}/../extras/AudioPluginHost/Source/Plugins/ARAPlugin.cpp")
+    target_include_directories(detector_ara_test PRIVATE "${KM_JUCE_CORE}/../extras/AudioPluginHost/Source/Plugins")
+    target_compile_definitions(detector_ara_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_ARA=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    if(MSVC)
+        target_compile_options(detector_ara_test PRIVATE /utf-8)
+    endif()
+    target_link_libraries(detector_ara_test PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+endif()

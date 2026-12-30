@@ -6,6 +6,7 @@
 #include "../dsp/KMChords.h"
 #include "../dsp/KMChordsFull.h"
 #include "../dsp/KMSongParts.h"
+#include "CDText.h"
 
 #if JucePlugin_Enable_ARA
 namespace kmcd
@@ -26,6 +27,14 @@ namespace kmcd
         std::atomic<int> state { 0 };                   // 0 wartet, 1 liest, 2 analysiert, 3 fertig, 4 Fehler
         std::atomic<float> progress { 0 };
         std::atomic<bool> dead { false };
+        // Songtext (eigener Thread, unabhängig von den Akkorden)
+        enum Text { tWait = 0, tListen, tDone };
+        std::atomic<int> textState { tWait };
+        std::atomic<float> textProgress { 0 };
+        juce::CriticalSection textLock;
+        std::vector<LyricWord> words;                   // Quellzeit, unter textLock
+        juce::String language, textFor;                 // erkannte Sprache; womit gerechnet wurde (Sprache + Modell), unter textLock
+        juce::uint64 fingerprint = 0;                   // nur Text-Thread
     };
 
     class AudioSource : public juce::ARAAudioSource
@@ -81,6 +90,14 @@ namespace kmcd
         std::atomic<int> detectedFull { 0 }, detectedTotal { 0 };   // AUTO: wie viele Aufnahmen als kompletter Song erkannt
         std::atomic<bool> anyGrid { false };
 
+        // Songtext: 0 = aus, 1 = Sprache automatisch, 2 = Deutsch, 3 = Englisch
+        void setTextMode (int m) { textMode = juce::jlimit (0, 3, m); { const juce::ScopedLock sl (textErrLock); textErr.clear(); } dirty = true; textThread.notify(); notify(); }
+        int getTextMode() const { return textMode.load(); }
+        void loadModel() { { const juce::ScopedLock sl (textErrLock); textErr.clear(); } wantModel = true; textThread.notify(); }
+        enum TextPhase { textOff = 0, textIdle, textNoModel, textDownload, textListening, textReady, textError };
+        struct TextInfo { int phase = textOff; float progress = 0; juce::String error; int words = 0; juce::String language; };
+        TextInfo textInfo();
+
     protected:
         void willBeginEditing (juce::ARADocument*) override { modelLock.enterWrite(); }
         void didEndEditing (juce::ARADocument*) override    { modelLock.exitWrite(); dirty = true; captureGrid(); notify(); }
@@ -93,6 +110,14 @@ namespace kmcd
         bool doStoreObjectsToStream (juce::ARAOutputStream&, const juce::ARAStoreObjectsFilter*) noexcept override;
 
     private:
+        struct TextThread : juce::Thread { explicit TextThread (Document& d) : juce::Thread ("KM CD Songtext"), doc (d) {} void run() override { doc.runText(); } Document& doc; } textThread { *this };
+        void runText();
+        std::vector<std::shared_ptr<SourceData>> textTodo (const juce::String& want);
+        std::atomic<int> textMode { 1 };
+        std::atomic<bool> wantModel { false }, downloading { false };
+        std::atomic<float> downloadProgress { 0 };
+        juce::CriticalSection textErrLock; juce::String textErr; TextInfo lastInfo;        // beides unter textErrLock
+        uint64_t lastText = 0; double nextCheck = 0, nextShow = 0; juce::CriticalSection rebuildLock;
         void run() override;
         void startLoading (AudioSource* src);
         bool doOneLoad();

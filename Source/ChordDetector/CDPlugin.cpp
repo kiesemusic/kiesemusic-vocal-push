@@ -10,7 +10,7 @@
 
 namespace
 {
-    const juce::Colour cBg (0xff15161a), cPanel (0xff1d1f25), cText (0xffe9e6df), cDim (0xff8b8f99), cGold (0xffe0b45a), cOrange (0xffe08a3c);
+    const juce::Colour cBg (0xff15161a), cPanel (0xff1d1f25), cText (0xffe9e6df), cDim (0xff8b8f99), cGold (0xffe0b45a), cOrange (0xffe08a3c), cMint (0xff7fd1c4);
 }
 
 class CDProcessor : public juce::AudioProcessor
@@ -96,7 +96,7 @@ public:
         return nullptr;
     }
    #else
-    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} void setMode (int) {} int getMode() const { return 0; } std::atomic<int> detectedFull { 0 }, detectedTotal { 0 }; std::atomic<bool> anyGrid { false }; bool liveProgress (float&, int&, int&, int&) { return false; } };
+    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} void setMode (int) {} int getMode() const { return 0; } std::atomic<int> detectedFull { 0 }, detectedTotal { 0 }; std::atomic<bool> anyGrid { false }; bool liveProgress (float&, int&, int&, int&) { return false; } struct TI { int phase = 0; float progress = 0; juce::String error; int words = 0; juce::String language; }; TI textInfo() { return {}; } void setTextMode (int) {} int getTextMode() const { return 0; } void loadModel() {} };
     NoDoc* document() const { return nullptr; }
    #endif
     kmchord::Timeline timeline()
@@ -148,10 +148,31 @@ public:
                                            "Erkennt selbst, ob ein einzelnes Instrument oder ein kompletter Song (mit Drums, Gesang) auf der Spur liegt."));
         modeBtn[1].setTooltip (kmlang::tr ("For clean chord tracks (piano, guitar, pad) – the original detection.", "Für saubere Akkord-Spuren (Piano, Gitarre, Pad) – die bisherige Erkennung."));
         modeBtn[2].setTooltip (kmlang::tr ("For complete songs or instrumentals with drums, bass and vocals.", "Für komplette Songs oder Instrumentals mit Drums, Bass und Gesang."));
+        const char* ten[4] = { "OFF", "AUTO", "GERMAN", "ENGLISH" };
+        const char* tde[4] = { "AUS", "AUTOMATISCH", "DEUTSCH", "ENGLISCH" };
+        for (int i = 0; i < 4; ++i)
+        {
+            auto& b = textBtn[(size_t) i];
+            b.setButtonText (kmlang::tr (ten[i], tde[i]));
+            b.setColour (juce::TextButton::buttonColourId, cPanel);
+            b.setColour (juce::TextButton::buttonOnColourId, cMint);
+            b.setColour (juce::TextButton::textColourOffId, cText);
+            b.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+            b.onClick = [this, i] { if (auto* d = proc.document()) d->setTextMode (i); };
+            addAndMakeVisible (b);
+        }
+        textBtn[0].setTooltip (kmlang::tr ("Do not detect lyrics.", "Keinen Songtext erkennen."));
+        textBtn[1].setTooltip (kmlang::tr ("Detects the lyrics and finds out the language by itself. Everything runs on this computer.", "Erkennt den Songtext und findet die Sprache selbst heraus. Alles läuft nur auf diesem Rechner."));
+        textBtn[2].setTooltip (kmlang::tr ("Lyrics are in German. Helps if AUTO picks the wrong language.", "Der Text ist deutsch. Hilft, wenn AUTOMATISCH die falsche Sprache wählt."));
+        textBtn[3].setTooltip (kmlang::tr ("Lyrics are in English. Helps if AUTO picks the wrong language.", "Der Text ist englisch. Hilft, wenn AUTOMATISCH die falsche Sprache wählt."));
+        loadBtn.setColour (juce::TextButton::buttonColourId, cMint);
+        loadBtn.setColour (juce::TextButton::textColourOffId, juce::Colours::black);
+        loadBtn.onClick = [this] { if (auto* d = proc.document()) { if (text.phase == 6) d->setTextMode (d->getTextMode()); if (text.phase == 2 || kmcd::lyrics::bestModel() < 0) d->loadModel(); } };
+        addChildComponent (loadBtn);
        #if KM_HAS_LOGO
         logo = juce::ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize);
        #endif
-        setSize (580, 345);
+        setSize (600, 428);
         startTimerHz (15);
     }
 
@@ -163,6 +184,34 @@ public:
         row.removeFromLeft (96);
         const int w[3] = { 70, 120, 150 };
         for (int i = 0; i < 3; ++i) { modeBtn[(size_t) i].setBounds (row.removeFromLeft (w[i])); row.removeFromLeft (4); }
+        r.removeFromTop (6);
+        row = r.removeFromTop (24);
+        row.removeFromLeft (96);
+        const int v[4] = { 52, 112, 84, 84 };
+        for (int i = 0; i < 4; ++i) { textBtn[(size_t) i].setBounds (row.removeFromLeft (v[i])); row.removeFromLeft (4); }
+        r.removeFromTop (6 + 34);
+        loadBtn.setBounds (r.removeFromTop (34).removeFromRight (190).reduced (0, 4));
+    }
+
+    // ein Fortschrittsbalken: Zeile mit Text, darunter der Balken
+    void progressRow (juce::Graphics& g, juce::Rectangle<float> row, const juce::String& txt, float p, bool running, juce::Colour a, juce::Colour b)
+    {
+        g.setColour (running ? a : cDim); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        g.drawFittedText (txt, row.removeFromTop (16).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        auto bar = row.withTrimmedTop (3).withHeight (8);
+        g.setColour (cPanel); g.fillRoundedRectangle (bar, 4.0f);
+        if (p <= 0.0f && ! running) return;
+        auto fill = bar.withWidth (juce::jmax (8.0f, bar.getWidth() * juce::jlimit (0.0f, 1.0f, p)));
+        g.setGradientFill (juce::ColourGradient (a.withAlpha (running ? 1.0f : 0.45f), fill.getX(), 0, b.withAlpha (running ? 1.0f : 0.45f), fill.getRight(), 0, false));
+        g.fillRoundedRectangle (fill, 4.0f);
+        if (! running) return;
+        juce::Graphics::ScopedSaveState ss (g);                         // wandernder Glanz: zeigt, dass gerade gerechnet wird
+        g.reduceClipRegion (fill.toNearestInt());
+        const float w = 60.0f, x = fill.getX() - w + std::fmod (shimmer, fill.getWidth() + w);
+        juce::ColourGradient cg (juce::Colours::white.withAlpha (0.0f), x, 0, juce::Colours::white.withAlpha (0.0f), x + w, 0, false);
+        cg.addColour (0.5, juce::Colours::white.withAlpha (0.35f));
+        g.setGradientFill (cg);
+        g.fillRect (juce::Rectangle<float> (x, fill.getY(), w, fill.getHeight()));
     }
 
     void paint (juce::Graphics& g) override
@@ -193,34 +242,39 @@ public:
             r.removeFromTop (6);
         }
 
-        // Fortschritt der Analyse: Balken mit Prozent und aktuellem Schritt
-        auto progRow = r.removeFromTop (30).toFloat();     // Platz bleibt immer reserviert, damit nichts springt
-        if (proc.bound() && analysing)
+        {   // Songtext-Erkennung
+            auto row = r.removeFromTop (24);
+            g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
+            g.drawText (kmlang::tr ("LYRICS", "SONGTEXT"), row.removeFromLeft (96), juce::Justification::centredLeft);
+            row.removeFromLeft (52 + 112 + 84 + 84 + 20);
+            if (text.words > 0) g.drawFittedText (juce::String (text.words) + kmlang::tr (" words", " Wörter") + (text.language.isNotEmpty() && text.language != "auto" ? kmlang::tr ("  ·  ", "  ·  ") + text.language.toUpperCase() : juce::String()), row, juce::Justification::centredLeft, 1);
+            r.removeFromTop (6);
+        }
+
+        // Fortschritt: oben Akkorde und Songteile, darunter der Songtext. Der Platz bleibt immer reserviert, damit nichts springt
+        const auto progRow = r.removeFromTop (34).toFloat(), textRow = r.removeFromTop (34).toFloat();
+        if (proc.bound())
         {
-            auto row = progRow;
             const juce::String step = phaseNow == 0 ? kmlang::tr ("Reading audio", "Lese Audio")
                                     : phaseNow == 1 ? kmlang::tr ("Detecting chords", "Erkenne Akkorde")
                                                     : kmlang::tr ("Detecting song parts", "Erkenne Songteile");
-            juce::String txt = kmlang::tr ("Analysing … ", "Analysiere … ") + juce::String (juce::roundToInt (shownProg * 100.0f)) + " %  ·  " + step;
-            if (totalSrc > 1) txt << "  ·  " << juce::String (doneSrc) << " / " << juce::String (totalSrc) << kmlang::tr (" recordings", " Aufnahmen");
-            txt << kmlang::tr ("  ·  please wait", "  ·  bitte warten");
-            g.setColour (cGold); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-            g.drawText (txt, row.removeFromTop (15), juce::Justification::centredLeft);
-            auto bar = row.reduced (0, 4);
-            g.setColour (cPanel); g.fillRoundedRectangle (bar, 4.0f);
-            auto fill = bar.withWidth (juce::jmax (8.0f, bar.getWidth() * shownProg));
-            g.setGradientFill (juce::ColourGradient (cGold, fill.getX(), 0, cOrange, fill.getRight(), 0, false));
-            g.fillRoundedRectangle (fill, 4.0f);
-            {   // wandernder Glanz: zeigt, dass gerade gerechnet wird
-                juce::Graphics::ScopedSaveState ss (g);
-                g.reduceClipRegion (fill.toNearestInt());
-                const float w = 60.0f, x = fill.getX() - w + std::fmod (shimmer, fill.getWidth() + w);
-                g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.0f), x, 0, juce::Colours::white.withAlpha (0.0f), x + w, 0, false));
-                juce::ColourGradient cg (juce::Colours::white.withAlpha (0.0f), x, 0, juce::Colours::white.withAlpha (0.0f), x + w, 0, false);
-                cg.addColour (0.5, juce::Colours::white.withAlpha (0.35f));
-                g.setGradientFill (cg);
-                g.fillRect (juce::Rectangle<float> (x, fill.getY(), w, fill.getHeight()));
+            juce::String txt = kmlang::tr ("Chords and parts  ", "Akkorde und Songteile  ");
+            if (analysing) { txt << juce::String (juce::roundToInt (shownProg * 100.0f)) << kmlang::tr (" %  ·  ", " %  ·  ") << step; if (totalSrc > 1) txt << kmlang::tr ("  ·  ", "  ·  ") << doneSrc << " / " << totalSrc << kmlang::tr (" recordings", " Aufnahmen"); }
+            else txt << (tl.state == 2 ? kmlang::tr ("100 %  ·  done", "100 %  ·  fertig") : kmlang::tr ("waiting", "wartet"));
+            progressRow (g, progRow, txt, analysing ? shownProg : tl.state == 2 ? 1.0f : 0.0f, analysing, cGold, cOrange);
+            juce::String t2 = kmlang::tr ("Lyrics  ", "Songtext  "); float p2 = 0; bool run2 = false;
+            switch (text.phase)
+            {
+                case 0: t2 << kmlang::tr ("off", "aus"); break;
+                case 2: t2 << kmlang::tr ("needs the language model once (574 MB, shared with Vocal Architect)", "braucht einmalig das Sprachmodell (574 MB, gilt auch für den Vocal Architect)"); break;
+                case 3: t2 << juce::String (juce::roundToInt (text.progress * 100.0f)) << kmlang::tr (" %  ·  ", " %  ·  ") << kmlang::tr ("Downloading language model", "Lade Sprachmodell"); p2 = text.progress; run2 = true; break;
+                case 4: t2 << juce::String (juce::roundToInt (shownText * 100.0f)) << kmlang::tr (" %  ·  ", " %  ·  ") << kmlang::tr ("Listening to the vocals", "Höre auf den Gesang"); p2 = shownText; run2 = true; break;
+                case 5: t2 << kmlang::tr ("100 %  ·  done", "100 %  ·  fertig") << (text.words == 0 ? kmlang::tr (", no vocals found", ", kein Gesang gefunden") : juce::String()); p2 = 1.0f; break;
+                case 6: t2 << text.error; break;
+                default: t2 << kmlang::tr ("waiting", "wartet"); break;
             }
+            const bool btn = text.phase == 2 || text.phase == 6;
+            progressRow (g, btn ? textRow.withTrimmedRight (200.0f) : textRow, t2, p2, run2, cMint, juce::Colour (0xff5d8fd1));
         }
 
         // Status
@@ -231,7 +285,7 @@ public:
                                                               : kmlang::tr ("Showing the previous result until the new analysis is finished.", "Bis die neue Analyse fertig ist, wird das bisherige Ergebnis gezeigt."); sc = cDim; }
         else { status = kmlang::tr ("Ready ✓  ", "Bereit ✓  ") + juce::String ((int) tl.segs.size()) + kmlang::tr (" sections", " Abschnitte")
                         + (tl.trackName.isNotEmpty() ? kmlang::tr ("  ·  track: ", "  ·  Spur: ") + tl.trackName : juce::String())
-                        + kmlang::tr ("  ·  sent to Vocal Mix Designer (BEAT mode)", "  ·  wird an Vocal Mix Designer weitergegeben (Modus BEAT)"); sc = juce::Colour (0xff7fd18b); }
+                        + kmlang::tr ("  ·  sent to Vocal Mix Designer and Session Director", "  ·  geht an Vocal Mix Designer und Session Director"); sc = juce::Colour (0xff7fd18b); }
         g.setColour (sc); g.setFont (juce::FontOptions (11.5f));
         g.drawFittedText (status, r.removeFromTop (30), juce::Justification::centredLeft, 2);
 
@@ -293,6 +347,25 @@ public:
         else { g.setColour (cDim); g.setFont (juce::FontOptions (11.0f)); g.drawText (kmlang::tr ("(no chords yet)", "(noch keine Akkorde)"), bar, juce::Justification::centred); }
         g.setColour (cDim); g.setFont (juce::FontOptions (10.0f));
         g.drawText (kmlang::tr ("Click a chord to correct it (repeats of the same song part follow)  ·  ● = changed by hand", "Akkord anklicken, um ihn zu korrigieren (gleiche Songteile ziehen mit)  ·  ● = von Hand geändert"), r.removeFromTop (16), juce::Justification::centredLeft);
+        // Songtext rund um die Abspielposition
+        r.removeFromTop (4);
+        auto lyr = r.removeFromTop (40).toFloat();
+        g.setColour (cPanel); g.fillRoundedRectangle (lyr, 6.0f);
+        if (tl.words.empty())
+        {
+            g.setColour (cDim); g.setFont (juce::FontOptions (11.0f));
+            g.drawText (text.phase == 0 ? kmlang::tr ("(lyrics off)", "(Songtext aus)") : kmlang::tr ("(no lyrics yet)", "(noch kein Songtext)"), lyr, juce::Justification::centred);
+        }
+        else
+        {
+            size_t k = 0; while (k + 1 < tl.words.size() && tl.words[k + 1].start <= ph) ++k;
+            const bool in = ph >= tl.words[k].start - 0.05 && ph < tl.words[k].start + 4.0;
+            juce::AttributedString as; as.setJustification (juce::Justification::centred); as.setWordWrap (juce::AttributedString::byWord);
+            const size_t a = k > 5 ? k - 5 : 0, b = juce::jmin (tl.words.size(), a + 15);
+            for (size_t i = a; i < b; ++i) as.append (tl.words[i].text + " ", juce::FontOptions (14.0f, in && i == k ? juce::Font::bold : juce::Font::plain), in && i == k ? cMint : i < k ? cDim : cText);
+            juce::TextLayout tlay; tlay.createLayout (as, lyr.getWidth() - 20.0f);
+            tlay.draw (g, lyr.reduced (10.0f, 2.0f).withSizeKeepingCentre (lyr.getWidth() - 20.0f, juce::jmin (36.0f, tlay.getHeight())));
+        }
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -336,9 +409,14 @@ private:
             analysing = run; phaseNow = ph2; doneSrc = dn; totalSrc = tot;
             if (run) shownProg = juce::jmax (shownProg + 0.25f * (p - shownProg), juce::jmin (shownProg, p));   // weich nachlaufen
             shimmer += 7.0f;
+            const auto ti = d->textInfo(); const bool same = ti.phase == text.phase; text.phase = ti.phase; text.progress = ti.progress; text.words = ti.words; text.language = ti.language; text.error = ti.error; textMode = d->getTextMode();
+            shownText = same && ti.progress >= shownText ? shownText + 0.2f * (ti.progress - shownText) : ti.progress;
             mode = d->getMode(); detFull = d->detectedFull.load(); detTotal = d->detectedTotal.load(); grid = d->anyGrid.load();
         }
         for (int i = 0; i < 3; ++i) { modeBtn[(size_t) i].setToggleState (i == mode, juce::dontSendNotification); modeBtn[(size_t) i].setEnabled (proc.bound()); }
+        for (int i = 0; i < 4; ++i) { textBtn[(size_t) i].setToggleState (i == textMode, juce::dontSendNotification); textBtn[(size_t) i].setEnabled (proc.bound()); }
+        loadBtn.setVisible (proc.bound() && (text.phase == 2 || text.phase == 6));
+        loadBtn.setButtonText (text.phase == 6 ? kmlang::tr ("TRY AGAIN", "NOCHMAL VERSUCHEN") : kmlang::tr ("DOWNLOAD MODEL", "SPRACHMODELL LADEN"));
         repaint();
     }
     CDProcessor& proc;
@@ -346,6 +424,8 @@ private:
     juce::Rectangle<float> barArea;
     double ph = -1;
     std::array<juce::TextButton, 3> modeBtn;
+    std::array<juce::TextButton, 4> textBtn; juce::TextButton loadBtn;
+    struct { int phase = 0; float progress = 0; int words = 0; juce::String language, error; } text; float shownText = 0; int textMode = 1;      // phase wie kmcd::Document::TextPhase
     int mode = 0, detFull = 0, detTotal = 0; bool grid = false;
     bool analysing = false; float shownProg = 0, shimmer = 0; int phaseNow = 0, doneSrc = 0, totalSrc = 0;
     juce::Image logo;

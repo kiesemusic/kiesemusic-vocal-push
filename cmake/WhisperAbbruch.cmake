@@ -1,0 +1,18 @@
+# whisper.cpp 1.7.6 prüft den Abbruch erst nach einem ganzen Rechenschritt (viele Sekunden). Das Plugin muss aber sofort schließen können.
+# Kleine Ergänzung: Abbruch-Funktion auch an den Rechenkern geben. Bricht das Bauen ab, falls die Stelle in einer neuen Fassung fehlt.
+function(km_patch_whisper dir)
+    file(READ "${dir}/src/whisper.cpp" t)
+    if(t MATCHES "km_whisper_abort")
+        return()
+    endif()
+    set(a "static bool ggml_graph_compute_helper(\n      ggml_backend_sched_t   sched,")
+    set(b "        if (fn_set_n_threads) {\n            fn_set_n_threads(backend, n_threads);\n        }\n")
+    string(FIND "${t}" "${a}" pa)
+    string(FIND "${t}" "${b}" pb)
+    if(pa LESS 0 OR pb LESS 0)
+        message(FATAL_ERROR "whisper.cpp passt nicht zur Ergänzung für den Abbruch")
+    endif()
+    string(REPLACE "${a}" "bool (*km_whisper_abort)(void *) = nullptr;\nvoid * km_whisper_abort_data = nullptr;\n\n${a}" t "${t}")
+    string(REPLACE "${b}" "${b}        if (auto * fn_abort = (ggml_backend_set_abort_callback_t) ggml_backend_reg_get_proc_address(reg, \"ggml_backend_set_abort_callback\")) {\n            fn_abort(backend, km_whisper_abort, km_whisper_abort_data);\n        }\n" t "${t}")
+    file(WRITE "${dir}/src/whisper.cpp" "${t}")
+endfunction()

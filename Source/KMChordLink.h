@@ -12,6 +12,9 @@ namespace kmchord
     // Songteil (Projektzeit): name z. B. "Chorus 2" ("" = unsicher), kind z. B. "Chorus", letter = Familie (gleich = gleicher Teil)
     struct PartSeg { double start = 0, end = 0; juce::String name, kind, letter; float conf = 0.5f; };
 
+    // erkanntes Wort des Songtexts (Projektzeit)
+    struct Word { double start = 0, end = 0; juce::String text; };
+
     struct Timeline
     {
         juce::int64 stamp = 0;              // ändert sich bei jeder neuen Version
@@ -19,7 +22,11 @@ namespace kmchord
         float progress = 0;
         juce::String trackName;
         std::vector<Segment> segs;
-        std::vector<PartSeg> parts;         // Songteile (Intro, Verse, Chorus …) – für Band Architect u. a.
+        std::vector<PartSeg> parts;         // Songteile (Intro, Verse, Chorus …) – für Session Director u. a.
+        std::vector<Word> words;            // Songtext – für Session Director. Gehört nicht zu contentHash und stamp: neuer Text rechnet keine Harmonien neu
+        int textState = 0;                  // 0 = aus / nichts da, 1 = hört gerade zu, 2 = fertig, 3 = Sprachmodell fehlt, 4 = Fehler
+        float textProgress = 0;
+        juce::String language;              // "de", "en" …
 
         int at (double t) const
         {
@@ -61,9 +68,15 @@ namespace kmchord
         mo.writeInt (0x4B4D5031);           // "KMP1": Songteile
         mo.writeInt ((int) tl.parts.size());
         for (auto& p : tl.parts) { mo.writeDouble (p.start); mo.writeDouble (p.end); mo.writeString (p.name); mo.writeString (p.kind); mo.writeString (p.letter); mo.writeFloat (p.conf); }
-        auto tmp = f.getSiblingFile (f.getFileName() + ".tmp");
-        if (! tmp.replaceWithData (mo.getData(), mo.getDataSize())) return false;
-        return tmp.moveFileTo (f);
+        mo.writeInt (0x4B4D5431);           // "KMT1": Songtext
+        mo.writeInt (tl.textState); mo.writeFloat (tl.textProgress); mo.writeString (tl.language); mo.writeInt ((int) tl.words.size());
+        for (auto& w : tl.words) { mo.writeDouble (w.start); mo.writeDouble (w.end); mo.writeString (w.text); }
+        // Erst vollständig daneben schreiben, dann in einem Zug tauschen: kein Leser sieht je eine halbe oder fehlende Datei.
+        // Liest gerade jemand, sperrt Windows den Tausch kurz. Dann gleich noch einmal.
+        auto tmp = f.getSiblingFile (f.getFileName() + "." + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()) + ".tmp");
+        if (! tmp.replaceWithData (mo.getData(), mo.getDataSize())) { tmp.deleteFile(); return false; }
+        for (int i = 0; i < 20; ++i) { if (tmp.replaceFileIn (f)) return true; juce::Thread::sleep (10); }
+        tmp.deleteFile(); return false;
     }
 
     inline bool read (Timeline& tl)
@@ -88,6 +101,12 @@ namespace kmchord
                 {
                     t.parts.resize ((size_t) np);
                     for (auto& p : t.parts) { p.start = in.readDouble(); p.end = in.readDouble(); p.name = in.readString(); p.kind = in.readString(); p.letter = in.readString(); p.conf = in.readFloat(); }
+                    if (in.getNumBytesRemaining() >= 17 && in.readInt() == 0x4B4D5431)
+                    {
+                        t.textState = in.readInt(); t.textProgress = in.readFloat(); t.language = in.readString();
+                        const int nw = in.readInt();
+                        if (nw >= 0 && nw < 100000) for (int i = 0; i < nw && in.getNumBytesRemaining() >= 17; ++i) { Word w; w.start = in.readDouble(); w.end = in.readDouble(); w.text = in.readString(); t.words.push_back (w); }
+                    }
                 }
             }
         }

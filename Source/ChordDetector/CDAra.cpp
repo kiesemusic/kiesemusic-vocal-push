@@ -1,4 +1,5 @@
 #include "CDAra.h"
+#include "../KMLang.h"
 
 #if JucePlugin_Enable_ARA
 namespace kmcd
@@ -48,17 +49,22 @@ Document::Document (const ARA::PlugIn::PlugInEntry* entry, const ARA::ARADocumen
 {
     stampCounter = juce::Time::currentTimeMillis();
     startThread (juce::Thread::Priority::low);
+    textThread.startThread (juce::Thread::Priority::normal);        // nicht niedriger: die Rechen-Threads warten aufeinander
 }
 
 Document::~Document()
 {
-    signalThreadShouldExit();
-    notify();
+    signalThreadShouldExit(); textThread.signalThreadShouldExit();
+    notify(); textThread.notify();
+    textThread.stopThread (30000);
     stopThread (30000);
     const juce::ScopedLock sl (loadLock);
     for (auto& l : loads) delete l.reader;
     loads.clear();
-    kmchord::Timeline empty; empty.stamp = ++stampCounter;      // Detector entfernt / Projekt zu: keine alten Akkorde stehen lassen
+    // Detector entfernt / Projekt zu: keine alten Akkorde stehen lassen. Hat inzwischen der Detector eines anderen offenen Projekts geschrieben, bleibt dessen Ergebnis stehen
+    kmchord::Timeline there;
+    if (kmchord::read (there) && there.stamp != current.stamp) return;
+    kmchord::Timeline empty; empty.stamp = ++stampCounter;
     kmchord::write (empty);
 }
 
@@ -122,6 +128,7 @@ bool Document::doOneLoad()
         sd.phase = 0;
         sd.progress = 0.25f * (float) ((double) (pos + m) / (double) sd.n);
         dirty = true;
+        if (const double now = juce::Time::getMillisecondCounterHiRes(); now > nextShow) { nextShow = now + 300.0; rebuildTimeline(); }
     }
     juce::MessageManager::callAsync ([r = ld.reader] { delete r; });
     if (! ok) { sd.state = 4; sd.audio.clear(); dirty = true; return true; }
@@ -154,9 +161,10 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     opt.gridBeats = grid; opt.progress = &prog;
     struct Watch : juce::Thread   // Fortschritt/Abbruch weiterreichen, während die große Analyse läuft
     {
-        Watch (SourceData& s, std::atomic<bool>& c, float& p, juce::Thread& o) : juce::Thread ("KM CD watch"), sd (s), cancel (c), pr (p), owner (o) {}
-        void run() override { while (! threadShouldExit()) { sd.progress = 0.3f + 0.65f * pr; if (owner.threadShouldExit() || sd.dead) cancel = true; wait (100); } }
-        SourceData& sd; std::atomic<bool>& cancel; float& pr; juce::Thread& owner;
+        Watch (SourceData& s, std::atomic<bool>& c, float& p, Document& o) : juce::Thread ("KM CD watch"), sd (s), cancel (c), pr (p), owner (o) {}
+        void run() override { while (! threadShouldExit()) { sd.progress = 0.3f + 0.65f * pr; if (owner.threadShouldExit() || sd.dead) cancel = true; if (++n % 3 == 0) { owner.dirty = true; owner.rebuildTimeline(); } wait (100); } }
+        int n = 0;      // Zwischenstände (Fortschritt, schon erkannter Text) laufend weitergeben
+        SourceData& sd; std::atomic<bool>& cancel; float& pr; Document& owner;
     } watch (sd, cancel, prog, *this);
     opt.cancel = &cancel;
     watch.startThread();
@@ -293,6 +301,7 @@ bool Document::liveProgress (float& p, int& phase, int& done, int& total)
 // Akkord-Folge in Projektzeit aus allen Regionen dieses Dokuments
 void Document::rebuildTimeline()
 {
+    const juce::ScopedLock once (rebuildLock);
     kmchord::Timeline tl;
     {
         const juce::ScopedTryReadLock lk (modelLock);
@@ -312,6 +321,22 @@ void Document::rebuildTimeline()
                     prog += st == 3 ? 1.0f : sd->progress.load();
                     if (tl.trackName.isEmpty())
                         if (const char* nm = seq->getName()) tl.trackName = juce::String::fromUTF8 (nm);
+                    {   // Songtext dieser Region in Projektzeit (kommt auch schon, bevor die Akkorde fertig sind)
+                        const double ps1 = region->getStartInPlaybackTime(), pe1 = ps1 + region->getDurationInPlaybackTime();
+                        const double ms1 = region->getStartInAudioModificationTime(), md1 = region->getDurationInAudioModificationTime();
+                        const double rate1 = (pe1 - ps1) > 1e-9 && md1 > 1e-9 ? md1 / (pe1 - ps1) : 1.0;
+                        if (textMode.load() > 0)
+                        {
+                            const juce::ScopedLock sl (sd->textLock);
+                            for (auto& w : sd->words)
+                            {
+                                if (w.a < ms1 - 0.05 || w.a >= ms1 + md1) continue;
+                                kmchord::Word q; q.start = juce::jmax (ps1, ps1 + (w.a - ms1) / rate1); q.end = juce::jlimit (q.start, pe1, ps1 + (w.b - ms1) / rate1); q.text = juce::String::fromUTF8 (w.text.c_str());
+                                tl.words.push_back (q);
+                            }
+                            if (tl.language.isEmpty()) tl.language = sd->language;
+                        }
+                    }
                     if (st != 3) continue;
                     {   // Songteile dieser Region in Projektzeit
                         const double ps0 = region->getStartInPlaybackTime(), pe0 = ps0 + region->getDurationInPlaybackTime();
@@ -355,6 +380,12 @@ void Document::rebuildTimeline()
         detectedFull = nFull; detectedTotal = nTot;
         tl.state = total == 0 ? 0 : (finished == total ? 2 : 1);
         tl.progress = total > 0 ? prog / (float) total : 0.0f;
+    }
+    std::stable_sort (tl.words.begin(), tl.words.end(), [] (const kmchord::Word& a, const kmchord::Word& b) { return a.start < b.start; });
+    {
+        const auto ti = textInfo();
+        tl.textState = ti.phase == textReady ? 2 : ti.phase == textListening || ti.phase == textDownload ? 1 : ti.phase == textNoModel ? 3 : ti.phase == textError ? 4 : 0;
+        tl.textProgress = ti.phase == textReady ? 1.0f : ti.phase == textListening ? ti.progress : 0.0f;
     }
     std::sort (tl.segs.begin(), tl.segs.end(), [] (const kmchord::Segment& a, const kmchord::Segment& b) { return a.start < b.start; });
     for (size_t i = 1; i < tl.segs.size(); ++i)                    // Überlappungen kappen
@@ -407,12 +438,18 @@ void Document::rebuildTimeline()
         for (auto& sg : tl.segs) k << (int) sg.quality;
         h ^= (uint64_t) k.hashCode64() * 31u;
     }
-    if (h != lastWritten || tl.state != lastState || tl.state == 1)
+    uint64_t th = 0;
+    {   // Songtext: ändert den Stempel nicht, die Akkorde bleiben ja dieselben
+        juce::String k; k << tl.textState << "|" << juce::roundToInt (tl.textProgress * 100.0f) << "|" << tl.language << "|" << (int) tl.words.size();
+        for (auto& w : tl.words) k << w.text << juce::roundToInt (w.start * 100.0);
+        th = (uint64_t) k.hashCode64();
+    }
+    if (h != lastWritten || tl.state != lastState || tl.state == 1 || th != lastText)
     {
         tl.stamp = ++stampCounter;
         if (h == lastWritten && tl.state == lastState) tl.stamp = current.stamp;   // nur Fortschritt
-        kmchord::write (tl);
-        lastWritten = h; lastState = tl.state;
+        if (kmchord::write (tl)) { lastWritten = h; lastState = tl.state; lastText = th; }
+        else dirty = true;                                          // Datei war gesperrt: gleich noch einmal
     }
     else tl.stamp = current.stamp;
     const juce::ScopedLock sl (tlLock);
@@ -446,6 +483,7 @@ juce::MemoryBlock Document::saveOverrides()
     mo.writeInt (mode.load());
     mo.writeInt ((int) overrides.size());
     for (auto& o : overrides) { mo.writeDouble (o.t); mo.writeInt (o.chord); }
+    mo.writeInt (0x4B4D5458); mo.writeInt (textMode.load());        // "KMTX": Songtext aus/automatisch/Sprache (ältere Fassungen lesen hier nicht mehr)
     return mo.getMemoryBlock();
 }
 
@@ -460,6 +498,7 @@ void Document::loadOverrides (const void* data, size_t size)
     if (n < 0 || n > 100000) return;
     std::vector<Override> v ((size_t) n);
     for (auto& o : v) { o.t = in.readDouble(); o.chord = in.readInt(); }
+    if (in.getNumBytesRemaining() >= 8 && in.readInt() == 0x4B4D5458) { textMode = juce::jlimit (0, 3, in.readInt()); textThread.notify(); }
     { const juce::ScopedLock sl (ovLock); overrides = std::move (v); }
     dirty = true; notify();
 }
@@ -513,7 +552,109 @@ void Document::run()
             }
         }
         if (dirty.load()) rebuildTimeline();
+        if (const double now = juce::Time::getMillisecondCounterHiRes(); now > nextCheck)
+        {   // Ein anderes Projekt mit Chord Detector wurde geschlossen und hat die gemeinsame Datei geleert: das eigene Ergebnis wieder hinlegen
+            nextCheck = now + 2000.0; kmchord::Timeline there;
+            if (lastState > 0 && (! kmchord::linkFile().existsAsFile() || (kmchord::read (there) && there.state == 0 && there.stamp != current.stamp))) { lastState = -1; dirty = true; }
+        }
         if (! worked) wait (reanalyseAt > 0 ? 100 : 300);
+    }
+}
+
+//==============================================================================
+// Songtext: eigener Thread. Beginnt, sobald das Audio gelesen ist, also gleichzeitig mit der Akkord-Erkennung
+Document::TextInfo Document::textInfo()
+{
+    TextInfo t; const int m = textMode.load();
+    if (m == 0) return t;
+    bool seen = false;
+    int n = 0, done = 0; float sum = 0; bool any = false;
+    {
+        const juce::ScopedTryReadLock lk (modelLock);
+        seen = lk.isLocked();
+        if (seen)
+            if (auto* d = getDocument())
+                for (auto* src : d->getAudioSources<AudioSource>())
+                {
+                    auto sd = src->data;
+                    if (sd == nullptr || sd->dead || sd->state.load() == 4) continue;
+                    ++n; const int s = sd->textState.load();
+                    if (s == SourceData::tDone) { ++done; sum += 1.0f; } else if (s == SourceData::tListen) sum += sd->textProgress.load();
+                    if (sd->state.load() >= 2) any = true;
+                    const juce::ScopedLock sl (sd->textLock); t.words += (int) sd->words.size(); if (t.language.isEmpty()) t.language = sd->language;
+                }
+    }
+    const juce::ScopedLock sl (textErrLock); t.error = textErr;
+    if (! seen) return lastInfo;                                    // Projekt wird gerade bearbeitet: Anzeige bleibt stehen
+    if (downloading.load()) { t.phase = textDownload; t.progress = downloadProgress.load(); }
+    else if (t.error.isNotEmpty()) t.phase = textError;
+    else if (n > 0 && done == n) { t.phase = textReady; t.progress = 1.0f; }
+    else if (lyrics::bestModel() < 0) t.phase = textNoModel;
+    else if (n > 0 && any) { t.phase = textListening; t.progress = juce::jlimit (0.0f, 1.0f, sum / (float) n); }
+    else t.phase = textIdle;
+    return lastInfo = t;
+}
+
+std::vector<std::shared_ptr<SourceData>> Document::textTodo (const juce::String& want)
+{
+    std::vector<std::shared_ptr<SourceData>> out;
+    const juce::ScopedTryReadLock lk (modelLock);
+    if (lk.isLocked())
+        if (auto* d = getDocument())
+            for (auto* src : d->getAudioSources<AudioSource>())
+            {
+                auto sd = src->data; const int st = sd->state.load();
+                if (sd->dead || (st != 2 && st != 3) || sd->n < 2) continue;       // Audio liegt noch nicht vollständig im Speicher
+                const juce::ScopedLock sl (sd->textLock); if (sd->textFor != want) out.push_back (sd);
+            }
+    return out;
+}
+
+void Document::runText()
+{
+    auto& th = textThread; LyricEar ear; static const char* langs[] = { "", "auto", "de", "en" };
+    while (! th.threadShouldExit())
+    {
+        const int mode = textMode.load();
+        if (wantModel.exchange (false) && lyrics::bestModel() < 0)
+        {
+            downloading = true; downloadProgress = 0; dirty = true; notify(); juce::String err;
+            ear.fetch (0, [&th] { return th.threadShouldExit(); }, [this] (float p) { downloadProgress = p; }, err);
+            downloading = false; { const juce::ScopedLock sl (textErrLock); textErr = err; } dirty = true; notify();
+        }
+        const int m = lyrics::bestModel(); bool worked = false;
+        bool halted; { const juce::ScopedLock sl (textErrLock); halted = textErr.isNotEmpty(); }      // nach einem Fehler erst weiter, wenn jemand es noch einmal versucht
+        if (mode > 0 && ! halted)
+        {
+            const juce::String want = juce::String (langs[mode]) + "/" + juce::String (juce::jmax (0, m));
+            for (auto& sd : textTodo (want))
+            {
+                if (th.threadShouldExit() || textMode.load() != mode) break;
+                if (sd->fingerprint == 0) sd->fingerprint = lyrics::fingerprint (sd->audio, sd->n, sd->sr);
+                // schon einmal gehört (anderes Projekt, neu geöffnet): sofort da, auch ohne Sprachmodell
+                std::vector<LyricWord> w; juce::String lang; bool cached = false;
+                for (int k = 0; k < 2 && ! cached; ++k) if (k == m || m < 0) cached = lyrics::loadCache (lyrics::cacheFile (sd->fingerprint, langs[mode], k), w, lang);
+                if (cached)
+                {
+                    { const juce::ScopedLock sl (sd->textLock); sd->words = std::move (w); sd->language = lang; sd->textFor = want; }
+                    sd->textProgress = 1.0f; sd->textState = SourceData::tDone; worked = true; dirty = true; notify(); continue;
+                }
+                if (m < 0) { sd->textState = SourceData::tWait; continue; }
+                sd->textProgress = 0; sd->textState = SourceData::tListen; dirty = true; notify();
+                { const juce::ScopedLock sl (sd->textLock); sd->words.clear(); sd->textFor.clear(); }
+                lang = langs[mode]; juce::String err; int shown = -1;
+                auto stop = [&] { return th.threadShouldExit() || sd->dead.load() || textMode.load() != mode; };
+                const bool ok = ear.hear (lyrics::to16k (sd->audio, sd->n, sd->sr), m, lang, stop,
+                    [&] (float p) { sd->textProgress = p; const int v = juce::roundToInt (p * 100.0f); if (v != shown) { shown = v; dirty = true; notify(); } },
+                    [&] (const std::vector<LyricWord>& all) { { const juce::ScopedLock sl (sd->textLock); sd->words = all; sd->language = lang; } w = all; dirty = true; notify(); }, err);
+                if (ok) { { const juce::ScopedLock sl (sd->textLock); sd->textFor = want; } sd->textProgress = 1.0f; sd->textState = SourceData::tDone; lyrics::saveCache (lyrics::cacheFile (sd->fingerprint, langs[mode], m), w, lang); }
+                else if (stop()) sd->textState = SourceData::tWait;
+                else { sd->textState = SourceData::tWait; const juce::ScopedLock sl (textErrLock); textErr = err.isNotEmpty() ? err : kmlang::tr ("Lyrics detection failed.", "Die Texterkennung ist fehlgeschlagen."); }
+                worked = true; dirty = true; notify();
+                if (! ok) break;
+            }
+        }
+        if (! worked) { ear.close(); th.wait (400); }                  // das Modell bleibt nicht im Speicher liegen
     }
 }
 } // namespace kmcd

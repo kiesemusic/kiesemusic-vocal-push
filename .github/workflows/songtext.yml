@@ -1,0 +1,38 @@
+# Prüft den Chord Detector auf Windows mit echtem Sprachmodell: gesprochener Text über einer Begleitung. Startet, wenn sich tests/SONGTEXTPROBE ändert, oder von Hand
+name: Songtext-Probe
+on:
+  workflow_dispatch:
+  push:
+    paths: [tests/SONGTEXTPROBE]
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen
+        run: |
+          cmake -B build -DKM_COPY_AFTER_BUILD=OFF -DKM_TESTS=ON
+          cmake --build build --config Release --parallel 4 --target KMChordDetector_VST3 detector_ara_test
+      - name: Hören
+        shell: pwsh
+        run: |
+          pip install -q numpy
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = -2
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(44100, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $s.SetOutputToWaveFile("$PWD\a.wav", $fmt); $s.Speak("I walk alone across the frozen river, the morning sun is hiding from my eyes. I left my heart beside the open window, and every road is turning into ice."); 
+          $s.SetOutputToWaveFile("$PWD\b.wav", $fmt); $s.Speak("Carry me home before the winter falls, carry me home when all the lights are gone."); $s.SetOutputToNull()
+          $env:KM_VOCALS = (python tests/tools/textprobe.py song.wav a.wav b.wav); echo "Gesang: $env:KM_VOCALS"
+          $t = (Get-ChildItem -Recurse build -Filter detector_ara_test.exe | Select-Object -First 1).FullName
+          $env:KM_WAIT = "900"; $bad = 0
+          foreach ($m in "ggml-small-q5_1.bin", "ggml-large-v3-turbo-q5_0.bin") {
+            $env:KM_VT_MODELS = "$PWD\modelle_$m"; mkdir $env:KM_VT_MODELS | Out-Null; Remove-Item -Recurse -Force "$env:APPDATA\KieseMusic" -ErrorAction SilentlyContinue
+            curl.exe -sfL --retry 3 -o "$env:KM_VT_MODELS\$m" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$m"
+            echo "== $m"; & $t "$PWD\build\KMChordDetector_artefacts\Release\VST3\Chord Detector.vst3" song.wav "$m.png" "alone,frozen,river,morning,hiding,eyes,heart,window,road,ice,carry,home,winter,lights,gone" 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { $bad++ }
+          }
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: Songtext-Probe, path: "*.png" }
