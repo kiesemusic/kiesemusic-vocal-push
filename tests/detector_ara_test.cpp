@@ -55,10 +55,12 @@ static File chordsWav()
  #include <dbghelp.h>
  #pragma comment (lib, "dbghelp.lib")
 // Absturzstelle mit Namen ausgeben
+static DWORD mainThread = 0;
 static LONG WINAPI crashed (EXCEPTION_POINTERS* e)
 {
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->ExceptionCode != 0xE0001234 && e->ExceptionRecord->ExceptionCode != 0xC0000409) return EXCEPTION_CONTINUE_SEARCH;
     auto pr = GetCurrentProcess(); SymSetOptions (SYMOPT_LOAD_LINES | SYMOPT_UNDNAME); SymInitialize (pr, nullptr, TRUE);
-    std::printf ("ABSTURZ %08lx, Thread %lu\n", e->ExceptionRecord->ExceptionCode, GetCurrentThreadId());
+    std::printf ("ABSTURZ %08lx, Thread %lu, Hauptthread %lu, Adresse %p, Ziel %llx\n", e->ExceptionRecord->ExceptionCode, GetCurrentThreadId(), mainThread, e->ExceptionRecord->ExceptionAddress, (unsigned long long) e->ExceptionRecord->ExceptionInformation[1]);
     CONTEXT c = *e->ContextRecord; STACKFRAME64 f {}; f.AddrPC.Offset = c.Rip; f.AddrStack.Offset = c.Rsp; f.AddrFrame.Offset = c.Rbp; f.AddrPC.Mode = f.AddrStack.Mode = f.AddrFrame.Mode = AddrModeFlat;
     for (int i = 0; i < 40 && StackWalk64 (IMAGE_FILE_MACHINE_AMD64, pr, GetCurrentThread(), &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && f.AddrPC.Offset; ++i)
     {
@@ -72,7 +74,7 @@ static LONG WINAPI crashed (EXCEPTION_POINTERS* e)
 int main (int argc, char** argv)
 {
    #if JUCE_WINDOWS
-    SetUnhandledExceptionFilter (crashed); std::set_terminate ([] { std::printf ("std::terminate\n"); std::fflush (stdout); RaiseException (0xE0001234, 0, 0, nullptr); });
+    mainThread = GetCurrentThreadId(); AddVectoredExceptionHandler (1, crashed); std::set_terminate ([] { std::printf ("std::terminate\n"); std::fflush (stdout); RaiseException (0xE0001234, 0, 0, nullptr); });
    #endif
     std::setvbuf (stdout, nullptr, _IONBF, 0);
     ScopedJuceInitialiser_GUI init; if (argc < 2) return 2;
@@ -113,7 +115,7 @@ int main (int argc, char** argv)
         const auto t0 = Time::getMillisecondCounterHiRes(); Session s (fm, *ds[0], wav, at, &state); kmchord::Timeline t; double when = 0; for (int i = 0; i < 1200; ++i) { pump (25); if (kmchord::read (t) && t.textState == 2 && t.words.size()) { when = Time::getMillisecondCounterHiRes() - t0; break; } } std::printf ("  Text nach dem Öffnen nach %.1f s\n", when / 1000); ok (when > 0 && when < 12000, "beim nächsten Öffnen ist der Text sofort da");
     }
     // mitten im Zuhören schließen: zu jedem Zeitpunkt sauber
-    for (int i = 0; i < 24; ++i) { std::printf ("  zu nach %d ms\n", i * 110); std::fflush (stdout); Session s (fm, *ds[0], i % 2 ? wav : chordsWav(), at, i % 3 ? &state : nullptr); pump (i * 110); }
+    for (int i = 0; i < 24; ++i) { std::printf ("  zu nach %d ms\n", i * 110); std::fflush (stdout); { Session s (fm, *ds[0], i % 2 ? wav : chordsWav(), at, i % 3 ? &state : nullptr); pump (i * 110); std::printf ("  schliesst\n"); } std::printf ("  ist zu\n"); }
     ok (true, "mitten im Zuhören geschlossen, 24 Mal");
     std::printf ("Fehler: %d\n", bad); return bad ? 1 : 0;
 }
