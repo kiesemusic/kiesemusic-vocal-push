@@ -169,7 +169,7 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     opt.cancel = &cancel;
     watch.startThread();
     auto full = km::chords::full::analyze (mono.data(), sd.n, sd.sr, opt);
-    watch.stopThread (1000);
+    watch.stopThread (30000);      // nie hart beenden: er könnte gerade die Datei schreiben
     if (threadShouldExit() || sd.dead) return;
     sd.phase = 2; sd.progress = 0.96f;
     auto parts = km::songparts::analyze (full, full.percussive > 0.28);

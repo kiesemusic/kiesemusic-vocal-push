@@ -50,14 +50,38 @@ static File chordsWav()
     for (int i = 0; i < n; ++i) { const double t = i / sr; const int k = (int) (t / 2) % 4; const double u = std::fmod (t, 2.0); double v = 0; for (int m : ch[k]) for (int h = 1; h < 5; ++h) v += std::sin (MathConstants<double>::twoPi * 440 * std::pow (2, (m - 69) / 12.0) * h * t) / h; v *= .06 * std::exp (-u * .8) * jmin (1.0, u * 100); b.setSample (0, i, (float) v); b.setSample (1, i, (float) v); }
     auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("km_akkorde.wav"); f.deleteFile(); WavAudioFormat w; std::unique_ptr<AudioFormatWriter> o (w.createWriterFor (new FileOutputStream (f), sr, 2, 16, {}, 0)); o->writeFromAudioSampleBuffer (b, 0, n); return f;
 }
+#if JUCE_WINDOWS
+ #include <windows.h>
+ #include <dbghelp.h>
+ #pragma comment (lib, "dbghelp.lib")
+// Absturzstelle mit Namen ausgeben
+static LONG WINAPI crashed (EXCEPTION_POINTERS* e)
+{
+    auto pr = GetCurrentProcess(); SymSetOptions (SYMOPT_LOAD_LINES | SYMOPT_UNDNAME); SymInitialize (pr, nullptr, TRUE);
+    std::printf ("ABSTURZ %08lx, Thread %lu\n", e->ExceptionRecord->ExceptionCode, GetCurrentThreadId());
+    CONTEXT c = *e->ContextRecord; STACKFRAME64 f {}; f.AddrPC.Offset = c.Rip; f.AddrStack.Offset = c.Rsp; f.AddrFrame.Offset = c.Rbp; f.AddrPC.Mode = f.AddrStack.Mode = f.AddrFrame.Mode = AddrModeFlat;
+    for (int i = 0; i < 40 && StackWalk64 (IMAGE_FILE_MACHINE_AMD64, pr, GetCurrentThread(), &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && f.AddrPC.Offset; ++i)
+    {
+        alignas (SYMBOL_INFO) char buf[sizeof (SYMBOL_INFO) + 512] {}; auto* y = (SYMBOL_INFO*) buf; y->SizeOfStruct = sizeof (SYMBOL_INFO); y->MaxNameLen = 500; DWORD64 d = 0; DWORD ld = 0; IMAGEHLP_LINE64 l {}; l.SizeOfStruct = sizeof (l); IMAGEHLP_MODULE64 m {}; m.SizeOfStruct = sizeof (m);
+        const bool n = SymFromAddr (pr, f.AddrPC.Offset, &d, y), z = SymGetLineFromAddr64 (pr, f.AddrPC.Offset, &ld, &l); SymGetModuleInfo64 (pr, f.AddrPC.Offset, &m);
+        std::printf ("   #%d %s!%s %s:%lu\n", i, m.ModuleName, n ? y->Name : "?", z ? l.FileName : "", z ? l.LineNumber : 0ul);
+    }
+    std::fflush (stdout); TerminateProcess (pr, 99); return 0;
+}
+#endif
 int main (int argc, char** argv)
 {
+   #if JUCE_WINDOWS
+    SetUnhandledExceptionFilter (crashed); std::set_terminate ([] { std::printf ("std::terminate\n"); std::fflush (stdout); RaiseException (0xE0001234, 0, 0, nullptr); });
+   #endif
+    std::setvbuf (stdout, nullptr, _IONBF, 0);
     ScopedJuceInitialiser_GUI init; if (argc < 2) return 2;
     const File wav = argc > 2 && String (argv[2]) != "-" ? File::getCurrentWorkingDirectory().getChildFile (argv[2]) : chordsWav(), pic = argc > 3 ? File::getCurrentWorkingDirectory().getChildFile (argv[3]) : File();
     const auto need = StringArray::fromTokens (argc > 4 ? String::fromUTF8 (argv[4]) : String(), ",", ""); const double at = 10.0;
     AudioPluginFormatManager fm; fm.addFormat (new VST3PluginFormat()); OwnedArray<PluginDescription> ds; for (auto* f : fm.getFormats()) f->findAllTypesForFile (ds, argv[1]);
     ok (ds.size() > 0 && ds[0]->hasARAExtension, "VST3 mit ARA gefunden"); if (ds.isEmpty()) return 1;
-    kmchord::linkFile().deleteFile(); MemoryBlock state;
+    kmchord::linkFile().deleteFile(); MemoryBlock state; const bool onlyClose = SystemStats::getEnvironmentVariable ("KM_CLOSE", {}).isNotEmpty();
+    if (! onlyClose)
     {
         Session s (fm, *ds[0], wav, at); ok (s.plug != nullptr, "ARA-Dokument und Clip angelegt"); if (! s.plug) return 1;
         kmchord::Timeline t; int miss = 0, reads = 0, bothSeen = 0; float lastP = -1, back = 0; const auto t0 = Time::getMillisecondCounterHiRes(); double chordsAt = 0;
@@ -83,10 +107,13 @@ int main (int argc, char** argv)
             for (int i = 0; i < 100; ++i) { pump (50); if (kmchord::read (u) && u.state == 2 && u.segs.size() == t.segs.size() && std::abs (u.segs.front().start - t.segs.front().start) < .01) break; } ok (u.state == 2 && u.segs.size() == t.segs.size() && u.words.size() == t.words.size(), "nach dem Schließen eines zweiten Projekts ist das Ergebnis wieder da");
         }
     }
-    { kmchord::Timeline u; ok (kmchord::read (u) && u.state == 0 && u.segs.empty(), "Projekt zu: keine alten Akkorde"); }
-    if (need.size())
+    if (! onlyClose) { kmchord::Timeline u; ok (kmchord::read (u) && u.state == 0 && u.segs.empty(), "Projekt zu: keine alten Akkorde"); }
+    if (need.size() && ! onlyClose)
     {   // wieder geöffnet: Text sofort aus dem Speicher
         const auto t0 = Time::getMillisecondCounterHiRes(); Session s (fm, *ds[0], wav, at, &state); kmchord::Timeline t; double when = 0; for (int i = 0; i < 1200; ++i) { pump (25); if (kmchord::read (t) && t.textState == 2 && t.words.size()) { when = Time::getMillisecondCounterHiRes() - t0; break; } } std::printf ("  Text nach dem Öffnen nach %.1f s\n", when / 1000); ok (when > 0 && when < 12000, "beim nächsten Öffnen ist der Text sofort da");
     }
+    // mitten im Zuhören schließen: zu jedem Zeitpunkt sauber
+    for (int i = 0; i < 24; ++i) { std::printf ("  zu nach %d ms\n", i * 110); std::fflush (stdout); Session s (fm, *ds[0], i % 2 ? wav : chordsWav(), at, i % 3 ? &state : nullptr); pump (i * 110); }
+    ok (true, "mitten im Zuhören geschlossen, 24 Mal");
     std::printf ("Fehler: %d\n", bad); return bad ? 1 : 0;
 }
