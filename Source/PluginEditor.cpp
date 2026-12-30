@@ -40,7 +40,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.4", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.5", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -511,6 +511,20 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     pushXBtn.setTooltip (tr ("EXTREME: PUSH goes from 100 to 200 % – for really heavy compression", "EXTREM: PUSH reicht von 100 bis 200 % – für richtig starke Kompression"));
     pushXAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pid::pushX, pushXBtn);
     addAndMakeVisible (pushXBtn);
+    // LOW END+: "+" in der Mitte des BODY-Reglers – die Stimm-Engine bekommt bis zu doppelte Tiefe
+    bodyXBtn.setClickingTogglesState (true);
+    bodyXBtn.setColour (TextButton::buttonColourId, Colours::transparentBlack);
+    bodyXBtn.setColour (TextButton::buttonOnColourId, kmui::col::red);
+    bodyXBtn.setColour (TextButton::textColourOffId, kmui::th().valueDim);
+    bodyXBtn.setColour (TextButton::textColourOnId, Colours::white);
+    bodyXBtn.setTooltip (tr ("LOW END+: BODY goes up to 200 % – more depth and volume for thin voices, without rumble", "LOW END+: FÜLLE reicht bis 200 % – mehr Tiefe und Volumen für dünne Stimmen, ohne Rumpeln"));
+    bodyXAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pid::bodyX, bodyXBtn);
+    addAndMakeVisible (bodyXBtn);
+    body.slider.textFromValueFunction = [this] (double v)
+    {
+        if (param (proc, pid::bodyX) > 0.5f) return String (roundToInt (v) + 100) + " %";
+        auto* prm = proc.apvts.getParameter (pid::body); return prm->getText (prm->convertTo0to1 ((float) v), 32);
+    };
     // MANUAL EQ: Knopf unter dem Kompressor, öffnet ein großes EQ-Fenster
     eqBtn.setClickingTogglesState (false);
     eqBtn.setTooltip (tr ("MANUAL EQ: your own fine-tuning EQ with analyzer (8 bands, dynamic option)", "MANUAL EQ: eigener EQ zur Feinabstimmung mit Analyzer (8 Bänder, auf Wunsch dynamisch)"));
@@ -952,7 +966,12 @@ void ChainPage::resized()
       meters.setBounds (lower.removeFromRight (100));
       const int kw = lower.getWidth() / 2, kh = lower.getHeight() / 2;
       gain.setBounds (lower.getX(), lower.getY(), kw, kh); tone.setBounds (lower.getX() + kw, lower.getY(), kw, kh);
-      body.setBounds (lower.getX(), lower.getY() + kh, kw, kh); mix.setBounds (lower.getX() + kw, lower.getY() + kh, kw, kh); }
+      body.setBounds (lower.getX(), lower.getY() + kh, kw, kh); mix.setBounds (lower.getX() + kw, lower.getY() + kh, kw, kh);
+      {   // "+" in der Mitte des BODY-Rings, über dem Wert (gleiche Rechnung wie der Ring im LookAndFeel)
+          const float sh = (float) kh - 10.5f - 2.0f, R = jmin ((float) kw, sh) * 0.5f - 6.0f, ir = R * 0.70f;
+          const float cx = body.getX() + kw * 0.5f, cy = body.getY() + sh * 0.5f, bs = jlimit (14.0f, 22.0f, ir * 0.62f);
+          bodyXBtn.setBounds (Rectangle<float> (bs, bs).withCentre ({ cx, cy - ir * 0.56f }).toNearestInt());
+      } }
     // DYNAMICS: Rider (2 Knobs) · De-Esser · Breath – jeweils Live-Anzeige + Regler
     { auto c = cardDyn.reduced (12, 0); int y = cardDyn.getY() + 44;
       const int kh = 104, half = c.getWidth() / 2;
@@ -1047,6 +1066,10 @@ void ChainPage::tick (float)
     if (const bool x = param (proc, pid::pushX) > 0.5f; x != pushXShown)
     {   // EXTREME: Bogen kräftiger, Anzeige 100 .. 200 %
         pushXShown = x; push.slider.getProperties().set ("extreme", x); push.slider.updateText(); push.repaint();
+    }
+    if (const bool x = param (proc, pid::bodyX) > 0.5f; x != bodyXShown)
+    {   // LOW END+: Bogen rot, Anzeige bis 200 %
+        bodyXShown = x; body.slider.getProperties().set ("extreme", x); body.slider.updateText(); body.repaint();
     }
     if (const int ct = (int) param (proc, pid::compType); ct != shownComp)
     {

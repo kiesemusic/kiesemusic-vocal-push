@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 
 namespace km::songparts
 {
@@ -38,6 +39,7 @@ namespace km::songparts
             std::array<double, 12> H {}, M {}; bool hasH = false, hasM = false;
             std::array<double, 8> R {};
             std::array<double, nRoles> I {};
+            std::vector<uint32_t> lw;                    // Songtext: Wörter in diesem Takt (Kennzahl je Wort, in Reihenfolge)
         };
 
         inline double clampd (double v, double a, double b) { return std::max (a, std::min (b, v)); }
@@ -292,10 +294,34 @@ namespace km::songparts
                 return bestV * (0.85 + 0.15 * L / std::max (la, lb));
             };
             const int nS = (int) segs.size();
+            // Songtext: Wortpaare je Teil. Gleicher Text = fast sicher derselbe Teil (der Refrain wiederholt seinen Text,
+            // Strophen haben gleiche Musik, aber neuen Text). Erkennungsfehler stören wenig: es zählt der Anteil gemeinsamer Paare.
+            std::vector<std::vector<uint64_t>> LB ((size_t) nS);
+            for (int a = 0; a < nS; ++a)
+            {
+                std::vector<uint32_t> w; for (int i = segs[(size_t) a].first; i <= segs[(size_t) a].last; ++i) w.insert (w.end(), bars[(size_t) i].lw.begin(), bars[(size_t) i].lw.end());
+                auto& v = LB[(size_t) a]; for (size_t k = 0; k + 1 < w.size(); ++k) v.push_back (((uint64_t) w[k] << 32) | w[k + 1]);
+                std::sort (v.begin(), v.end()); v.erase (std::unique (v.begin(), v.end()), v.end());
+            }
+            auto lsim = [&] (int a, int b) -> double     // -1 = zu wenig Text zum Vergleichen
+            {
+                const auto& A = LB[(size_t) a]; const auto& B = LB[(size_t) b];
+                if (A.size() < 3 || B.size() < 3) return -1.0;
+                size_t i = 0, j = 0, c = 0; while (i < A.size() && j < B.size()) { if (A[i] == B[j]) { ++c; ++i; ++j; } else if (A[i] < B[j]) ++i; else ++j; }
+                return (double) c / (double) std::min (A.size(), B.size());
+            };
+            std::vector<std::vector<double>> LS ((size_t) nS, std::vector<double> ((size_t) nS, -1.0));
+            for (int a = 0; a < nS; ++a) for (int b = a + 1; b < nS; ++b) LS[(size_t) a][(size_t) b] = LS[(size_t) b][(size_t) a] = lsim (a, b);
             std::vector<std::vector<double>> SS ((size_t) nS, std::vector<double> ((size_t) nS, 1.0));
             std::vector<double> all;
             for (int a = 0; a < nS; ++a)
-                for (int b = a + 1; b < nS; ++b) { SS[(size_t) a][(size_t) b] = SS[(size_t) b][(size_t) a] = segsim (segs[(size_t) a], segs[(size_t) b]); all.push_back (SS[(size_t) a][(size_t) b]); }
+                for (int b = a + 1; b < nS; ++b)
+                {
+                    double v = segsim (segs[(size_t) a], segs[(size_t) b]);
+                    const double l = LS[(size_t) a][(size_t) b];
+                    if (l >= 0.45 && v >= 0.5) v = std::max (v, std::min (0.98, v + 0.35 * l));      // gleicher Text hebt die Ähnlichkeit an
+                    SS[(size_t) a][(size_t) b] = SS[(size_t) b][(size_t) a] = v; all.push_back (v);
+                }
             double m2 = 0, s2 = 0;
             for (double v : all) m2 += v;
             m2 /= std::max<size_t> (1, all.size());
@@ -334,6 +360,39 @@ namespace km::songparts
                 if (bestF >= 0 && bestV >= tau) { fams[(size_t) bestF].segs.push_back (a); sg.fam = bestF; }
                 else { Fam f; f.segs.push_back (a); fams.push_back (f); sg.fam = (int) fams.size() - 1; }
             }
+            // Songtext trennt, was die Musik nicht trennt: gleiche Akkorde, aber ein Teil wiederholt seinen Text (Refrain),
+            // der andere nicht (Strophen) -> zwei Familien
+            {
+                const size_t nf = fams.size();
+                for (size_t fi = 0; fi < nf; ++fi)
+                {
+                    auto& fam = fams[fi];
+                    if (fam.segs.size() < 3) continue;
+                    std::vector<int> rep, other; int known = 0;
+                    for (int a : fam.segs)
+                    {
+                        double mx = -1.0; for (int b : fam.segs) if (b != a) mx = std::max (mx, LS[(size_t) a][(size_t) b]);
+                        if (mx >= 0.0) ++known;
+                        if (mx >= 0.5) rep.push_back (a); else if (mx >= 0.0 && mx < 0.2) other.push_back (a);
+                    }
+                    if (rep.size() >= 2 && ! other.empty() && known >= 3)
+                    {
+                        Fam nfam; nfam.segs = rep;
+                        std::vector<int> keep; for (int a : fam.segs) if (std::find (rep.begin(), rep.end(), a) == rep.end()) keep.push_back (a);
+                        fam.segs = keep;
+                        fams.push_back (nfam);
+                        for (int a : fams.back().segs) segs[(size_t) a].fam = (int) fams.size() - 1;
+                    }
+                }
+            }
+            // Text-Wiederholung je Familie (Mittel der Paare mit genug Text, -1 = unbekannt)
+            auto famLyr = [&] (int fi) -> double
+            {
+                if (fi < 0 || fi >= (int) fams.size()) return -1.0;
+                double t = 0; int c = 0; const auto& f = fams[(size_t) fi].segs;
+                for (size_t x = 0; x < f.size(); ++x) for (size_t y = x + 1; y < f.size(); ++y) { const double l = LS[(size_t) segs[(size_t) f[x]].idx][(size_t) segs[(size_t) f[y]].idx]; if (l >= 0) { t += l; ++c; } }
+                return c > 0 ? t / c : -1.0;
+            };
             auto famStats = [&] ()
             {
                 for (size_t fi = 0; fi < fams.size(); ++fi)
@@ -395,7 +454,8 @@ namespace km::songparts
                             }
                         blen = occ > 0 ? blen / occ : 0;
                         const double sc = nn + 2 * (B1.e - A1.e) + 0.5 * std::min (1.0, B1.bvox * 1.5) + 0.3 * B1.stab
-                                        + 0.6 * (viaPre.count (kv.first) ? viaPre[kv.first] : 0) + 0.5 * std::min (1.0, blen / 8) - 1.5 * (occ > 0 ? (double) leads / occ : 0.0);
+                                        + 0.6 * (viaPre.count (kv.first) ? viaPre[kv.first] : 0) + 0.5 * std::min (1.0, blen / 8) - 1.5 * (occ > 0 ? (double) leads / occ : 0.0)
+                                        + 2.0 * std::max (0.0, famLyr (fb)) - 1.5 * std::max (0.0, famLyr (fa) - 0.4);     // Refrain wiederholt seinen Text
                         if (sc > bs) { bs = sc; bA = fa; bB = fb; }
                     }
                 }
@@ -406,10 +466,18 @@ namespace km::songparts
                 {
                     const auto& fam = fams[(size_t) fi];
                     const double occ = std::min (fam.n, 4) / 4.0;
-                    const double sc = 0.34 * occ + 0.26 * eRank (fam) + 0.18 * std::min (1.0, fam.bvox * 1.5) + 0.08 * fam.pos + 0.14 * (fam.n >= 2 ? fam.stab : 0.0);
+                    const double sc = 0.34 * occ + 0.26 * eRank (fam) + 0.18 * std::min (1.0, fam.bvox * 1.5) + 0.08 * fam.pos + 0.14 * (fam.n >= 2 ? fam.stab : 0.0)
+                                    + 0.35 * std::max (0.0, famLyr (fi));
                     if (sc > chorusScore) { second = chorusScore; chorusScore = sc; chorusF = fi; }
                     else if (sc > second) second = sc;
                 }
+            // Text-Gegenprobe: wiederholt eine andere Gesangs-Familie ihren Text deutlich, die gewählte aber nicht, ist jene der Refrain
+            {
+                int lyrF = -1; double lyrBest = 0.6;
+                for (int fi : vocalFams) if (fams[(size_t) fi].n >= 2) { const double l = famLyr (fi); if (l > lyrBest) { lyrBest = l; lyrF = fi; } }
+                const double cl = famLyr (chorusF);
+                if (lyrF >= 0 && lyrF != chorusF && cl >= 0.0 && cl < 0.25) { if (chorusF >= 0) patVerse = chorusF; chorusF = lyrF; }
+            }
             if (chorusF >= 0)
             {
                 for (size_t fi = 0; fi < fams.size(); ++fi)
@@ -595,7 +663,15 @@ namespace km::songparts
 
     // Aus den Merkmalen der Akkord-Analyse: Takte bilden, Merkmale je Takt, Struktur bestimmen.
     // fullMix = false (saubere Akkord-Spur): kein Gesang -> neutrale Teilnamen (Part A, B …), wie im Regelwerk.
-    inline std::vector<Part> analyze (const km::chords::full::Result& res, bool fullMix)
+    // Wort mit Zeit (Sekunden der Aufnahme) – Songtext aus der Texterkennung, optional
+    struct TimedWord { double t = 0; std::string text; };
+    inline uint32_t wordKey (const std::string& w)
+    {
+        std::string n; for (unsigned char c : w) { if (c >= 0x80) n += (char) c; else if (std::isalnum (c)) n += (char) std::tolower (c); }
+        if (n.empty()) return 0;
+        uint32_t h = 2166136261u; for (unsigned char c : n) { h ^= c; h *= 16777619u; } return h == 0 ? 1 : h;
+    }
+    inline std::vector<Part> analyze (const km::chords::full::Result& res, bool fullMix, const std::vector<TimedWord>* lyrics = nullptr)
     {
         using namespace detail;
         std::vector<Part> out;
@@ -711,6 +787,19 @@ namespace km::songparts
             std::vector<double> sv = barVoc; std::sort (sv.begin(), sv.end());
             const double lo = sv[(size_t) (0.1 * (sv.size() - 1))], hi = sv[(size_t) (0.6 * (sv.size() - 1))];
             for (int i = 0; i < nBars; ++i) bars[(size_t) i].I[rVox] = hi - lo > 1e-6 ? std::clamp ((barVoc[(size_t) i] - lo) / (hi - lo), 0.0, 1.0) : 0.0;
+        }
+        // Songtext in die Takte: Wörter je Takt; mit erkanntem Text ist auch klar, wo gesungen wird
+        if (lyrics != nullptr && lyrics->size() >= 12)
+        {
+            for (auto& w : *lyrics)
+            {
+                const double f = w.t * 100.0;                                   // Bilder (10 ms)
+                const auto it = std::upper_bound (barStart.begin(), barStart.end(), f);
+                const int bi = (int) (it - barStart.begin()) - 1;
+                if (bi < 0 || bi >= nBars) continue;
+                if (const uint32_t k = wordKey (w.text)) bars[(size_t) bi].lw.push_back (k);
+            }
+            for (auto& B : bars) if (B.lw.size() >= 3) B.I[rVox] = std::max (B.I[rVox], 0.6);
         }
         const auto segs = structure (bars, true);
         for (auto& sg : segs)

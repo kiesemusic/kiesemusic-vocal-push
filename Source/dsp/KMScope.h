@@ -52,7 +52,7 @@ private:
 class SampleRing
 {
 public:
-    static constexpr uint32_t kSize = 16384, kMask = kSize - 1;
+    static constexpr uint32_t kSize = 32768, kMask = kSize - 1;
     inline void push (float v) noexcept { const uint32_t w = wIdx.load (std::memory_order_relaxed); buf[w & kMask] = v; wIdx.store (w + 1, std::memory_order_release); }
     uint32_t writeIndex() const noexcept { return wIdx.load (std::memory_order_acquire); }
     float at (uint32_t i) const noexcept { return buf[i & kMask]; }

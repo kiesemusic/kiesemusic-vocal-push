@@ -172,16 +172,23 @@ void Document::analyse (SourceData& sd, const std::vector<double>* grid)
     watch.stopThread (30000);      // nie hart beenden: er könnte gerade die Datei schreiben
     if (threadShouldExit() || sd.dead) return;
     sd.phase = 2; sd.progress = 0.96f;
-    auto parts = km::songparts::analyze (full, full.percussive > 0.28);
+    const bool fullMix = full.percussive > 0.28;
+    std::vector<km::songparts::TimedWord> tw;          // Songtext schon da (z. B. aus dem Speicher)? Dann gleich mit einrechnen
+    { const juce::ScopedLock sl (sd.textLock); for (auto& w : sd.words) tw.push_back ({ w.a, w.text }); }
+    auto parts = km::songparts::analyze (full, fullMix, tw.size() >= 12 ? &tw : nullptr);
     sd.progress = 1.0f;
+    auto keep = std::make_shared<km::chords::full::Result> (std::move (full));
     const juce::ScopedWriteLock wl (modelLock);   // Ergebnisse auf einmal tauschen (Zeitleiste liest unter Lese-Sperre)
     sd.chords = std::move (res);
-    sd.chordsFull = std::move (full.chord);
-    sd.qualFull = std::move (full.quality);
-    sd.percussive = (float) full.percussive;
-    sd.gridUsed = full.gridUsed;
+    sd.chordsFull = keep->chord;
+    sd.qualFull = keep->quality;
+    sd.percussive = (float) keep->percussive;
+    sd.gridUsed = keep->gridUsed;
     sd.gridUsedBeats = grid != nullptr ? *grid : std::vector<double>();
     sd.parts = std::move (parts);
+    sd.partsWithText = tw.size() >= 12;
+    sd.fullMix = fullMix;
+    sd.fullRes = std::move (keep);
 }
 
 // Tempo-Raster der DAW (ARA-Tempoliste) in Schläge der jeweiligen Aufnahme umrechnen – läuft auf dem Message-Thread
@@ -611,6 +618,22 @@ std::vector<std::shared_ptr<SourceData>> Document::textTodo (const juce::String&
     return out;
 }
 
+// Songtext fertig: Songteile noch einmal bestimmen, diesmal mit dem Text (wiederholter Text = Refrain).
+// Die Merkmale der Akkord-Analyse liegen schon bereit, das dauert nur einen Augenblick.
+void Document::partsFromText (SourceData& sd)
+{
+    std::shared_ptr<const km::chords::full::Result> fr;
+    { const juce::ScopedTryReadLock lk (modelLock); if (! lk.isLocked()) return; fr = sd.fullRes; }
+    if (fr == nullptr) return;
+    std::vector<km::songparts::TimedWord> tw;
+    { const juce::ScopedLock sl (sd.textLock); for (auto& w : sd.words) tw.push_back ({ w.a, w.text }); }
+    if (tw.size() < 12) return;
+    auto parts = km::songparts::analyze (*fr, sd.fullMix, &tw);
+    if (parts.empty()) return;
+    { const juce::ScopedWriteLock wl (modelLock); sd.parts = std::move (parts); sd.partsWithText = true; }
+    dirty = true; notify();
+}
+
 void Document::runText()
 {
     auto& th = textThread; LyricEar ear; static const char* langs[] = { "", "auto", "de", "en" };
@@ -638,7 +661,7 @@ void Document::runText()
                 if (cached)
                 {
                     { const juce::ScopedLock sl (sd->textLock); sd->words = std::move (w); sd->language = lang; sd->textFor = want; }
-                    sd->textProgress = 1.0f; sd->textState = SourceData::tDone; worked = true; dirty = true; notify(); continue;
+                    sd->textProgress = 1.0f; sd->textState = SourceData::tDone; partsFromText (*sd); worked = true; dirty = true; notify(); continue;
                 }
                 if (m < 0) { sd->textState = SourceData::tWait; continue; }
                 sd->textProgress = 0; sd->textStage = 0; sd->textLeft = -1.0f; sd->textState = SourceData::tListen; dirty = true; notify();
@@ -649,7 +672,7 @@ void Document::runText()
                     [&] (float p) { sd->textProgress = p; const int v = juce::roundToInt (p * 100.0f); if (v != shown) { shown = v; dirty = true; notify(); } },
                     [&] (const std::vector<LyricWord>& all) { { const juce::ScopedLock sl (sd->textLock); sd->words = all; sd->language = lang; } w = all; dirty = true; notify(); }, err,
                     [&] (int st, float left) { sd->textStage = st; sd->textLeft = left; });
-                if (ok) { { const juce::ScopedLock sl (sd->textLock); sd->textFor = want; } sd->textProgress = 1.0f; sd->textState = SourceData::tDone; lyrics::saveCache (lyrics::cacheFile (sd->fingerprint, langs[mode], m), w, lang); }
+                if (ok) { { const juce::ScopedLock sl (sd->textLock); sd->textFor = want; } sd->textProgress = 1.0f; sd->textState = SourceData::tDone; lyrics::saveCache (lyrics::cacheFile (sd->fingerprint, langs[mode], m), w, lang); partsFromText (*sd); }
                 else if (stop()) sd->textState = SourceData::tWait;
                 else { sd->textState = SourceData::tWait; const juce::ScopedLock sl (textErrLock); textErr = err.isNotEmpty() ? err : kmlang::tr ("Lyrics detection failed.", "Die Texterkennung ist fehlgeschlagen."); }
                 worked = true; dirty = true; notify();

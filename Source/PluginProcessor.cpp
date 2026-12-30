@@ -148,6 +148,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     fl (pid::output,  "Output", -24, 6, 0, db);
     // CLEAN UP
     bl (pid::mainOn, "Main On", true);
+    bl (pid::bodyX, "Body Plus", false);              // "+": LOW END+ – BODY reicht bis 200 % (dünne Stimmen: mehr Tiefe und Volumen)
     bl (pid::pushX, "Push Extreme", false);           // "+": PUSH reicht von 100 bis 200 %                 // aus = keine Kompression aus dem Plugin
     bl (pid::cleanOn, "Clean Up On", true);
     fl (pid::lift,    "Lift Quiet Syllables", 0, 100, 0, pct);
@@ -222,7 +223,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         fl (pid::hxRevSize, "Chord Reverb Size", 0, 100, 60, pct);
         fl (pid::hxRevDuck, "Chord Reverb Ducking", 0, 100, 30, pct);
         fl (pid::hxRevVocal, "Chord Reverb Vocal Level", 0, 100, 100, pct);   // Stimm-Hall
-        fl (pid::hxRevSynth, "Chord Reverb Synth Level", 0, 100, 65, pct);    // Synth-Glide (GLIDE PAD)
+        fl (pid::hxRevSynth, "Chord Reverb Synth Level", 0, 100, 0, pct);    // Synth-Glide (GLIDE PAD)
         ch (pid::hxRevVoicing, "Chord Reverb Voicing", choices::hxVoicings, 0);
         ch (pid::hxRevGlideDiv, "Chord Reverb Glide", choices::hxGlideDivs, 1);
         ch (pid::hxRevType, "Chord Reverb Type", choices::hxRevTypes, 0);
@@ -488,8 +489,11 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     blockPpq = ppq + buffer.getNumSamples() * bpm / 60.0 / baseRate;   // für Hosts ohne Position
 
     km::ChainParams p;
-    p.push = get (pid::push) / 100.0f + (get (pid::pushX) > 0.5f ? 1.0f : 0.0f);   // EXTREME: 100 .. 200 % p.compType = choices::compEngine[jlimit (0, 2, (int) get (pid::compType))];   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
-    p.body = get (pid::body) / 100.0f; p.outputDb = get (pid::output);   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
+    p.push = get (pid::push) / 100.0f + (get (pid::pushX) > 0.5f ? 1.0f : 0.0f);   // EXTREME: 100 .. 200 %
+    p.pushKnob = get (pid::push) / 100.0f;
+    p.compType = choices::compEngine[jlimit (0, 2, (int) get (pid::compType))];   p.gainDb = get (pid::gain);   p.tone = get (pid::tone) / 100.0f;
+    p.body = jlimit (-1.0f, 2.0f, get (pid::body) / 100.0f + (get (pid::bodyX) > 0.5f ? 1.0f : 0.0f));   // LOW END+: 0 .. 200 %
+    p.outputDb = get (pid::output);   p.mix = get (pid::mix) / 100.0f; p.limiter = get (pid::limiter) > 0.5f;
     p.cleanOn = get (pid::cleanOn) > 0.5f; p.colorOn = get (pid::colorOn) > 0.5f; p.spaceOn = get (pid::spaceOn) > 0.5f;
     p.satOn = get (pid::satOn) > 0.5f; p.lofiOn = get (pid::lofiOn) > 0.5f; p.dblOn = get (pid::dblOn) > 0.5f;
     p.lift = get (pid::lift) / 100.0f;   p.tame = get (pid::tame) / 100.0f;

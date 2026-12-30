@@ -14,6 +14,7 @@
 #include "KMVelvet.h"
 #include "KMHarmonicFx.h"
 #include "KMColor.h"
+#include "KMBodyEngine.h"
 #include "KMCreative.h"
 
 namespace km
@@ -21,6 +22,7 @@ namespace km
 
 struct ChainParams
 {
+    float pushKnob = 0.5f;           // Stellung des PUSH-Reglers 0..1 (ohne PLUS-Aufschlag)
     float push = 0.5f, gainDb = 0.0f, tone = 0.0f, body = 0.0f, mix = 1.0f, outputDb = 0.0f;
     float lift = 0.0f, tame = 0.0f;
     bool  limiter = true, cleanOn = true, colorOn = true, spaceOn = true, satOn = true, lofiOn = false, dblOn = true;
@@ -128,7 +130,7 @@ public:
         for (auto& d : pushDelay) d.prepare (compLatency() + 8);
         for (auto& d : velDelay) d.prepare (compLatency() + 8);
         for (auto& d : bypDelay) d.prepare (compLatency() + 8);
-        tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs); manEq.prepare (fs);
+        tone.prepare (fs); body.prepare (fs); bodyE.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs); manEq.prepare (fs); eqDecim = std::max (1, (int) std::lround (fs / 48000.0)); eqAccN = 0; eqAccPre = eqAccPost = 0.0;
         for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
         for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
         smoothC = timeCoef (20.0, fs);
@@ -146,20 +148,21 @@ public:
     }
     void reset()
     {
-        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); for (auto& d : bypDelay) d.reset(); tone.reset(); manEq.reset();
+        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); for (auto& d : bypDelay) d.reset(); tone.reset(); bodyE.reset(); manEq.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
         for (auto& d : popDeltaDly) d.reset();
         for (auto& d : deltaDly) d.reset();
-        cons.reset(); gmPre = gmPost = 0.0; deltaK = 0.0; levInit = false; levRef = -30.0; levGr = 0.0; levG = 1.0; trimG = 1.0;
+        cons.reset(); gmPre = gmPost = 0.0; deltaK = 0.0; levInit = false; levRef = -30.0; levGr = 0.0; levG = 1.0; trimG = 1.0; levK = 0.0;
     }
     const ScopeRing& scope() const { return scopeRing; }
     // MANUAL EQ: Analyzer (nur befüllt, solange das EQ-Fenster offen ist)
     std::atomic<bool> eqView { false };
     SampleRing eqPre, eqPost;
+    int eqDecim = 1, eqAccN = 0; double eqAccPre = 0.0, eqAccPost = 0.0;
     const eq::ManualEq& manualEq() const { return manEq; }
-    double chainRate() const { return fs; }
+    double chainRate() const { return fs / eqDecim; }      // Abtastrate der Analyzer-Ringe
     bool deltaActive() const { return deltaK > 0.0 || target.dDepop || target.dBreath || target.dDeess || target.dDereverb; }
     InputRider& inputRider() { return rider; }
     double extremeRef() const { return ratio0; }
@@ -173,7 +176,7 @@ public:
         numCh = std::min (numCh, 2);
         const auto& p = target;
         if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; compK = p.compOn ? 1.0 : 0.0; for (int t = 0; t < 3; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
-        tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
+        tone.update (p.tone); body.update (std::min (0.0f, p.body)); bodyE.setAmount (std::max (0.0f, p.body)); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
         for (int b = 0; b < eq::kBands; ++b) manEq.setBand (b, p.eqBands[(size_t) b]);
         manEq.setGlobal (p.eqOn, p.eqAuto, p.eqOutDb);
         manEq.soloFreq = p.eqSoloHz; manEq.soloQ = p.eqSoloQ; manEq.setSolo (p.eqOn ? p.eqSolo : -1);
@@ -220,6 +223,17 @@ public:
                 l = ul + cleanK * (cl - ul); r = ur + cleanK * (cr - ur);
             }
 
+            // --- MANUAL EQ: vor dem Kompressor (formt, was der Kompressor hört), unabhängig vom COLOR-Schalter
+            {
+                const double pre = 0.5 * (l + (numCh > 1 ? r : l));
+                if (manEq.active()) manEq.process (l, r, numCh);
+                if (eqCapture)
+                {   // Analyzer: auf ~48 kHz zurückgerechnet (Mittel über die Überabtastung) – feine Auflösung im Bass
+                    eqAccPre += pre; eqAccPost += 0.5 * (l + (numCh > 1 ? r : l));
+                    if (++eqAccN >= eqDecim) { eqPre.push ((float) (eqAccPre / eqDecim)); eqPost.push ((float) (eqAccPost / eqDecim)); eqAccPre = eqAccPost = 0.0; eqAccN = 0; }
+                }
+            }
+
             // --- MAIN
             // Kompressor-Typ: alle laufen mit (warm), Umschalten blendet weich über; gleiche Latenz wie PUSH
             if (p.compType == 2 && typeW[2] <= 0.0) { velvet.prepare (fs); for (auto& d : velDelay) d.reset(); }   // VELVET frisch starten
@@ -250,14 +264,18 @@ public:
                 // danach träger Pegelabgleich auf die Lautstärke bei 100 %
                 // GAIN-MATCH für EXTREME: gleiche Lautheit wie bei 100 % (Vergleich direkt vor/nach der Nivellierstufe)
                 {
+                    // Nivellierer und Lautheitsabgleich rechnen IMMER mit – ohne PLUS so, als wäre PLUS an (mit der jetzigen Knopf-Stellung).
+                    // Beim Einschalten ist alles schon eingeschwungen: kein Lautstärke-Loch, sofort der volle Effekt (nur 30 ms Überblendung).
                     const double pre2 = outL * outL + outR * outR;
-                    if (ex > 0.0 || levG < 0.999) levelerProcess (outL, outR, ex);
-                    outL *= trimG; outR *= trimG;
-                    const double out2 = outL * outL + outR * outR;
-                    if (l * l + r * r > 2.0e-5) { gmPre += gmC * (pre2 - gmPre); gmPost += gmC * (out2 - gmPost); }
-                    // Regelschleife: Lautheit nach dem Abgleich = Lautheit bei 100 %
-                    if (ex > 0.0 && gmPost > 1.0e-12) trimG = std::clamp (trimG + trimC * trimG * (std::sqrt (gmPre / gmPost) - 1.0), 1.0, 10.0);
-                    else trimG += trimC * (1.0 - trimG);
+                    const double exUse = std::max (ex, (double) p.pushKnob);
+                    levelerTrack (outL, outR, exUse);
+                    const double gAct = levG * trimG, post2 = pre2 * gAct * gAct;
+                    if (l * l + r * r > 2.0e-5) { gmPre += gmC * (pre2 - gmPre); gmPost += gmC * (post2 - gmPost); }
+                    // Regelschleife: Lautheit nach dem Abgleich = Lautheit ohne Nivellierer (= bei 100 %)
+                    if (gmPost > 1.0e-12) trimG = std::clamp (trimG + trimC * trimG * (std::sqrt (gmPre / gmPost) - 1.0), 1.0, 10.0);
+                    levK = std::clamp (levK + (ex > 0.0 ? fadeStep : -fadeStep), 0.0, 1.0);
+                    const double gOut = 1.0 + levK * (gAct - 1.0);
+                    outL *= gOut; outR *= gOut;
                 }
                 // Überbrücken (gleiche Laufzeit): verzögertes Eingangssignal statt Kompressor
                 bypDelay[0].push (l); bypDelay[1].push (r);
@@ -273,8 +291,10 @@ public:
             // --- COLOR
             if (colorK > 0.0)
             {
-                double cl = body.process (tone.process (l, 0), 0);
-                double cr = numCh > 1 ? body.process (tone.process (r, 1), 1) : cl;
+                double cl = tone.process (l, 0), cr = numCh > 1 ? tone.process (r, 1) : cl;
+                // BODY: minus = alter Entdröhner, plus = Stimm-Engine (folgt dem Grundton, LOW END+ bis 200 %)
+                if (p.body > 0.0005f) { bodyE.analyse (0.5 * (cl + cr)); cl = bodyE.process (cl, 0); if (numCh > 1) cr = bodyE.process (cr, 1); else cr = cl; }
+                else { cl = body.process (cl, 0); if (numCh > 1) cr = body.process (cr, 1); else cr = cl; }
                 const float sa = p.satOn ? p.satAmt : 0.0f;
                 fSat = std::max (fSat, std::max (std::abs (cl), std::abs (cr)));
                 cl = sat.process (cl, 0, p.satType, sa);
@@ -285,10 +305,6 @@ public:
                 doubler.process (cl, cr, numCh, p.dblOn ? p.width : 0.0f);
                 l += colorK * (cl - l); r += colorK * (cr - r);
             }
-            // --- MANUAL EQ (Feinabstimmung, unabhängig vom COLOR-Schalter)
-            if (eqCapture) eqPre.push ((float) (0.5 * (l + (numCh > 1 ? r : l))));
-            if (manEq.active()) manEq.process (l, r, numCh);
-            if (eqCapture) eqPost.push ((float) (0.5 * (l + (numCh > 1 ? r : l))));
             l *= g; r *= g;
 
             // --- Parallel-Mix mit latenzausgeglichenem Dry
@@ -332,9 +348,9 @@ private:
     static constexpr double kRatio0[3] = { 3.5, 8.9, 2.0 };   // typischer Pegel 100 % / Eingang je Kompressor (falls direkt mit EXTREME gestartet)
     // Nivellierstufe für EXTREME: RMS im Vokalbereich (150 Hz – 2,5 kHz), weiche Kennlinie, langsames Release
     double levPw = 1.0e-9, levRef = -30.0, levGr = 0.0, levG = 1.0, inLvl = 0.0, preLvl = 0.0, ratio0 = -1.0, trimG = 1.0, lvlC = 0.0, trimC = 0.0;
-    double levRmsC = 0.0, levRefC = 0.0, levAtt = 0.0, levRel = 0.0; bool levInit = false;
+    double levK = 0.0, levRmsC = 0.0, levRefC = 0.0, levAtt = 0.0, levRel = 0.0; bool levInit = false;
     Biquad levHp, levLp;
-    void levelerProcess (double& l, double& r, double ex)
+    void levelerTrack (double l, double r, double ex)       // misst und rechnet die Absenkung, verändert das Signal nicht
     {
         const double m = 0.5 * (l + r);
         const double sc = levLp.process (levHp.process (m, 0), 0);
@@ -348,10 +364,9 @@ private:
         // Konsonanten und Pausen (wenig Vokal-Energie): Verstärkung einfrieren, sonst springt der nächste Vokal hoch
         if (x > levRef - 6.0) levGr += (gr > levGr ? levAtt : levRel) * (gr - levGr);
         levG = dbToGain (-levGr);
-        l *= levG; r *= levG;
     }
     std::array<DelayLine, 2> altDelay; double typeW[3] = { 1.0, 0.0, 0.0 };
-    ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
+    ToneShaper tone; BodyShelf body; BodyEngine bodyE; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;
 
     eq::ManualEq manEq;

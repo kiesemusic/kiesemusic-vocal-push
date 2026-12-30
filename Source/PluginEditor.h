@@ -137,12 +137,13 @@ private:
     MainMeters meters;
     kmui::PowerButton mainPower;   // MAIN an/aus
     juce::TextButton pushXBtn { "+" };   // EXTREME: PUSH 100 .. 200 %
+    juce::TextButton bodyXBtn { "+" };   // LOW END+: BODY bis 200 %
     juce::TextButton eqBtn { "MANUAL EQ" };             // öffnet das EQ-Fenster
 public:
     std::unique_ptr<juce::Component> eqWindow;
     void openEq();
 private:
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> pushXAtt; bool pushXShown = false;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> pushXAtt, bodyXAtt; bool pushXShown = false, bodyXShown = false;
     // CLEAN UP
     kmui::PowerButton cleanPower;
     kmui::VisualScreen riderScreen { "INPUT RIDER" }, deessScreen { "DE-ESSER" }, breathScreen { "BREATH" },

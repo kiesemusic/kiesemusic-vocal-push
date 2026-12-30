@@ -41,6 +41,7 @@ public:
         startTimerHz (30);
     }
     std::function<void (int)> onSelect;          // Band ausgewählt (für die Leiste unten)
+    std::function<void()> onSoloChanged;
     int selected = -1;
     int analyzerMode = 2;                        // 0 aus, 1 vorher, 2 nachher, 3 beides
     float range = 18.0f;                         // ± dB der Anzeige
@@ -303,20 +304,22 @@ public:
         const bool on = val (b, "On") > 0.5f;
         m.addItem (1, on ? tr ("Bypass band", "Band umgehen") : tr ("Enable band", "Band einschalten"));
         m.addItem (2, tr ("Delete band", "Band löschen"));
+        m.addItem (3, tr ("Solo (listen to this band)", "Solo (nur dieses Band hören)"), true, soloLatched && selected == b);
         m.showMenuAsync (PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, b] (int r)
         {
             if (r >= 100 && r < 100 + typeNames().size()) gesture (b, "Type", [&] { setVal (b, "Type", (float) (r - 100)); });
             else if (r >= 200 && r < 200 + keq::kSlopeCount) gesture (b, "Slope", [&] { setVal (b, "Slope", (float) (r - 200)); });
             else if (r == 1) gesture (b, "On", [&] { setVal (b, "On", val (b, "On") > 0.5f ? 0.0f : 1.0f); });
             else if (r == 2) removeBand (b);
+            else if (r == 3) { select (b); setSoloLatched (! (soloLatched && selected == b)); if (onSoloChanged) onSoloChanged(); }
             if (onSelect) onSelect (selected);
             repaint();
         });
     }
 
 private:
-    static constexpr int kOrder = 13, kN = 1 << kOrder;   // 8192 Punkte
-    static constexpr int kCols = 512;
+    static constexpr int kOrder = 14, kN = 1 << kOrder;   // 16384 Punkte bei ~48 kHz: 2,9 Hz Raster – auch der Bass ist fein aufgelöst
+    static constexpr int kCols = 1600;                    // ein Wert je Bildschirm-Spalte (auch auf 4K)
 
     void startSolo (int b) { soloBand = b; updateSolo(); }
     void updateSolo()
@@ -327,10 +330,22 @@ private:
         proc.eqSoloQ = (t == keq::LowCut || t == keq::HighCut || t == keq::LowShelf || t == keq::HighShelf || t == keq::Tilt) ? 0.7f : jmax (0.5f, val (soloBand, "Q"));
         proc.eqSolo = soloBand;
     }
-    void stopSolo() { soloBand = -1; proc.eqSolo = -1; }
+    void stopSolo() { soloBand = -1; if (! soloLatched) proc.eqSolo = -1; }
 
     void timerCallback() override
     {
+        // SOLO gedrückt: das gewählte Band bleibt hörbar und folgt Frequenz/Q (auch beim Drehen an den Reglern unten)
+        if (soloLatched && soloBand < 0)
+        {
+            if (selected >= 0 && val (selected, "On") > 0.5f)
+            {
+                const int t = (int) val (selected, "Type");
+                proc.eqSoloHz = val (selected, "Freq");
+                proc.eqSoloQ = (t == keq::LowCut || t == keq::HighCut || t == keq::LowShelf || t == keq::HighShelf || t == keq::Tilt) ? 0.7f : jmax (0.5f, val (selected, "Q"));
+                proc.eqSolo = selected;
+            }
+            else proc.eqSolo = -1;
+        }
         if (analyzerMode > 0) { readSpectrum (proc.eqPreRing(), specPre, lastPre); readSpectrum (proc.eqPostRing(), specPost, lastPost); }
         repaint();
     }
@@ -338,30 +353,48 @@ private:
     {
         const uint32_t w = ring.writeIndex();
         const bool fresh = w != last; last = w;
-        if (! fresh) { for (auto& s : spec) s = jmax (-120.0f, s - 1.5f); return; }
+        if (! fresh) { for (auto& s : spec) s = jmax (-120.0f, s - 1.2f); return; }
         for (int i = 0; i < kN; ++i) { work[(size_t) i] = ring.at (w - (uint32_t) kN + (uint32_t) i) * win[(size_t) i]; work[(size_t) (kN + i)] = 0.0f; }
         fft->performFrequencyOnlyForwardTransform (work.data());
         const double fsr = proc.eqRate(), binHz = fsr / kN;
+        // Leistung je Bin, dazu laufende Summe: so lässt sich jedes Frequenzband in einem Schritt mitteln
+        const int nb = kN / 2;
+        for (int b = 0; b <= nb; ++b) { const double m = work[(size_t) b] * 2.0 / (kN * 0.5); power[(size_t) b] = m * m; }
+        cum[0] = 0.0; for (int b = 0; b <= nb; ++b) cum[(size_t) b + 1] = cum[(size_t) b] + power[(size_t) b];
+        auto bandPower = [&] (double fa, double fb) -> double
+        {
+            // Mittel der Leistung zwischen fa und fb, mit anteiligen Rand-Bins (stufenlos, keine Treppen)
+            const double a = jlimit (0.0, (double) nb, fa / binHz), b = jlimit (a + 1.0e-6, (double) nb, fb / binHz);
+            auto at = [&] (double x) { const int i = jlimit (0, nb, (int) x); const double fr = x - i; return cum[(size_t) i] + fr * power[(size_t) i]; };
+            return (at (b + 0.5) - at (a + 0.5)) / (b - a);
+        };
         for (int c = 0; c < kCols; ++c)
         {
-            const double f0 = 20.0 * std::pow (1000.0, (double) c / kCols), f1 = 20.0 * std::pow (1000.0, (double) (c + 1) / kCols);
-            int b0 = (int) (f0 / binHz), b1 = jmax (b0 + 1, (int) (f1 / binHz) + 1);
-            b0 = jlimit (1, kN / 2 - 1, b0); b1 = jlimit (b0 + 1, kN / 2, b1);
-            float m = 0.0f; for (int b = b0; b < b1; ++b) m = jmax (m, work[(size_t) b]);
-            const float db = 20.0f * std::log10 (m * 4.0f / kN + 1e-9f) + 4.5f * (float) std::log2 (std::sqrt (f0 * f1) / 1000.0);   // +4,5 dB/Okt. Neigung (wie man Stimmen hört)
-            spec[(size_t) c] = db > spec[(size_t) c] ? db : jmax (db, spec[(size_t) c] - 1.5f);
+            const double fc = 20.0 * std::pow (1000.0, (c + 0.5) / kCols);
+            // Glättung 1/24 Oktave, mindestens 1,5 Bins breit (im Bass wird zwischen den Bins weich interpoliert)
+            const double half = jmax (fc * 0.0145, binHz * 0.75);
+            const double pw = bandPower (fc - half, fc + half);
+            const float db = 10.0f * (float) std::log10 (pw + 1e-18) + 4.5f * (float) std::log2 (fc / 1000.0);     // +4,5 dB/Okt. Neigung (wie man Stimmen hört)
+            float& o = spec[(size_t) c];
+            o = db > o ? o + 0.75f * (db - o) : jmax (db, o - 1.2f);          // schnell hoch, weich herunter
         }
     }
     void drawAnalyzer (Graphics& g, Rectangle<float> r)
     {
         auto yA = [&] (float db) { return r.getBottom() - jlimit (0.0f, 1.0f, (db + 90.0f) / 90.0f) * r.getHeight(); };
+        const int px = jlimit (64, kCols, (int) r.getWidth());               // eine Stützstelle je Pixel
+        auto sample = [&] (const std::array<float, kCols>& s, int i)            // Spalte i (von px) aus den kCols Werten, linear
+        {
+            const float x = (i + 0.5f) / px * kCols - 0.5f; const int k = jlimit (0, kCols - 2, (int) std::floor (x)); const float fr = jlimit (0.0f, 1.0f, x - k);
+            return s[(size_t) k] + fr * (s[(size_t) k + 1] - s[(size_t) k]);
+        };
         auto draw = [&] (const std::array<float, kCols>& s, bool filled, Colour c)
         {
             Path p; p.startNewSubPath (r.getX(), r.getBottom());
-            for (int i = 0; i < kCols; ++i) p.lineTo (r.getX() + r.getWidth() * (i + 0.5f) / kCols, yA (s[(size_t) i]));
+            for (int i = 0; i < px; ++i) p.lineTo (r.getX() + r.getWidth() * (i + 0.5f) / px, yA (sample (s, i)));
             p.lineTo (r.getRight(), r.getBottom());
-            if (filled) { p.closeSubPath(); g.setGradientFill (ColourGradient (c.withAlpha (0.16f), 0, r.getY(), c.withAlpha (0.03f), 0, r.getBottom(), false)); g.fillPath (p); }
-            else { g.setColour (c.withAlpha (0.35f)); g.strokePath (p, PathStrokeType (1.0f)); }
+            if (filled) { p.closeSubPath(); g.setGradientFill (ColourGradient (c.withAlpha (0.18f), 0, r.getY(), c.withAlpha (0.03f), 0, r.getBottom(), false)); g.fillPath (p); }
+            else { g.setColour (c.withAlpha (0.45f)); g.strokePath (p, PathStrokeType (1.2f, PathStrokeType::curved, PathStrokeType::rounded)); }
         };
         if (analyzerMode == 1 || analyzerMode == 3) draw (specPre, analyzerMode == 1, analyzerMode == 1 ? Colours::white : col::orange);
         if (analyzerMode >= 2) { draw (specPost, true, Colours::white); draw (specPost, false, Colours::white); }
@@ -370,10 +403,89 @@ private:
     KMVocalPushProcessor& proc;
     std::unique_ptr<dsp::FFT> fft;
     std::vector<float> win, work;
+    std::vector<double> power = std::vector<double> ((size_t) kN / 2 + 2), cum = std::vector<double> ((size_t) kN / 2 + 3);
     std::array<float, kCols> specPre {}, specPost {};
     uint32_t lastPre = 0, lastPost = 0;
     int hoverBand = -1, dragBand = -1, soloBand = -1;
+public:
+    bool soloLatched = false;                    // SOLO-Knopf: gewähltes Band dauerhaft vorhören
+    void setSoloLatched (bool on) { soloLatched = on; if (! on && soloBand < 0) proc.eqSolo = -1; repaint(); }
+private:
     float startF = 1000, startG = 0; Point<float> startPos;
+};
+
+//==============================================================================
+// Rückgängig / Wiederholen für den ganzen EQ. Eine Änderung zählt als ein Schritt, sobald die Maus los ist
+// und die Werte kurz ruhig stehen (ein ganzer Zieh- oder Mausrad-Vorgang = ein Schritt).
+class EqHistory : private Timer
+{
+public:
+    explicit EqHistory (KMVocalPushProcessor& p) : proc (p)
+    {
+        keys.add (pid::eqOn); keys.add (pid::eqAuto); keys.add (pid::eqOut);
+        for (int b = 0; b < keq::kBands; ++b) for (auto* k : { "On", "Type", "Freq", "Gain", "Q", "Slope", "DynR", "DynT" }) keys.add (pid::eqB (b, k));
+        committed = now(); startTimerHz (20);
+    }
+    std::function<void()> onApplied, onState;
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    void undo() { settle (true); if (undoStack.empty()) return; redoStack.push_back (committed); apply (undoStack.back()); undoStack.pop_back(); }
+    void redo() { settle (true); if (redoStack.empty()) return; undoStack.push_back (committed); apply (redoStack.back()); redoStack.pop_back(); }
+private:
+    using Snap = std::vector<float>;
+    Snap now() const { Snap v; v.reserve ((size_t) keys.size()); for (auto& k : keys) v.push_back (proc.apvts.getRawParameterValue (k)->load()); return v; }
+    static bool differs (const Snap& a, const Snap& b) { for (size_t i = 0; i < a.size(); ++i) if (std::abs (a[i] - b[i]) > 1.0e-5f * (1.0f + std::abs (a[i]))) return true; return false; }
+    void apply (const Snap& v)
+    {
+        for (int i = 0; i < keys.size(); ++i)
+            if (auto* p = proc.apvts.getParameter (keys[i]); p != nullptr && std::abs (proc.apvts.getRawParameterValue (keys[i])->load() - v[(size_t) i]) > 1.0e-6f)
+            { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (v[(size_t) i])); p->endChangeGesture(); }
+        committed = v; pending = false;
+        if (onApplied) onApplied();
+        if (onState) onState();
+    }
+    // force = sofort übernehmen (vor Rückgängig), sonst nur, wenn die Maus los ist und die Werte 250 ms ruhig sind
+    void settle (bool force)
+    {
+        const auto cur = now();
+        if (! differs (cur, committed)) { pending = false; return; }
+        if (! force)
+        {
+            if (! pending || differs (cur, lastSeen)) { pending = true; lastSeen = cur; since = Time::getMillisecondCounter(); return; }
+            if (ModifierKeys::currentModifiers.isAnyMouseButtonDown() || Time::getMillisecondCounter() - since < 250) return;
+        }
+        undoStack.push_back (committed); if (undoStack.size() > 200) undoStack.erase (undoStack.begin());
+        redoStack.clear(); committed = cur; pending = false;
+        if (onState) onState();
+    }
+    void timerCallback() override { settle (false); }
+
+    KMVocalPushProcessor& proc;
+    StringArray keys;
+    Snap committed, lastSeen; bool pending = false; uint32 since = 0;
+    std::vector<Snap> undoStack, redoStack;
+};
+
+// Pfeil-Knopf (Rückgängig / Wiederholen)
+class ArrowButton : public Button
+{
+public:
+    explicit ArrowButton (bool left) : Button (left ? "undo" : "redo"), isLeft (left) {}
+    void paintButton (Graphics& g, bool hi, bool down) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (Colours::white.withAlpha (down ? 0.16f : hi ? 0.10f : 0.05f)); g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (Colours::white.withAlpha (0.14f)); g.drawRoundedRectangle (r, 7.0f, 1.0f);
+        const auto c = r.getCentre(); const float s = 6.0f;
+        Path p; p.addCentredArc (c.x, c.y + 2.0f, s, s, 0.0f, isLeft ? -MathConstants<float>::halfPi * 1.4f : MathConstants<float>::halfPi * 1.4f, 0.0f, true);
+        g.setColour (Colours::white.withAlpha (isEnabled() ? 0.85f : 0.25f)); g.strokePath (p, PathStrokeType (1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+        const float ex = c.x + (isLeft ? -1.0f : 1.0f) * s * std::sin (MathConstants<float>::halfPi * 1.4f), ey = c.y + 2.0f - s * std::cos (MathConstants<float>::halfPi * 1.4f);
+        Path h; const float d = isLeft ? 1.0f : -1.0f;
+        h.addTriangle (ex - 3.2f * d, ey - 3.6f, ex + 3.6f * d, ey - 1.0f, ex - 1.6f * d, ey + 3.4f);
+        g.fillPath (h);
+    }
+private:
+    bool isLeft;
 };
 
 //==============================================================================
@@ -381,7 +493,7 @@ private:
 class EqWindow : public Component
 {
 public:
-    EqWindow (KMVocalPushProcessor& p) : proc (p), graph (p), eqPower (p.apvts, pid::eqOn), autoGain (p.apvts, pid::eqAuto, "AUTO GAIN"),
+    EqWindow (KMVocalPushProcessor& p) : proc (p), graph (p), history (p), eqPower (p.apvts, pid::eqOn), autoGain (p.apvts, pid::eqAuto, "AUTO GAIN"),
                                          output (p.apvts, pid::eqOut, tr ("OUTPUT", "AUSGANG"))
     {
         addAndMakeVisible (graph);
@@ -395,9 +507,23 @@ public:
         anaSel.onChange = [this] (int i) { graph.analyzerMode = i; graph.repaint(); };
         rangeSel.items = { "6 dB", "12 dB", "18 dB", "30 dB" }; rangeSel.current = 2;
         rangeSel.onChange = [this] (int i) { static const float r[] = { 6, 12, 18, 30 }; graph.range = r[i]; graph.repaint(); };
-        addAndMakeVisible (bandOn); addAndMakeVisible (delBtn);
+        addAndMakeVisible (bandOn); addAndMakeVisible (delBtn); addAndMakeVisible (soloBtn);
         bandOn.setClickingTogglesState (true);
         delBtn.onClick = [this] { if (graph.selected >= 0) graph.removeBand (graph.selected); };
+        soloBtn.setClickingTogglesState (true);
+        soloBtn.setColour (TextButton::buttonOnColourId, col::gold);
+        soloBtn.setColour (TextButton::textColourOnId, Colour (0xff120a04));
+        soloBtn.setTooltip (tr ("SOLO: hear only the selected band (follows frequency and Q). Alt + drag does the same while dragging.",
+                                "SOLO: nur das gewählte Band hören (folgt Frequenz und Q). Alt + Ziehen macht das kurz beim Ziehen."));
+        soloBtn.onClick = [this] { graph.setSoloLatched (soloBtn.getToggleState()); };
+        graph.onSoloChanged = [this] { soloBtn.setToggleState (graph.soloLatched, dontSendNotification); };
+        // Rückgängig / Wiederholen (Strg+Z, Strg+Y oder Strg+Umschalt+Z) – auch als Pfeile oben
+        for (auto* b : { &undoBtn, &redoBtn }) { addAndMakeVisible (b); b->setWantsKeyboardFocus (false); }
+        undoBtn.setTooltip (tr ("Undo (Ctrl+Z)", "Rückgängig (Strg+Z)")); redoBtn.setTooltip (tr ("Redo (Ctrl+Y)", "Wiederholen (Strg+Y)"));
+        undoBtn.onClick = [this] { history.undo(); }; redoBtn.onClick = [this] { history.redo(); };
+        history.onApplied = [this] { bindBand (graph.selected); graph.repaint(); repaint(); };
+        history.onState = [this] { undoBtn.setEnabled (history.canUndo()); redoBtn.setEnabled (history.canRedo()); };
+        history.onState();
         setWantsKeyboardFocus (true);
         bindBand (-1);
         proc.setEqView (true);
@@ -456,6 +582,7 @@ public:
         eqPower.setBounds (pr.getX() + 18, pr.getY() + 15, 24, 24);
         closeBtn.setBounds (pr.getRight() - 46, pr.getY() + 13, 28, 28);
         autoGain.setBounds (closeBtn.getX() - 130, pr.getY() + 15, 110, 24);
+        undoBtn.setBounds (pr.getX() + 196, pr.getY() + 15, 30, 24); redoBtn.setBounds (undoBtn.getRight() + 4, pr.getY() + 15, 30, 24);
         rangeSel.setBounds (autoGain.getX() - 20 - 240, pr.getY() + 15, 240, 24);
         anaSel.setBounds (rangeSel.getX() - 70 - 280, pr.getY() + 15, 280, 24);
         graph.setBounds (pr.getX() + 16, pr.getY() + 52, pr.getWidth() - 32, pr.getHeight() - 52 - 190);
@@ -466,6 +593,10 @@ public:
     bool keyPressed (const KeyPress& k) override
     {
         if (k == KeyPress::escapeKey) { if (onClose) onClose(); return true; }
+        const auto m = k.getModifiers(); const int kc = k.getKeyCode();
+        if (m.isCommandDown() && (kc == 'Z' || kc == 'z')) { if (m.isShiftDown()) history.redo(); else history.undo(); return true; }
+        if (m.isCommandDown() && (kc == 'Y' || kc == 'y')) { history.redo(); return true; }
+        if (! m.isAnyModifierKeyDown() && (kc == 'S' || kc == 's') && graph.selected >= 0) { soloBtn.setToggleState (! soloBtn.getToggleState(), sendNotification); return true; }
         return graph.keyPressed (k);
     }
     void mouseDown (const MouseEvent& e) override
@@ -482,7 +613,7 @@ private:
     void bindBand (int b)
     {
         typeTiles.reset(); slopeTiles.reset(); freq.reset(); gain.reset(); q.reset(); dynR.reset(); dynT.reset(); onAtt.reset();
-        bandOn.setVisible (b >= 0); delBtn.setVisible (b >= 0);
+        bandOn.setVisible (b >= 0); delBtn.setVisible (b >= 0); soloBtn.setVisible (b >= 0);
         if (b >= 0)
         {
             typeTiles = std::make_unique<TileSelector> (proc.apvts, pid::eqB (b, "Type"), typeNames(), 4);
@@ -521,8 +652,9 @@ private:
         x += 10;
         dynR->setBounds (x, s.getY() + 18, 80, kh - 10); dynR->setVisible (hasG); dynT->setBounds (x + 80, s.getY() + 18, 80, kh - 10); dynT->setVisible (hasG);
         const int bx = output.getX() - 8 - 96;
-        bandOn.setButtonText (tr ("BAND ON", "BAND AN")); bandOn.setBounds (bx, s.getY() + 40, 96, 26);
-        delBtn.setBounds (bx, s.getY() + 74, 96, 26);
+        bandOn.setButtonText (tr ("BAND ON", "BAND AN")); bandOn.setBounds (bx, s.getY() + 24, 96, 26);
+        soloBtn.setBounds (bx, s.getY() + 58, 96, 26);
+        delBtn.setBounds (bx, s.getY() + 92, 96, 26);
     }
 
     // kleine Segment-Auswahl ohne Parameter
@@ -556,12 +688,14 @@ private:
 
     KMVocalPushProcessor& proc;
     EqGraph graph;
+    EqHistory history;
     PowerButton eqPower;
     Toggle autoGain;
     Knob output;
     CloseButton closeBtn;
     Seg anaSel, rangeSel;
-    TextButton bandOn { "BAND ON" }, delBtn { tr ("DELETE", "LÖSCHEN") };
+    TextButton bandOn { "BAND ON" }, delBtn { tr ("DELETE", "LÖSCHEN") }, soloBtn { "SOLO" };
+    ArrowButton undoBtn { true }, redoBtn { false };
     std::unique_ptr<TileSelector> typeTiles, slopeTiles;
     std::unique_ptr<Knob> freq, gain, q, dynR, dynT;
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> onAtt;

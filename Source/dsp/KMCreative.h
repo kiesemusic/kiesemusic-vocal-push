@@ -312,8 +312,8 @@ public:
     void setVoicePitch (int i, double ratio, double rho) { if (i >= 0 && i < (int) voices.size()) voices[(size_t) i]->setPitch (ratio, rho); }
     void prepare (double sampleRate, const Setup& s)
     {
-        fs = sampleRate; setup = s; voices.clear();
-        for (auto& c : s.voices) { auto v = std::make_unique<PsolaVoice>(); v->prepare (fs, c); voices.push_back (std::move (v)); }
+        fs = sampleRate; setup = s; voices.clear(); group.clear();
+        for (auto& c : s.voices) { auto v = std::make_unique<PsolaVoice>(); v->prepare (fs, c); voices.push_back (std::move (v)); group.push_back (c.ratio < 0.75 ? 1 : (c.ratio > 1.5 ? 2 : 0)); }
         hp1.highPass (fs, s.hp); hp2.highPass (fs, s.hp); lp1.lowPass (fs, s.lp); lp2.lowPass (fs, s.lp);
         room.prepare (fs);
         if (s.useRoom) room.configureCustom (s.roomSize, s.roomRt, s.roomDamp, s.roomPre, 0.7);
@@ -325,7 +325,7 @@ public:
     inline void process (const History& h, const PitchTracker& pt, double base, double& outL, double& outR)
     {
         double l = 0, r = 0;
-        for (auto& v : voices) { const double y = v->process (h, pt, base); l += y * v->panL; r += y * v->panR; }
+        for (size_t i = 0; i < voices.size(); ++i) { auto& v = voices[i]; const double y = v->process (h, pt, base) * groupGain[(size_t) group[i]]; l += y * v->panL; r += y * v->panR; }
         l = lp2.process (lp1.process (hp2.process (hp1.process (l * norm, 0), 0), 0), 0);
         r = lp2.process (lp1.process (hp2.process (hp1.process (r * norm, 1), 1), 1), 1);
         if (setup.useRoom)
@@ -337,10 +337,13 @@ public:
         level += 0.001 * (std::abs (l) + std::abs (r) - level);
     }
     double level = 0;
+    // Lautstärke je Gruppe: 0 = gleiche Lage, 1 = Oktave tiefer, 2 = Oktave höher
+    void setGroupGains (double same, double low, double high) { groupGain = { same, low, high }; }
 private:
     double fs = 48000, norm = 1;
     Setup setup;
     std::vector<std::unique_ptr<PsolaVoice>> voices;
+    std::vector<int> group; std::array<double, 3> groupGain { 1.0, 1.0, 1.0 };
     Biquad hp1, hp2, lp1, lp2;
     FdnReverb room;
 };
@@ -846,7 +849,7 @@ public:
           monster.prepare (fs, s); }
 
         smC = timeCoef (25.0, fs);
-        choirXC = timeCoef (60.0, fs);
+        choirXC = timeCoef (60.0, fs); stadAvgC = timeCoef (6000.0, fs); stadTC = timeCoef (250.0, fs);
         modeXStep = 1.0 / (0.03 * fs);
         reset();
     }
@@ -857,7 +860,7 @@ public:
         octMono.reset(); octWide.reset(); doubles.reset(); choirHi.reset(); choirLo.reset(); stadium.reset(); monster.reset();
         gate.reset(); glide.reset(); reverse.reset(); vinyl.reset(); pitch.reset();
         octHP.reset(); octLP.reset(); octPk.reset();
-        lv.fill (0.0); L = 0; t = 0; ppq = 0; lastBlockPpq = -1; choirX = 0; choirLow = false; wideX = 1; enK = 1;
+        lv.fill (0.0); L = 0; t = 0; ppq = 0; lastBlockPpq = -1; choirX = 0; choirLow = false; wideX = 1; enK = 1; stadAvg = 60.0; stadT = stadTgt = 0.5;
     }
 
     void setParams (const CreativeParams& p)
@@ -956,7 +959,22 @@ public:
             a = hl * gh + ll * gl; b = hr * gh + lr * gl;
             acc (cfChoir, a * gain (lv[cfChoir]), b * gain (lv[cfChoir]));
         }
-        if (on (cfStadium)) { stadium.process (hist, tracker, base, a, b); acc (cfStadium, a * gain (lv[cfStadium]), b * gain (lv[cfStadium])); }
+        if (on (cfStadium))
+        {
+            // Oktav-Ausgleich: singt die Stimme hoch, rücken die tiefen Chorstimmen nach vorn, singt sie tief, die hohen –
+            // es bekommt immer das mehr Gewicht, was gerade fehlt. Gleitet mit (250 ms), auch innerhalb einer Linie.
+            if (tracker.voiced && tracker.f0 > 50.0)
+            {
+                const double m = 69.0 + 12.0 * std::log2 (tracker.f0 / 440.0);
+                stadAvg += stadAvgC * (m - stadAvg);                              // eigene Lage des Sängers (einige Sekunden)
+                const double tAbs = std::clamp ((m - 50.0) / 24.0, 0.0, 1.0);     // D3 .. D5
+                const double tRel = std::clamp (0.5 + (m - stadAvg) / 14.0, 0.0, 1.0);
+                stadTgt = 0.5 * tAbs + 0.5 * tRel;
+            }
+            stadT += stadTC * (stadTgt - stadT);
+            stadium.setGroupGains (1.0, std::exp (0.115129 * (-5.0 + 11.0 * stadT)), std::exp (0.115129 * (6.0 - 11.0 * stadT)));
+            stadium.process (hist, tracker, base, a, b); acc (cfStadium, a * gain (lv[cfStadium]), b * gain (lv[cfStadium]));
+        }
         if (on (cfMonster))
         {
             if (prm.monsterL != curMonL || prm.monsterR != curMonR)
@@ -999,6 +1017,7 @@ public:
 private:
     double fs = 48000, smC = 0.001, ppq = 0, lastBlockPpq = -1, choirX = 0, choirXC = 0.001, wideX = 1, modeXStep = 0.001, enK = 1;
     bool choirLow = false;
+    double stadAvg = 60.0, stadAvgC = 0.0, stadT = 0.5, stadTgt = 0.5, stadTC = 0.0;     // STADIUM CHANT: Oktav-Ausgleich
     int psolaBase = 2500, L = 0;
     long long t = 0;
     CreativeParams prm;
