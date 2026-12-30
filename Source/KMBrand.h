@@ -121,6 +121,9 @@ namespace kmbrand
         }
         ~Intro() override { introActive() = false; }
 
+       #if KM_SHOT_BUILD
+        void setTimeForShot (float s) { t = s; }          // nur im Bildschirmfoto-Werkzeug: Bild für Bild aufnehmen
+       #endif
         void mouseDown (const MouseEvent&) override { skip(); }
         bool keyPressed (const KeyPress&) override { skip(); return true; }
 

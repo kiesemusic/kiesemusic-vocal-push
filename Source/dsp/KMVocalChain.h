@@ -9,6 +9,7 @@
 #pragma once
 #include "KMDynamics.h"
 #include "KMScope.h"
+#include "KMManualEq.h"
 #include "KMCompModes.h"
 #include "KMVelvet.h"
 #include "KMHarmonicFx.h"
@@ -36,6 +37,9 @@ struct ChainParams
     bool  revOn = false; int revType = 1;             float revSize = 0.5f, revMix = 0.2f, revDuck = 0.5f;
     CreativeParams creative;
     double bpm = 120.0;
+    // MANUAL EQ
+    bool eqOn = false, eqAuto = false; float eqOutDb = 0.0f; int eqSolo = -1; float eqSoloHz = 1000.0f, eqSoloQ = 1.0f;
+    std::array<eq::BandParams, eq::kBands> eqBands {};
 };
 
 struct ChainMeters
@@ -124,7 +128,7 @@ public:
         for (auto& d : pushDelay) d.prepare (compLatency() + 8);
         for (auto& d : velDelay) d.prepare (compLatency() + 8);
         for (auto& d : bypDelay) d.prepare (compLatency() + 8);
-        tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs);
+        tone.prepare (fs); body.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs); manEq.prepare (fs);
         for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
         for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
         smoothC = timeCoef (20.0, fs);
@@ -142,7 +146,7 @@ public:
     }
     void reset()
     {
-        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); for (auto& d : bypDelay) d.reset(); tone.reset();
+        rider.reset(); dePop.reset(); breath.reset(); deEss.reset(); popDeEss.reset(); deHarsh.reset(); deReverb.reset(); comp.reset(); opto.prepare (fs); velvet.prepare (fs); for (auto& d : altDelay) d.reset(); for (auto& d : pushDelay) d.reset(); for (auto& d : velDelay) d.reset(); for (auto& d : bypDelay) d.reset(); tone.reset(); manEq.reset();
         sat.reset(); lofi.reset(); doubler.reset();
         for (auto& d : dryDelay) d.reset();
         for (auto& d : riderBypass) d.reset();
@@ -151,6 +155,11 @@ public:
         cons.reset(); gmPre = gmPost = 0.0; deltaK = 0.0; levInit = false; levRef = -30.0; levGr = 0.0; levG = 1.0; trimG = 1.0;
     }
     const ScopeRing& scope() const { return scopeRing; }
+    // MANUAL EQ: Analyzer (nur befüllt, solange das EQ-Fenster offen ist)
+    std::atomic<bool> eqView { false };
+    SampleRing eqPre, eqPost;
+    const eq::ManualEq& manualEq() const { return manEq; }
+    double chainRate() const { return fs; }
     bool deltaActive() const { return deltaK > 0.0 || target.dDepop || target.dBreath || target.dDeess || target.dDereverb; }
     InputRider& inputRider() { return rider; }
     double extremeRef() const { return ratio0; }
@@ -165,6 +174,10 @@ public:
         const auto& p = target;
         if (snap) { push = p.push; gainDb = p.gainDb; mix = p.mix; cleanK = p.cleanOn; colorK = p.colorOn; chainK = p.chainOn; compK = p.compOn ? 1.0 : 0.0; for (int t = 0; t < 3; ++t) typeW[t] = p.compType == t ? 1.0 : 0.0; snap = false; }
         tone.update (p.tone); body.update (p.body); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
+        for (int b = 0; b < eq::kBands; ++b) manEq.setBand (b, p.eqBands[(size_t) b]);
+        manEq.setGlobal (p.eqOn, p.eqAuto, p.eqOutDb);
+        manEq.soloFreq = p.eqSoloHz; manEq.soloQ = p.eqSoloQ; manEq.setSolo (p.eqOn ? p.eqSolo : -1);
+        const bool eqCapture = eqView.load (std::memory_order_relaxed);
 
         double inPk = 0;
         for (int i = 0; i < n; ++i)
@@ -272,6 +285,10 @@ public:
                 doubler.process (cl, cr, numCh, p.dblOn ? p.width : 0.0f);
                 l += colorK * (cl - l); r += colorK * (cr - r);
             }
+            // --- MANUAL EQ (Feinabstimmung, unabhängig vom COLOR-Schalter)
+            if (eqCapture) eqPre.push ((float) (0.5 * (l + (numCh > 1 ? r : l))));
+            if (manEq.active()) manEq.process (l, r, numCh);
+            if (eqCapture) eqPost.push ((float) (0.5 * (l + (numCh > 1 ? r : l))));
             l *= g; r *= g;
 
             // --- Parallel-Mix mit latenzausgeglichenem Dry
@@ -337,6 +354,7 @@ private:
     ToneShaper tone; BodyShelf body; Saturator sat; Lofi lofi; Doubler doubler;
     std::array<DelayLine, 2> dryDelay, riderBypass;
 
+    eq::ManualEq manEq;
     // Messverlauf für die Grafiken (alle ~5 ms ein Punkt)
     ScopeRing scopeRing;
     int fLen = 240, fCount = 0;

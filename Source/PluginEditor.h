@@ -137,6 +137,11 @@ private:
     MainMeters meters;
     kmui::PowerButton mainPower;   // MAIN an/aus
     juce::TextButton pushXBtn { "+" };   // EXTREME: PUSH 100 .. 200 %
+    juce::TextButton eqBtn { "MANUAL EQ" };             // öffnet das EQ-Fenster
+public:
+    std::unique_ptr<juce::Component> eqWindow;
+    void openEq();
+private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> pushXAtt; bool pushXShown = false;
     // CLEAN UP
     kmui::PowerButton cleanPower;

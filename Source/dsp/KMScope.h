@@ -48,6 +48,19 @@ private:
     std::atomic<uint32_t> wIdx { 0 };
 };
 
+// Rohe Samples (mono) für den Analyzer des MANUAL EQ – ein Schreiber (Audio), ein Leser (Oberfläche)
+class SampleRing
+{
+public:
+    static constexpr uint32_t kSize = 16384, kMask = kSize - 1;
+    inline void push (float v) noexcept { const uint32_t w = wIdx.load (std::memory_order_relaxed); buf[w & kMask] = v; wIdx.store (w + 1, std::memory_order_release); }
+    uint32_t writeIndex() const noexcept { return wIdx.load (std::memory_order_acquire); }
+    float at (uint32_t i) const noexcept { return buf[i & kMask]; }
+private:
+    std::array<float, kSize> buf {};
+    std::atomic<uint32_t> wIdx { 0 };
+};
+
 // Messfenster-Länge: ~200 Punkte pro Sekunde unabhängig von der Abtastrate
 inline int scopeFrameLen (double fs) { return std::max (32, (int) std::lround (fs / 200.0)); }
 constexpr double kScopeRate = 200.0;

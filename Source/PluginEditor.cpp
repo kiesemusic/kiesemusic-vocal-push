@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "KMScopeDraw.h"
+#include "KMEqWindow.h"
 #include "KMBrand.h"
 #if KM_HAS_LOGO
  #include "BinaryData.h"
@@ -39,7 +40,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.3", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.4", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -510,6 +511,11 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
     pushXBtn.setTooltip (tr ("EXTREME: PUSH goes from 100 to 200 % – for really heavy compression", "EXTREM: PUSH reicht von 100 bis 200 % – für richtig starke Kompression"));
     pushXAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pid::pushX, pushXBtn);
     addAndMakeVisible (pushXBtn);
+    // MANUAL EQ: Knopf unter dem Kompressor, öffnet ein großes EQ-Fenster
+    eqBtn.setClickingTogglesState (false);
+    eqBtn.setTooltip (tr ("MANUAL EQ: your own fine-tuning EQ with analyzer (8 bands, dynamic option)", "MANUAL EQ: eigener EQ zur Feinabstimmung mit Analyzer (8 Bänder, auf Wunsch dynamisch)"));
+    eqBtn.onClick = [this] { openEq(); };
+    addAndMakeVisible (eqBtn);
     push.slider.textFromValueFunction = [this] (double v) { return String (roundToInt (v) + (param (proc, pid::pushX) > 0.5f ? 100 : 0)) + " %"; };
 
     // DELTA-Knöpfe: kehren das Modul um – man hört NUR, was herausgefiltert wird
@@ -939,8 +945,9 @@ void ChainPage::resized()
     { const auto& c = cardMain;
       limiter.setBounds (c.getRight() - 86, c.getY() + 12, 72, 22);
       compSel.setBounds (c.getX() + 14, c.getY() + 42, c.getWidth() - 28, 22);
-      push.setBounds (c.getX() + (c.getWidth() - 220) / 2, c.getY() + 70, 220, 228);
-      pushXBtn.setBounds (push.getX() + 110 - 13, push.getY() + 56 - 13, 26, 26);
+      push.setBounds (c.getX() + (c.getWidth() - 220) / 2, c.getY() + 66, 220, 214);
+      pushXBtn.setBounds (push.getX() + 110 - 13, push.getY() + 53 - 13, 26, 26);
+      eqBtn.setBounds (c.getX() + (c.getWidth() - 124) / 2, push.getBottom() + 16, 124, 21);   // unter Kompressor-Regler und Beschreibung
       auto lower = Rectangle<int> (c.getX() + 12, c.getY() + 320, c.getWidth() - 24, c.getHeight() - 332);
       meters.setBounds (lower.removeFromRight (100));
       const int kw = lower.getWidth() / 2, kh = lower.getHeight() / 2;
@@ -1020,6 +1027,18 @@ void ChainPage::lookAndFeelChanged()
 {
     for (auto* l : { &dlyHfxNote, &revHfxNote }) l->setFont (font (10.0f));
     repaint();
+}
+
+void ChainPage::openEq()
+{
+    auto* host = getParentComponent();               // über alle Seiten legen (inkl. Kopfzeile)
+    if (host == nullptr || eqWindow != nullptr) return;
+    auto w = std::make_unique<kmeq::EqWindow> (proc);
+    w->onClose = [this] { MessageManager::callAsync ([sp = Component::SafePointer<ChainPage> (this)] { if (sp != nullptr) sp->eqWindow.reset(); }); };
+    w->setBounds (host->getLocalBounds());
+    host->addAndMakeVisible (*w);
+    w->grabKeyboardFocus();
+    eqWindow = std::move (w);
 }
 
 void ChainPage::tick (float)
@@ -1955,7 +1974,28 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
     startTimerHz (30);
    #if KM_SHOT_BUILD
     // Nur im Bildschirmfoto-Werkzeug (nie im Plugin): alle vier Seiten als PNG speichern und beenden
-    kmbrand::introShown() = true;
+    if (! std::getenv ("KM_INTRO")) kmbrand::introShown() = true;
+    if (const char* introDir = std::getenv ("KM_INTRO"))      // Start-Animation Bild für Bild (60 pro Sekunde)
+    {
+        auto sp = Component::SafePointer<KMVocalPushEditor> (this);
+        const String dir (introDir);
+        Timer::callAfterDelay (1500, [sp, dir]
+        {
+            if (sp == nullptr || sp->intro == nullptr) return;
+            sp->setSize (W, H);
+            const float sc = 1920.0f / (float) W;
+            auto save = [&] (const String& name)
+            {
+                auto img = sp->createComponentSnapshot (sp->getLocalBounds(), true, sc);
+                File f (File (dir).getChildFile (name)); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
+            };
+            auto* in = dynamic_cast<kmbrand::Intro*> (sp->intro.get());
+            for (int i = 0; i <= 180; ++i) { in->setTimeForShot (jmin (2.999f, (float) i / 60.0f)); in->repaint(); save ("f" + String (i).paddedLeft ('0', 4) + ".png"); }
+            sp->intro.reset(); kmbrand::introActive() = false; ++themeVersion(); sp->content->repaint();
+            save ("ende.png");
+            JUCEApplicationBase::quit();
+        });
+    }
     if (const char* outDir = std::getenv ("KM_SHOT"))
     {
         if (std::getenv ("KM_HFX")) content->showPage (3);    // HARMONIC FX sammelt seine Verläufe nur, solange die Seite sichtbar ist
@@ -1987,6 +2027,33 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
                 File (dir).getChildFile ("panel.png").deleteFile();
                 FileOutputStream os (File (dir).getChildFile ("panel.png"));
                 PNGImageFormat().writeImageToStream (img, os);
+            }
+            if (std::getenv ("KM_EQSHOT"))      // MANUAL EQ mit ein paar Bändern öffnen und nach 3 s fotografieren
+            {
+                auto& ap = sp->content->proc.apvts;
+                auto set = [&] (const String& id, float v) { if (auto* p = ap.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+                struct B { int t; float f, g, q; int sl; float dr; };
+                const B bs[5] = { { 3, 90, 0, 0.71f, 3, 0 }, { 0, 240, 2.5f, 0.9f, 3, 0 }, { 0, 520, -3.0f, 2.2f, 3, 0 }, { 0, 3200, -2.0f, 1.4f, 3, -6 }, { 2, 9000, 3.5f, 0.71f, 3, 0 } };
+                for (int i = 0; i < 5; ++i)
+                {
+                    set (pid::eqB (i, "Type"), (float) bs[i].t); set (pid::eqB (i, "Freq"), bs[i].f); set (pid::eqB (i, "Gain"), bs[i].g);
+                    set (pid::eqB (i, "Q"), bs[i].q); set (pid::eqB (i, "Slope"), (float) bs[i].sl); set (pid::eqB (i, "DynR"), bs[i].dr); set (pid::eqB (i, "On"), 1.0f);
+                }
+                sp->content->showPage (0);
+                sp->content->chain.openEq();
+                Timer::callAfterDelay (3000, [sp, dir]
+                {
+                    if (sp == nullptr) return;
+                    if (auto* w = dynamic_cast<kmeq::EqWindow*> (sp->content->chain.eqWindow.get())) w->selectForShot (3);
+                    Timer::callAfterDelay (300, [sp, dir]
+                    {
+                        if (sp == nullptr) return;
+                        auto img = sp->createComponentSnapshot (sp->getLocalBounds(), true, 1.0f);
+                        File f (File (dir).getChildFile ("eq.png")); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
+                        JUCEApplicationBase::quit();
+                    });
+                });
+                return;
             }
             JUCEApplicationBase::quit();
         });
