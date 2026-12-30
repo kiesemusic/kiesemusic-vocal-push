@@ -31,6 +31,8 @@ namespace kmcd
         enum Text { tWait = 0, tListen, tDone };
         std::atomic<int> textState { tWait };
         std::atomic<float> textProgress { 0 };
+        std::atomic<int> textStage { 0 };               // 0 = Sprache bestimmen, 1 = Zuhören
+        std::atomic<float> textLeft { -1 };             // geschätzte Restzeit in Sekunden, < 0 = noch unbekannt
         juce::CriticalSection textLock;
         std::vector<LyricWord> words;                   // Quellzeit, unter textLock
         juce::String language, textFor;                 // erkannte Sprache; womit gerechnet wurde (Sprache + Modell), unter textLock
@@ -95,7 +97,7 @@ namespace kmcd
         int getTextMode() const { return textMode.load(); }
         void loadModel() { { const juce::ScopedLock sl (textErrLock); textErr.clear(); } wantModel = true; textThread.notify(); }
         enum TextPhase { textOff = 0, textIdle, textNoModel, textDownload, textListening, textReady, textError };
-        struct TextInfo { int phase = textOff; float progress = 0; juce::String error; int words = 0; juce::String language; };
+        struct TextInfo { int phase = textOff; float progress = 0; juce::String error; int words = 0; juce::String language; int stage = 1; float secondsLeft = -1; };
         TextInfo textInfo();
 
     protected:

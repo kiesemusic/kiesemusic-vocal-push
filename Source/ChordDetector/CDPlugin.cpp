@@ -96,7 +96,7 @@ public:
         return nullptr;
     }
    #else
-    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} void setMode (int) {} int getMode() const { return 0; } std::atomic<int> detectedFull { 0 }, detectedTotal { 0 }; std::atomic<bool> anyGrid { false }; bool liveProgress (float&, int&, int&, int&) { return false; } struct TI { int phase = 0; float progress = 0; juce::String error; int words = 0; juce::String language; }; TI textInfo() { return {}; } void setTextMode (int) {} int getTextMode() const { return 0; } void loadModel() {} };
+    struct NoDoc { juce::MemoryBlock saveOverrides() { return {}; } void loadOverrides (const void*, size_t) {} void setOverride (double, double, int) {} void clearOverrides (double, double) {} void setMode (int) {} int getMode() const { return 0; } std::atomic<int> detectedFull { 0 }, detectedTotal { 0 }; std::atomic<bool> anyGrid { false }; bool liveProgress (float&, int&, int&, int&) { return false; } struct TI { int phase = 0; float progress = 0; juce::String error; int words = 0; juce::String language; int stage = 1; float secondsLeft = -1; }; TI textInfo() { return {}; } void setTextMode (int) {} int getTextMode() const { return 0; } void loadModel() {} };
     NoDoc* document() const { return nullptr; }
    #endif
     kmchord::Timeline timeline()
@@ -268,7 +268,16 @@ public:
                 case 0: t2 << kmlang::tr ("off", "aus"); break;
                 case 2: t2 << kmlang::tr ("needs the language model once (574 MB, shared with Vocal Architect)", "braucht einmalig das Sprachmodell (574 MB, gilt auch für den Vocal Architect)"); break;
                 case 3: t2 << juce::String (juce::roundToInt (text.progress * 100.0f)) << kmlang::tr (" %  ·  ", " %  ·  ") << kmlang::tr ("Downloading language model", "Lade Sprachmodell"); p2 = text.progress; run2 = true; break;
-                case 4: t2 << juce::String (juce::roundToInt (shownText * 100.0f)) << kmlang::tr (" %  ·  ", " %  ·  ") << kmlang::tr ("Listening to the vocals", "Höre auf den Gesang"); p2 = shownText; run2 = true; break;
+                case 4:
+                    t2 << juce::String ((int) std::floor (shownText * 100.0f)) << kmlang::tr (" %  ·  ", " %  ·  ")
+                       << (text.stage == 0 ? kmlang::tr ("Detecting the language", "Erkenne die Sprache") : kmlang::tr ("Listening to the vocals", "Höre auf den Gesang"));
+                    if (text.stage == 1)
+                    {
+                        if (text.secondsLeft < 0) t2 << kmlang::tr ("  ·  estimating time", "  ·  schätze die Dauer");
+                        else if (text.secondsLeft < 60) t2 << kmlang::tr ("  ·  less than a minute left", "  ·  noch unter einer Minute");
+                        else { const int mi = juce::roundToInt (text.secondsLeft / 60.0f); t2 << kmlang::tr ("  ·  about ", "  ·  noch ca. ") << mi << kmlang::tr (" min left", " Min."); }
+                    }
+                    p2 = shownText; run2 = true; break;
                 case 5: t2 << kmlang::tr ("100 %  ·  done", "100 %  ·  fertig") << (text.words == 0 ? kmlang::tr (", no vocals found", ", kein Gesang gefunden") : juce::String()); p2 = 1.0f; break;
                 case 6: t2 << text.error; break;
                 default: t2 << kmlang::tr ("waiting", "wartet"); break;
@@ -409,7 +418,7 @@ private:
             analysing = run; phaseNow = ph2; doneSrc = dn; totalSrc = tot;
             if (run) shownProg = juce::jmax (shownProg + 0.25f * (p - shownProg), juce::jmin (shownProg, p));   // weich nachlaufen
             shimmer += 7.0f;
-            const auto ti = d->textInfo(); const bool same = ti.phase == text.phase; text.phase = ti.phase; text.progress = ti.progress; text.words = ti.words; text.language = ti.language; text.error = ti.error; textMode = d->getTextMode();
+            const auto ti = d->textInfo(); const bool same = ti.phase == text.phase; text.phase = ti.phase; text.progress = ti.progress; text.words = ti.words; text.language = ti.language; text.error = ti.error; text.stage = ti.stage; text.secondsLeft = ti.secondsLeft; textMode = d->getTextMode();
             shownText = same && ti.progress >= shownText ? shownText + 0.2f * (ti.progress - shownText) : ti.progress;
             mode = d->getMode(); detFull = d->detectedFull.load(); detTotal = d->detectedTotal.load(); grid = d->anyGrid.load();
         }
@@ -425,7 +434,7 @@ private:
     double ph = -1;
     std::array<juce::TextButton, 3> modeBtn;
     std::array<juce::TextButton, 4> textBtn; juce::TextButton loadBtn;
-    struct { int phase = 0; float progress = 0; int words = 0; juce::String language, error; } text; float shownText = 0; int textMode = 1;      // phase wie kmcd::Document::TextPhase
+    struct { int phase = 0; float progress = 0; int words = 0; juce::String language, error; int stage = 1; float secondsLeft = -1; } text; float shownText = 0; int textMode = 1;      // phase wie kmcd::Document::TextPhase
     int mode = 0, detFull = 0, detTotal = 0; bool grid = false;
     bool analysing = false; float shownProg = 0, shimmer = 0; int phaseNow = 0, doneSrc = 0, totalSrc = 0;
     juce::Image logo;

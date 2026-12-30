@@ -40,7 +40,8 @@ namespace kmcd
         bool fetch (int model, std::function<bool()> quit, std::function<void (float)> progress, juce::String& error);     // lädt das Modell aus dem Netz und prüft es
         // lang: "auto", "de", "en" … · words bekommt nach jedem Stück den ganzen bisherigen Text
         bool hear (const std::vector<float>& x16, int model, juce::String& lang, std::function<bool()> quit,
-                   std::function<void (float)> progress, std::function<void (const std::vector<LyricWord>&)> words, juce::String& error);
+                   std::function<void (float)> progress, std::function<void (const std::vector<LyricWord>&)> words, juce::String& error,
+                   std::function<void (int stage, float secondsLeft)> stage = {});       // stage 0 = Sprache bestimmen, 1 = Zuhören; secondsLeft < 0 = noch unbekannt
     private:
         ::whisper_context* ctx = nullptr; int ctxModel = -1;
         bool open (int model, juce::String& error);

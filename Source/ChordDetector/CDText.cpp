@@ -178,7 +178,17 @@ bool invented (const std::string& seg, float meanP, float noSpeech)
 //==============================================================================
 // Der Abbruch von whisper.cpp hängt an einer globalen Stelle: es hört immer nur einer gleichzeitig zu
 static juce::CriticalSection& oneAtATime() { static juce::CriticalSection c; return c; }
-namespace { struct Abort { std::function<bool()> quit; static bool ask (void* p) { return static_cast<Abort*> (p)->quit(); } }; }
+// Die Abbruch-Frage kommt während des Rechnens sehr oft: dort läuft auch die Zeit-Anzeige weiter (nur einfache Werte setzen)
+namespace { struct Abort
+{
+    std::function<bool()> quit; std::function<void()> tick; double last = 0;
+    static bool ask (void* p)
+    {
+        auto& a = *static_cast<Abort*> (p);
+        if (a.tick) { const double now = juce::Time::getMillisecondCounterHiRes(); if (now - a.last > 200.0) { a.last = now; a.tick(); } }
+        return a.quit();
+    }
+}; }
 
 void LyricEar::close() { if (ctx != nullptr) whisper_free (ctx); ctx = nullptr; ctxModel = -1; }
 
@@ -257,7 +267,8 @@ String LyricEar::vote (const std::vector<float>& x, const std::vector<lyrics::Sp
     return whisper_lang_str (best);
 }
 
-bool LyricEar::hear (const std::vector<float>& x, int m, String& lang, std::function<bool()> quit, std::function<void (float)> progress, std::function<void (const std::vector<LyricWord>&)> words, String& err)
+bool LyricEar::hear (const std::vector<float>& x, int m, String& lang, std::function<bool()> quit, std::function<void (float)> progressOut, std::function<void (const std::vector<LyricWord>&)> words, String& err,
+                     std::function<void (int, float)> stageOut)
 {
     using namespace lyrics;
    #if JUCE_INTEL
@@ -265,14 +276,31 @@ bool LyricEar::hear (const std::vector<float>& x, int m, String& lang, std::func
    #endif
     while (! oneAtATime().tryEnter()) { if (quit()) return false; juce::Thread::sleep (50); }
     struct Unlock { ~Unlock() { km_whisper_abort = nullptr; km_whisper_abort_data = nullptr; oneAtATime().exit(); } } unlock;
-    Abort ab { quit }; km_whisper_abort_data = &ab; km_whisper_abort = Abort::ask;
+    Abort ab { quit, {} }; km_whisper_abort_data = &ab; km_whisper_abort = Abort::ask;
     if (! open (m, err)) return false;
     const int threads = juce::jlimit (1, 8, juce::SystemStats::getNumPhysicalCpus() / 2 + 1);       // Reaper soll nebenher spielen können
     const auto W = windows (x); std::vector<LyricWord> all;
+    // Fortschritt: läuft nur vorwärts. Innerhalb eines Stücks meldet whisper selbst kaum etwas, also schätzt die Uhr weiter:
+    // erwartete Rechenzeit = Länge des Stücks × gemessene Geschwindigkeit (vor dem ersten Stück ein vorsichtiger Startwert)
+    float shown = 0.0f;
+    std::function<void (float)> progress = [&] (float v) { if (v > shown) { shown = v; progressOut (v); } };
+    auto stage = [&] (int st, float left) { if (stageOut) stageOut (st, left); };
     if (W.empty()) { words (all); progress (1.0f); return true; }
+    stage (0, -1.0f);
     if (lang.isEmpty() || lang == "auto") { lang = vote (x, W, threads); if (quit()) return false; }
     double whole = 0, done = 0; for (auto& s : W) whole += s.b - s.a;
+    double speed = m == 0 ? 2.5 : 0.8, spent = 0;                      // Rechensekunden je Sekunde Gesang
+    bool measured = false;
+    stage (1, -1.0f);
     struct Prog { std::function<void (float)>* f; double from, len; } pr { &progress, 0, 0 };
+    double chunkStart = 0, chunkExpect = 1;
+    ab.tick = [&]
+    {
+        const double el = (juce::Time::getMillisecondCounterHiRes() - chunkStart) * 0.001;
+        const double frac = 1.0 - std::exp (-el / juce::jmax (0.5, chunkExpect));
+        progress ((float) juce::jmin (0.999, pr.from + pr.len * 0.97 * frac));
+        if (measured) stage (1, (float) juce::jmax (0.0, (whole - done) / 16000.0 * speed - el));
+    };
     const std::string l = lang.toStdString();
     auto one = [&] (Span s, std::vector<LyricWord>& out) -> bool
     {
@@ -310,13 +338,17 @@ bool LyricEar::hear (const std::vector<float>& x, int m, String& lang, std::func
     {
         if (quit()) return false;
         pr.from = done / whole; pr.len = (s.b - s.a) / whole;
+        chunkStart = juce::Time::getMillisecondCounterHiRes(); chunkExpect = (s.b - s.a) / 16000.0 * speed;
         std::vector<LyricWord> w; if (! one (s, w)) return false;
         if (! w.empty() && s.b / 16000.0 - w.back().b > 10.0)           // früh aufgehört: den Rest noch einmal für sich anhören
         {
             Span r = s; r.a = (int) (w.back().b * 16000.0); std::vector<LyricWord> z; pr.from += pr.len; pr.len = 0;
             if (! one (r, z)) return false; w.insert (w.end(), z.begin(), z.end());
         }
+        spent += (juce::Time::getMillisecondCounterHiRes() - chunkStart) * 0.001;
         all.insert (all.end(), w.begin(), w.end()); done += s.b - s.a; words (all); progress ((float) (done / whole));
+        speed = juce::jmax (0.05, spent / (done / 16000.0)); measured = true;
+        stage (1, (float) ((whole - done) / 16000.0 * speed));
     }
     return true;
 }

@@ -579,7 +579,8 @@ Document::TextInfo Document::textInfo()
                     auto sd = src->data;
                     if (sd == nullptr || sd->dead || sd->state.load() == 4) continue;
                     ++n; const int s = sd->textState.load();
-                    if (s == SourceData::tDone) { ++done; sum += 1.0f; } else if (s == SourceData::tListen) sum += sd->textProgress.load();
+                    if (s == SourceData::tDone) { ++done; sum += 1.0f; }
+                    else if (s == SourceData::tListen) { sum += sd->textProgress.load(); t.stage = sd->textStage.load(); t.secondsLeft = juce::jmax (t.secondsLeft, sd->textLeft.load()); }
                     if (sd->state.load() >= 2) any = true;
                     const juce::ScopedLock sl (sd->textLock); t.words += (int) sd->words.size(); if (t.language.isEmpty()) t.language = sd->language;
                 }
@@ -640,13 +641,14 @@ void Document::runText()
                     sd->textProgress = 1.0f; sd->textState = SourceData::tDone; worked = true; dirty = true; notify(); continue;
                 }
                 if (m < 0) { sd->textState = SourceData::tWait; continue; }
-                sd->textProgress = 0; sd->textState = SourceData::tListen; dirty = true; notify();
+                sd->textProgress = 0; sd->textStage = 0; sd->textLeft = -1.0f; sd->textState = SourceData::tListen; dirty = true; notify();
                 { const juce::ScopedLock sl (sd->textLock); sd->words.clear(); sd->textFor.clear(); }
                 lang = langs[mode]; juce::String err; int shown = -1;
                 auto stop = [&] { return th.threadShouldExit() || sd->dead.load() || textMode.load() != mode; };
                 const bool ok = ear.hear (lyrics::to16k (sd->audio, sd->n, sd->sr), m, lang, stop,
                     [&] (float p) { sd->textProgress = p; const int v = juce::roundToInt (p * 100.0f); if (v != shown) { shown = v; dirty = true; notify(); } },
-                    [&] (const std::vector<LyricWord>& all) { { const juce::ScopedLock sl (sd->textLock); sd->words = all; sd->language = lang; } w = all; dirty = true; notify(); }, err);
+                    [&] (const std::vector<LyricWord>& all) { { const juce::ScopedLock sl (sd->textLock); sd->words = all; sd->language = lang; } w = all; dirty = true; notify(); }, err,
+                    [&] (int st, float left) { sd->textStage = st; sd->textLeft = left; });
                 if (ok) { { const juce::ScopedLock sl (sd->textLock); sd->textFor = want; } sd->textProgress = 1.0f; sd->textState = SourceData::tDone; lyrics::saveCache (lyrics::cacheFile (sd->fingerprint, langs[mode], m), w, lang); }
                 else if (stop()) sd->textState = SourceData::tWait;
                 else { sd->textState = SourceData::tWait; const juce::ScopedLock sl (textErrLock); textErr = err.isNotEmpty() ? err : kmlang::tr ("Lyrics detection failed.", "Die Texterkennung ist fehlgeschlagen."); }
