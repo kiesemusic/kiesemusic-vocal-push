@@ -165,10 +165,11 @@ std::vector<LyricWord> makeWords (const std::vector<Piece>& ps, double from, dou
 bool invented (const std::string& seg, float meanP, float noSpeech)
 {
     const auto s = String::fromUTF8 (seg.c_str()).toLowerCase().trim();
-    static const char* bad[] = { "untertitel", "amara.org", "copyright", "subtitles by", "subtitle by", "thanks for watching", "thank you for watching", "zuschauen", "zuschauer", "www.", ".com", "please subscribe", "subscribe to", "like and subscribe", "im auftrag des", "im auftrag von", "swr 20", "zdf", "transcription by", "transcribed by", "captioned by" };
+    static const char* bad[] = { "untertitel", "amara.org", "copyright", "subtitles by", "subtitle by", "thanks for watching", "thank you for watching", "zuschauen", "zuschauer", "www.", "next video", "n\xc3\xa4chsten video", ".com", "please subscribe", "subscribe to", "like and subscribe", "im auftrag des", "im auftrag von", "swr 20", "zdf", "transcription by", "transcribed by", "captioned by" };
     for (auto* b : bad) if (s.contains (b)) return true;
+    // Steht so etwas ganz allein in einem Abschnitt, stammt es fast immer aus einer Stelle ohne Gesang
     static const char* alone[] = { "vielen dank.", "vielen dank", "thank you.", "thank you", "you", "bye.", "bye", "danke.", "tsch\xc3\xbcss.", "." , "..." };
-    if (noSpeech > 0.25f || meanP < 0.6f) for (auto* b : alone) if (s == String::fromUTF8 (b)) return true;
+    for (auto* b : alone) if (s == String::fromUTF8 (b)) return true;
     if (meanP < 0.32f) return true;
     return noSpeech > 0.7f && meanP < 0.55f;
 }
@@ -291,6 +292,12 @@ bool LyricEar::hear (const std::vector<float>& x, int m, String& lang, std::func
                 const auto d = whisper_full_get_token_data (ctx, q, t); if (d.id >= eot) continue;
                 const char* s_ = whisper_full_get_token_text (ctx, q, t);
                 sp.push_back ({ s_, t0 + (d.t_dtw >= 0 ? (double) d.t_dtw * 0.01 : sa + (sb - sa) * t / juce::jmax (1, nt)), d.p }); sum += d.p; txt += s_;
+            }
+            // Erfundenes hat keinen Halt im Ton: alle Wörter fallen auf denselben Augenblick. So schnell singt niemand
+            if (! sp.empty())
+            {
+                int nw = 0; double lo = 1e9, hi = -1e9; for (auto& x : sp) { nw += ! x.text.empty() && x.text[0] == ' '; lo = juce::jmin (lo, x.t); hi = juce::jmax (hi, x.t); }
+                if (nw >= 3 && hi - lo < 0.045 * nw) continue;
             }
             if (sp.empty() || invented (txt, (float) (sum / (double) sp.size()), whisper_full_get_segment_no_speech_prob (ctx, q))) continue;
             same = txt == before ? same + 1 : 0; before = txt;
