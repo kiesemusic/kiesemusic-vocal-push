@@ -165,7 +165,7 @@ std::vector<LyricWord> makeWords (const std::vector<Piece>& ps, double from, dou
 bool invented (const std::string& seg, float meanP, float noSpeech)
 {
     const auto s = String::fromUTF8 (seg.c_str()).toLowerCase().trim();
-    static const char* bad[] = { "untertitel", "amara.org", "copyright", "subtitles by", "subtitle by", "thanks for watching", "thank you for watching", "zuschauen", "zuschauer", "www.", "next video", "n\xc3\xa4chsten video", ".com", "please subscribe", "subscribe to", "like and subscribe", "im auftrag des", "im auftrag von", "swr 20", "zdf", "transcription by", "transcribed by", "captioned by" };
+    static const char* bad[] = { "untertitel", "amara.org", "copyright", "subtitles by", "subtitle by", "thanks for watching", "thank you for watching", "zuschauen", "zuschauer", "www.", "next video", "n\xc3\xa4" "chsten video", ".com", "please subscribe", "subscribe to", "like and subscribe", "im auftrag des", "im auftrag von", "swr 20", "zdf", "transcription by", "transcribed by", "captioned by" };
     for (auto* b : bad) if (s.contains (b)) return true;
     // Steht so etwas ganz allein in einem Abschnitt, stammt es fast immer aus einer Stelle ohne Gesang
     static const char* alone[] = { "vielen dank.", "vielen dank", "thank you.", "thank you", "you", "bye.", "bye", "danke.", "tsch\xc3\xbcss.", "." , "..." };
