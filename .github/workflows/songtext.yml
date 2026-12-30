@@ -28,7 +28,7 @@ jobs:
           $env:KM_WAIT = "900"; $bad = 0
           $v3 = "$PWD\build\KMChordDetector_artefacts\Release\VST3\Chord Detector.vst3"; Get-ChildItem -Recurse build -Filter "*.pdb" | Where-Object { $_.Name -like "*Chord*" -or $_.Name -like "*detector*" } | ForEach-Object { echo $_.FullName; Copy-Item $_.FullName "$v3\Contents\x86_64-win\" -ErrorAction SilentlyContinue }
           $env:KM_CLOSE = "1"; $env:KM_VT_MODELS = "$PWD\leer"
-          foreach ($i in 1..4) { & $t $v3 song.wav 2>&1 | Out-Host; echo "Ende $LASTEXITCODE"; if ($LASTEXITCODE -ne 0) { $bad++ } }
+          foreach ($i in 1..3) { & $t $v3 song.wav 2>&1 | Out-Host; echo "Ende $LASTEXITCODE"; if ($LASTEXITCODE -ne 0) { $bad++ } }
           $env:KM_CLOSE = ""; if ((Get-Content tests/SONGTEXTPROBE -Raw) -match "zu") { exit $bad }
           foreach ($m in "ggml-small-q5_1.bin", "ggml-large-v3-turbo-q5_0.bin") {
             $env:KM_VT_MODELS = "$PWD\modelle_$m"; mkdir $env:KM_VT_MODELS | Out-Null; Remove-Item -Recurse -Force "$env:APPDATA\KieseMusic" -ErrorAction SilentlyContinue

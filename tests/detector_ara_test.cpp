@@ -82,6 +82,10 @@ int main (int argc, char** argv)
     const auto need = StringArray::fromTokens (argc > 4 ? String::fromUTF8 (argv[4]) : String(), ",", ""); const double at = 10.0;
     AudioPluginFormatManager fm; fm.addFormat (new VST3PluginFormat()); OwnedArray<PluginDescription> ds; for (auto* f : fm.getFormats()) f->findAllTypesForFile (ds, argv[1]);
     ok (ds.size() > 0 && ds[0]->hasARAExtension, "VST3 mit ARA gefunden"); if (ds.isEmpty()) return 1;
+    // Ein ARA-Host muss die Plugin-Datei geladen lassen, bis auch das Dokument zu ist (Reaper entlädt sie ohnehin nicht)
+   #if JUCE_WINDOWS
+    DynamicLibrary keep; ok (keep.open (File (argv[1]).getChildFile ("Contents/x86_64-win/Chord Detector.vst3").getFullPathName()), "Plugin-Datei bleibt geladen");
+   #endif
     kmchord::linkFile().deleteFile(); MemoryBlock state; const bool onlyClose = SystemStats::getEnvironmentVariable ("KM_CLOSE", {}).isNotEmpty();
     if (! onlyClose)
     {
