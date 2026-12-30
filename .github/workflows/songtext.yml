@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Bauen
         run: |
-          cmake -B build -DKM_COPY_AFTER_BUILD=OFF -DKM_TESTS=ON
+          cmake -B build -DKM_COPY_AFTER_BUILD=OFF -DKM_TESTS=ON "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF" "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF"
           cmake --build build --config Release --parallel 4 --target KMChordDetector_VST3 detector_ara_test
       - name: Hören
         shell: pwsh
