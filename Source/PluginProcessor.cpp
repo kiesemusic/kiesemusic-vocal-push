@@ -17,6 +17,13 @@ KMVocalPushProcessor::KMVocalPushProcessor()
                         .withInput  ("Sidechain (Beat)", AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "KMVocalPush", createLayout())
 {
+    for (int i = 0; i < km::eq::kBands; ++i)      // MANUAL EQ: Parameter-Zeiger einmal hier holen (nicht im Audio-Thread)
+    {
+        const char* k[8] = { "On", "Type", "Freq", "Gain", "Q", "Slope", "DynR", "DynT" };
+        std::array<std::atomic<float>*, 8> e {};
+        for (int j = 0; j < 8; ++j) e[(size_t) j] = apvts.getRawParameterValue (pid::eqB (i, k[j]));
+        eqPtrs.push_back (e);
+    }
     apvts.state.setProperty ("darkMode", true, nullptr);
     apvts.state.setProperty ("slotRow", 8, nullptr);   // 8 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
     apvts.state.setProperty ("compOrder", 2, nullptr); // Kompressor-Reihenfolge VELVET, PUSH, OPTO
@@ -260,6 +267,39 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
     L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::cPitchDepth, 1 }, "Pitchdown Depth", NormalisableRange<float> (1.0f, 12.0f, 1.0f), 5.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return "-" + String (roundToInt (v)) + " ST"; })));
     fl (pid::cPitchLevel, "Pitchdown Dub Level", 0, 100, 70, pct);
+    // MANUAL EQ (Fenster über den Knopf unter dem Kompressor)
+    {
+        bl (pid::eqOn, "Manual EQ On", true);
+        bl (pid::eqAuto, "Manual EQ Auto Gain", false);
+        fl (pid::eqOut, "Manual EQ Output", -24, 24, 0, db);
+        const StringArray types { "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt" };
+        StringArray slopes; for (int s : km::eq::kSlopes) slopes.add (String (s) + " dB/oct");
+        auto hz = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, v >= 10000.0f ? 1 : 2) + " kHz" : String (roundToInt (v)) + " Hz"; };
+        const NormalisableRange<float> fr (20.0f, 20000.0f,
+            [] (float s, float e, float v) { return s * std::pow (e / s, v); },
+            [] (float s, float e, float v) { return std::log (v / s) / std::log (e / s); },
+            [] (float s, float e, float v) { return jlimit (s, e, v); });
+        const NormalisableRange<float> qr (0.1f, 18.0f,
+            [] (float s, float e, float v) { return s * std::pow (e / s, v); },
+            [] (float s, float e, float v) { return std::log (v / s) / std::log (e / s); },
+            [] (float s, float e, float v) { return jlimit (s, e, v); });
+        static const float defHz[km::eq::kBands] = { 80, 200, 500, 1000, 2500, 5000, 10000, 16000 };
+        for (int i = 0; i < km::eq::kBands; ++i)
+        {
+            const String n = "EQ " + String (i + 1) + " ";
+            bl (pid::eqB (i, "On"), n + "On", false);
+            ch (pid::eqB (i, "Type"), n + "Type", types, 0);
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqB (i, "Freq"), 1 }, n + "Freq", fr, defHz[i], AudioParameterFloatAttributes().withStringFromValueFunction (hz)));
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqB (i, "Gain"), 1 }, n + "Gain", NormalisableRange<float> (-30.0f, 30.0f, 0.01f), 0.0f,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return (v > 0 ? "+" : "") + String (v, 1) + " dB"; })));
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqB (i, "Q"), 1 }, n + "Q", qr, 0.71f, AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2); })));
+            ch (pid::eqB (i, "Slope"), n + "Slope", slopes, 3);
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqB (i, "DynR"), 1 }, n + "Dynamic Range", NormalisableRange<float> (-24.0f, 24.0f, 0.01f), 0.0f,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return std::abs (v) < 0.05f ? String ("off") : (v > 0 ? "+" : "") + String (v, 1) + " dB"; })));
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqB (i, "DynT"), 1 }, n + "Dynamic Threshold", NormalisableRange<float> (-60.0f, 0.0f, 0.1f), -30.0f,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+        }
+    }
     ignoreUnused (bip);
     return L;
 }
@@ -458,6 +498,17 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
     p.dDeess = get (pid::dDeess) > 0.5f; p.dBreath = get (pid::dBreath) > 0.5f; p.dDereverb = get (pid::dDereverb) > 0.5f; p.dDepop = get (pid::dDepop) > 0.5f;
     p.harshLo = get (pid::harshLo); p.harshHi = get (pid::harshHi);
     p.chainOn = get (pid::chainOn) > 0.5f;
+    // MANUAL EQ (Zeiger einmal suchen, dann nur noch lesen)
+    {
+        p.eqOn = get (pid::eqOn) > 0.5f; p.eqAuto = get (pid::eqAuto) > 0.5f; p.eqOutDb = get (pid::eqOut);
+        for (int i = 0; i < km::eq::kBands && i < (int) eqPtrs.size(); ++i)
+        {
+            auto& b = p.eqBands[(size_t) i]; const auto& e = eqPtrs[(size_t) i];
+            b.on = e[0]->load() > 0.5f; b.type = (int) e[1]->load(); b.freq = e[2]->load(); b.gainDb = e[3]->load(); b.q = e[4]->load();
+            b.slope = (int) e[5]->load(); b.dynRange = e[6]->load(); b.dynThr = e[7]->load();
+        }
+        p.eqSolo = eqSolo.load(); p.eqSoloHz = eqSoloHz.load(); p.eqSoloQ = eqSoloQ.load();
+    }
     p.compOn = get (pid::mainOn) > 0.5f;              // MAIN aus: Kompressor überbrücken (gleiche Laufzeit)
     p.satType = choices::satTypeToDsp ((int) get (pid::satType)); p.satAmt = get (pid::satAmt) / 100.0f;
     p.lofiType = (int) get (pid::lofiType); p.lofiAmt = get (pid::lofiAmt) / 100.0f; p.width = get (pid::width) / 100.0f;
@@ -618,6 +669,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             if (araAligned.getNumSamples() < nS) araAligned.setSize (2, nS, false, false, true);
             harmonyCoreBuf.copyFrom (0, 0, hsL, nS); harmonyCoreBuf.copyFrom (1, 0, hsR, nS);
             auto hpar = p; hpar.dblOn = false; hpar.width = 0.0f;   // Ketten-Doubler nur auf die Hauptstimme
+            hpar.eqOn = false;                                       // MANUAL EQ nur auf die Hauptstimme
             hpar.compOn = false;                                     // Harmonien: eigene Kompression pro Stimme (Fader KOMPRESSION) statt PUSH
             hpar.dDeess = hpar.dBreath = hpar.dDereverb = hpar.dDepop = false;
             harmonyCore.setParams (hpar);

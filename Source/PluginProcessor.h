@@ -36,6 +36,9 @@ namespace pid
         harmonyOn = "harmonyOn", hfxOn = "hfxOn", hxMuteLead = "hxMuteLead", hLeadMute = "hLeadMute", hMode = "hMode", hKeyNote = "hKeyNote", hKeyAcc = "hKeyAcc", hKeyMinor = "hKeyMinor", hMaster = "hMaster", hFeeling = "hFeeling", hHumanize = "hHumanize", hReverbPlus = "hReverbPlus", hComp = "hComp";
     // pro Stimme (Slot 0..19): an/aus, Pegel, Panorama, Oktave, Intervall (nur Beat-Modus)
     inline juce::String hOn (int i)  { return "hOn"  + juce::String (i); }
+    // MANUAL EQ: eqOn, eqAuto, eqOut und pro Band eq<i>On/Type/Freq/Gain/Q/Slope/DynR/DynT
+    inline const juce::String eqOn = "eqOn", eqAuto = "eqAuto", eqOut = "eqOut";
+    inline juce::String eqB (int i, const char* k) { return "eq" + juce::String (i + 1) + k; }
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
     inline juce::String hPan (int i) { return "hPan" + juce::String (i); }
     inline juce::String hOct (int i) { return "hOct" + juce::String (i); }
@@ -216,6 +219,15 @@ public:
     kmara::Status getAraStatus() const { const juce::ScopedLock sl (araLock); return araStatus; }
     // Vorhör-Ton der Tastatur (neutraler Klang, solange die Taste gedrückt ist), -1 = aus
     std::atomic<int> previewNote { -1 };
+    // MANUAL EQ: Band vorhören (Alt + Ziehen im EQ-Fenster), -1 = aus; Fenster offen -> Analyzer füllen
+    std::atomic<int> eqSolo { -1 };
+    std::vector<std::array<std::atomic<float>*, 8>> eqPtrs;      // im Konstruktor gefüllt, danach nur gelesen
+    std::atomic<float> eqSoloHz { 1000.0f }, eqSoloQ { 1.0f };
+    void setEqView (bool on) { core.eqView = on; }
+    const km::SampleRing& eqPreRing() const { return core.eqPre; }
+    const km::SampleRing& eqPostRing() const { return core.eqPost; }
+    double eqRate() const { return core.chainRate(); }
+    float manualEqDynamicDb (int b) const { return (float) core.manualEq().band (b).dynamicDb(); }   // nur Anzeige
     // gerade gesungener Ton einer Stimme (für die Tastatur), -1 = keiner
     int currentNote (int slot) const
     {
