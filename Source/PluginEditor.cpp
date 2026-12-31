@@ -40,7 +40,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.10", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.11", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }

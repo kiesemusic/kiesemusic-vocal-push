@@ -297,7 +297,8 @@ private:
         std::array<double, kKmax + 1> exNow {}; exNow.fill (0.0);
         std::array<double, kKmax + 1> fk {}; fk.fill (0.0);
         std::array<double, kKmax + 1> share {}; share.fill (0.0);      // Anteil des Obertons an der Gesamtenergie
-        const double T = 6.5 - 3.0 * amt, ratio = 0.55 + 0.6 * amt, maxCut = 6.0 + 4.0 * amt;
+        const double T = 7.0 - 5.0 * amt, ratio = 0.45 + 1.4 * amt, maxCut = 4.0 + 10.0 * amt;
+        const double capOne = 0.12 + 0.48 * amt, capAll = 0.10 + 0.40 * amt;   // Energie-Grenzen (einzeln / zusammen), wachsen mit der Stärke
         if (f0 > 60.0 && conf > 0.85)
         {
             for (int i = 0; i < NF; ++i) frame[(size_t) i] = dRing[(size_t) ((dW - NF + i) & 4095)] * fwin[(size_t) i];
@@ -374,7 +375,7 @@ private:
             // Trägt der Oberton viel von der Stimme (hohe Töne: oft der 2. Oberton), nur so tief schneiden,
             // dass höchstens ~25 % Energie fehlt – sonst klingt es wie ein Aussetzer
             const double F = share[(size_t) k];
-            if (F > 0.25) cut = std::min (cut, -10.0 * std::log10 (std::max (1.0e-3, 1.0 - 0.25 / F)));
+            if (F > capOne) cut = std::min (cut, -10.0 * std::log10 (std::max (1.0e-3, 1.0 - capOne / F)));
             sl.dT = -cut;
             sl.q = std::clamp (sl.fT / (0.28 * std::max (80.0, f0)), 4.0, 40.0);
         }
@@ -392,11 +393,11 @@ private:
         // alle Kerben zusammen: höchstens ~20 % der Energie wegnehmen (nie wie ein Aussetzer klingen)
         {
             double rem = 0; for (auto& s : slots) if (s.k > 0 && s.k <= kKmax && s.dT < 0) rem += share[(size_t) s.k] * (1.0 - std::pow (10.0, s.dT / 10.0));   // nur Fächer mit Kerbe
-            if (rem > 0.2)
+            if (rem > capAll)
                 for (auto& s : slots) if (s.k > 0 && s.k <= kKmax && s.dT < 0)
                 {
                     const double F = share[(size_t) s.k]; if (F <= 0) continue;
-                    const double want = F * (1.0 - std::pow (10.0, s.dT / 10.0)) * (0.2 / rem);      // anteilig kürzen
+                    const double want = F * (1.0 - std::pow (10.0, s.dT / 10.0)) * (capAll / rem);   // anteilig kürzen
                     s.dT = 10.0 * std::log10 (std::max (1.0e-3, 1.0 - want / F));
                 }
         }
