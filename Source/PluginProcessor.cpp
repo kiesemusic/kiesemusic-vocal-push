@@ -19,11 +19,12 @@ KMVocalPushProcessor::KMVocalPushProcessor()
 {
     for (int i = 0; i < km::eq::kBands; ++i)      // MANUAL EQ: Parameter-Zeiger einmal hier holen (nicht im Audio-Thread)
     {
-        const char* k[8] = { "On", "Type", "Freq", "Gain", "Q", "Slope", "DynR", "DynT" };
-        std::array<std::atomic<float>*, 8> e {};
-        for (int j = 0; j < 8; ++j) e[(size_t) j] = apvts.getRawParameterValue (pid::eqB (i, k[j]));
+        const char* k[9] = { "On", "Type", "Freq", "Gain", "Q", "Slope", "DynR", "DynT", "Mode" };
+        std::array<std::atomic<float>*, 9> e {};
+        for (int j = 0; j < 9; ++j) e[(size_t) j] = apvts.getRawParameterValue (pid::eqB (i, k[j]));
         eqPtrs.push_back (e);
     }
+    for (int i = 0; i < 6; ++i) rnPtrs.push_back ({ apvts.getRawParameterValue (pid::eqRn (i, "F")), apvts.getRawParameterValue (pid::eqRn (i, "G")), apvts.getRawParameterValue (pid::eqRn (i, "Q")) });
     apvts.state.setProperty ("darkMode", true, nullptr);
     apvts.state.setProperty ("slotRow", 8, nullptr);   // 8 Stimmen pro Reihe (für Projekt-Übernahme älterer Versionen)
     apvts.state.setProperty ("compOrder", 2, nullptr); // Kompressor-Reihenfolge VELVET, PUSH, OPTO
@@ -299,6 +300,19 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
                                                           AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return std::abs (v) < 0.05f ? String ("off") : (v > 0 ? "+" : "") + String (v, 1) + " dB"; })));
             L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqB (i, "DynT"), 1 }, n + "Dynamic Threshold", NormalisableRange<float> (-60.0f, 0.0f, 0.1f), -30.0f,
                                                           AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+            ch (pid::eqB (i, "Mode"), n + "Mode", StringArray { "Static", "Dynamic", "Spectral" }, 0);
+        }
+        // RESONANZEN: FEST / DYNAMISCH / FOLGEN (Standard FOLGEN) + gelernte feste Kerben
+        bl (pid::eqResoOn, "Resonances On", false);
+        ch (pid::eqResoMode, "Resonances Mode", StringArray { "Fixed", "Dynamic", "Follow" }, 2);
+        fl (pid::eqResoAmt, "Resonances Strength", 0, 100, 70, pct);
+        for (int i = 0; i < 6; ++i)
+        {
+            const String n = "Resonance " + String (i + 1) + " ";
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqRn (i, "F"), 1 }, n + "Freq", fr, 1000.0f, AudioParameterFloatAttributes().withStringFromValueFunction (hz)));
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqRn (i, "G"), 1 }, n + "Depth", NormalisableRange<float> (-15.0f, 0.0f, 0.01f), 0.0f,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::eqRn (i, "Q"), 1 }, n + "Q", NormalisableRange<float> (2.0f, 40.0f, 0.01f), 12.0f));
         }
     }
     ignoreUnused (bip);
@@ -509,8 +523,10 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         {
             auto& b = p.eqBands[(size_t) i]; const auto& e = eqPtrs[(size_t) i];
             b.on = e[0]->load() > 0.5f; b.type = (int) e[1]->load(); b.freq = e[2]->load(); b.gainDb = e[3]->load(); b.q = e[4]->load();
-            b.slope = (int) e[5]->load(); b.dynRange = e[6]->load(); b.dynThr = e[7]->load();
+            b.slope = (int) e[5]->load(); b.dynRange = e[6]->load(); b.dynThr = e[7]->load(); b.mode = (int) e[8]->load();
         }
+        p.eqResoOn = get (pid::eqResoOn) > 0.5f; p.eqResoMode = (int) get (pid::eqResoMode); p.eqResoAmt = get (pid::eqResoAmt) / 100.0f;
+        for (int i = 0; i < 6 && i < (int) rnPtrs.size(); ++i) { p.eqRnF[(size_t) i] = rnPtrs[(size_t) i][0]->load(); p.eqRnG[(size_t) i] = rnPtrs[(size_t) i][1]->load(); p.eqRnQ[(size_t) i] = rnPtrs[(size_t) i][2]->load(); }
         p.eqSolo = eqSolo.load(); p.eqSoloHz = eqSoloHz.load(); p.eqSoloQ = eqSoloQ.load();
     }
     p.compOn = get (pid::mainOn) > 0.5f;              // MAIN aus: Kompressor überbrücken (gleiche Laufzeit)
@@ -621,6 +637,7 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
         const int numCh = (int) up.getNumChannels();
         float* chans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
         core.process (chans, jmin (numCh, 2), (int) up.getNumSamples(), chainMeters);
+        if (const int cl = core.latencySamples(); cl != coreLatSeen) { coreLatSeen = cl; triggerAsyncUpdate(); }   // MANUAL EQ: Vorschau an/aus
         if (core.inputRider().damaged.exchange (false))
             harmonyLog ("Diagnose: Speicher der LEAD-Kette (Input Rider) war beschädigt und wurde neu angelegt – " + String (core.inputRider().damageInfo));
         oversampler->processSamplesDown (block);
@@ -1425,6 +1442,9 @@ void KMVocalPushProcessor::getStateInformation (MemoryBlock& destData)
 void KMVocalPushProcessor::migrateState (const XmlElement& xml)
 {
     auto setP = [this] (const String& id, float plain) { if (auto* pp = apvts.getParameter (id)) pp->setValueNotifyingHost (pp->convertTo0to1 (plain)); };
+    // MANUAL EQ: Band-Modus gab es in v21.4/21.5 noch nicht – Bänder mit dynamischem Bereich werden DYNAMISCH
+    if (xml.getChildByAttribute ("id", pid::eqB (0, "Mode")) == nullptr)
+        for (int i = 0; i < km::eq::kBands; ++i) if (std::abs (get (pid::eqB (i, "DynR"))) > 0.05f) setP (pid::eqB (i, "Mode"), 1.0f);
     // ON-Schalter der Creative-Effekte gab es früher nicht: Effekte mit Pegel > 0 einschalten
     if (xml.getChildByAttribute ("id", pid::creative[0] + "On") == nullptr)
         for (int i = 0; i < km::cfCount; ++i) setP (pid::creative[i] + "On", get (pid::creative[i]) > 0.0f ? 1.0f : 0.0f);

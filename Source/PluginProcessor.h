@@ -39,6 +39,8 @@ namespace pid
     // MANUAL EQ: eqOn, eqAuto, eqOut und pro Band eq<i>On/Type/Freq/Gain/Q/Slope/DynR/DynT
     inline const juce::String eqOn = "eqOn", eqAuto = "eqAuto", eqOut = "eqOut";
     inline juce::String eqB (int i, const char* k) { return "eq" + juce::String (i + 1) + k; }
+    inline const juce::String eqResoOn = "eqResoOn", eqResoMode = "eqResoMode", eqResoAmt = "eqResoAmt";
+    inline juce::String eqRn (int i, const char* k) { return "eqRn" + juce::String (i + 1) + k; }      // gelernte Resonanz: F, G (Tiefe), Q
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
     inline juce::String hPan (int i) { return "hPan" + juce::String (i); }
     inline juce::String hOct (int i) { return "hOct" + juce::String (i); }
@@ -221,12 +223,15 @@ public:
     std::atomic<int> previewNote { -1 };
     // MANUAL EQ: Band vorhören (Alt + Ziehen im EQ-Fenster), -1 = aus; Fenster offen -> Analyzer füllen
     std::atomic<int> eqSolo { -1 };
-    std::vector<std::array<std::atomic<float>*, 8>> eqPtrs;      // im Konstruktor gefüllt, danach nur gelesen
+    std::vector<std::array<std::atomic<float>*, 9>> eqPtrs;
+    std::vector<std::array<std::atomic<float>*, 3>> rnPtrs;     // gelernte Resonanzen
+    int coreLatSeen = 0;                                          // nur Audio-Thread      // im Konstruktor gefüllt, danach nur gelesen
     std::atomic<float> eqSoloHz { 1000.0f }, eqSoloQ { 1.0f };
     void setEqView (bool on) { core.eqView = on; }
     const km::SampleRing& eqPreRing() const { return core.eqPre; }
     const km::SampleRing& eqPostRing() const { return core.eqPost; }
     double eqRate() const { return core.chainRate(); }
+    const km::eq::LookStage& eqLook() const { return core.manualEq().look; }                        // nur Anzeige (atomare Werte)
     float manualEqDynamicDb (int b) const { return (float) core.manualEq().band (b).dynamicDb(); }   // nur Anzeige
     // gerade gesungener Ton einer Stimme (für die Tastatur), -1 = keiner
     int currentNote (int slot) const

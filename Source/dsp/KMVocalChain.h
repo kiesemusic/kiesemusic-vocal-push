@@ -42,6 +42,8 @@ struct ChainParams
     // MANUAL EQ
     bool eqOn = false, eqAuto = false; float eqOutDb = 0.0f; int eqSolo = -1; float eqSoloHz = 1000.0f, eqSoloQ = 1.0f;
     std::array<eq::BandParams, eq::kBands> eqBands {};
+    bool eqResoOn = false; int eqResoMode = 2; float eqResoAmt = 0.7f;
+    std::array<float, 6> eqRnF {}, eqRnG {}, eqRnQ {};
 };
 
 struct ChainMeters
@@ -130,8 +132,8 @@ public:
         for (auto& d : pushDelay) d.prepare (compLatency() + 8);
         for (auto& d : velDelay) d.prepare (compLatency() + 8);
         for (auto& d : bypDelay) d.prepare (compLatency() + 8);
-        tone.prepare (fs); body.prepare (fs); bodyE.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs); manEq.prepare (fs); eqDecim = std::max (1, (int) std::lround (fs / 48000.0)); eqAccN = 0; eqAccPre = eqAccPost = 0.0;
-        for (auto& d : dryDelay) d.prepare (latencySamples() + 8);
+        tone.prepare (fs); body.prepare (fs); bodyE.prepare (fs); sat.prepare (fs); lofi.prepare (fs); doubler.prepare (fs); manEq.prepare (fs); eqLat = 0; eqDecim = std::max (1, (int) std::lround (fs / 48000.0)); eqAccN = 0; eqAccPre = eqAccPost = 0.0;
+        for (auto& d : dryDelay) d.prepare (latencySamples() + manEq.maxLatency() + 8);
         for (auto& d : riderBypass) d.prepare (cleanLatency() + 8);
         smoothC = timeCoef (20.0, fs);
         fadeStep = 1.0 / (0.02 * fs);
@@ -140,7 +142,7 @@ public:
         levHp.highPass (fs, 150.0); levLp.lowPass (fs, 2500.0);
         gmC = timeCoef (2000.0, fs);
         for (auto& d : popDeltaDly) d.prepare (rider.latencySamples() + 8);
-        for (auto& d : deltaDly) d.prepare (compLatency() + 8);
+        for (auto& d : deltaDly) d.prepare (compLatency() + manEq.maxLatency() + 8);
         cons.prepare (fs);
         fLen = scopeFrameLen (fs); fCount = 0;
         snap = true;
@@ -160,6 +162,7 @@ public:
     // MANUAL EQ: Analyzer (nur befüllt, solange das EQ-Fenster offen ist)
     std::atomic<bool> eqView { false };
     SampleRing eqPre, eqPost;
+    int eqLat = 0;                                            // aktuelle Vorschau des MANUAL EQ (Samples dieser Kette)
     int eqDecim = 1, eqAccN = 0; double eqAccPre = 0.0, eqAccPost = 0.0;
     const eq::ManualEq& manualEq() const { return manEq; }
     double chainRate() const { return fs / eqDecim; }      // Abtastrate der Analyzer-Ringe
@@ -168,7 +171,7 @@ public:
     double extremeRef() const { return ratio0; }
     int cleanLatency() const { return rider.latencySamples() + dePop.latencySamples(); }
     int compLatency() const { return std::max (comp.latencySamples(), velvet.latencySamples()); }
-    int latencySamples() const { return compLatency() + cleanLatency(); }
+    int latencySamples() const { return compLatency() + cleanLatency() + eqLat; }   // MANUAL EQ: Vorschau nur bei SPEKTRAL / FOLGEN
     void setParams (const ChainParams& p) { target = p; }
 
     void process (float* const* ch, int numCh, int n, ChainMeters& m)
@@ -179,6 +182,9 @@ public:
         tone.update (p.tone); body.update (std::min (0.0f, p.body)); bodyE.setAmount (std::max (0.0f, p.body)); lofi.setType (p.lofiOn ? p.lofiType + 1 : 0);
         for (int b = 0; b < eq::kBands; ++b) manEq.setBand (b, p.eqBands[(size_t) b]);
         manEq.setGlobal (p.eqOn, p.eqAuto, p.eqOutDb);
+        manEq.setReso (p.eqResoOn, p.eqResoMode, p.eqResoAmt);
+        for (int i = 0; i < 6; ++i) manEq.setFixed (i, p.eqRnG[(size_t) i] < -0.05f, p.eqRnF[(size_t) i], p.eqRnG[(size_t) i], std::max (2.0f, p.eqRnQ[(size_t) i]));
+        manEq.endParams(); eqLat = manEq.latency();
         manEq.soloFreq = p.eqSoloHz; manEq.soloQ = p.eqSoloQ; manEq.setSolo (p.eqOn ? p.eqSolo : -1);
         const bool eqCapture = eqView.load (std::memory_order_relaxed);
 
@@ -318,7 +324,7 @@ public:
             {
                 const bool dOn = p.dDepop || p.dBreath || p.dDeess || p.dDereverb;
                 deltaK = std::clamp (deltaK + (dOn ? fadeStep : -fadeStep), 0.0, 1.0);
-                const double xl = deltaDly[0].readInt (compLatency()), xr = deltaDly[1].readInt (compLatency());
+                const double xl = deltaDly[0].readInt (compLatency() + eqLat), xr = deltaDly[1].readInt (compLatency() + eqLat);
                 if (deltaK > 0.0) { l += deltaK * (xl - l); r += deltaK * (xr - r); }
             }
 

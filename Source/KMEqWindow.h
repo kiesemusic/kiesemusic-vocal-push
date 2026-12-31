@@ -1,11 +1,13 @@
 // KieseMusic Vocal Mix Designer – MANUAL EQ Fenster
 // Großer Analyzer-EQ: Punkte ziehen (Frequenz/Gain), Mausrad = Q, Doppelklick = neues Band / Band löschen,
 // Alt + Ziehen = Band vorhören, Rechtsklick = Typ und Steilheit, Entf = Band löschen, Strg/Cmd-Klick = Gain auf 0.
+// "S" über jedem Punkt = Band solo. RESONANZEN (FEST / DYNAMISCH / FOLGEN) und LEARN (EQ-Vorschlag) in der Leiste oben.
 #pragma once
 #include <JuceHeader.h>
 #include "KMGui.h"
 #include "PluginProcessor.h"
 #include "dsp/KMManualEq.h"
+#include "dsp/KMEqLearn.h"
 
 namespace kmeq
 {
@@ -24,6 +26,15 @@ inline const StringArray& typeNames()
     static const StringArray t { "BELL", "LOW SHELF", "HIGH SHELF", "LOW CUT", "HIGH CUT", "NOTCH", "TILT" };
     return t;
 }
+inline const Colour resoColour { 0xff4fe3c1 };      // RESONANZEN (Kerben)
+inline double peakDb (double f, double fc, double q, double g, double fsr)        // RBJ-Glocke, Betrag in dB
+{
+    if (std::abs (g) < 0.01) return 0.0;
+    const double A = std::pow (10.0, g / 40.0), w0 = 2 * MathConstants<double>::pi * fc / fsr, al = std::sin (w0) / (2 * q), c = std::cos (w0);
+    const double b0 = 1 + al * A, b1 = -2 * c, b2 = 1 - al * A, a0 = 1 + al / A, a1 = -2 * c, a2 = 1 - al / A;
+    const std::complex<double> z = std::polar (1.0, -2 * MathConstants<double>::pi * f / fsr), z2 = z * z;
+    return 20.0 * std::log10 (std::abs ((b0 + b1 * z + b2 * z2) / (a0 + a1 * z + a2 * z2)) + 1e-12);
+}
 inline String hzText (double f) { return f >= 1000.0 ? String (f / 1000.0, f >= 10000.0 ? 1 : 2) + " kHz" : String (roundToInt (f)) + " Hz"; }
 
 //==============================================================================
@@ -41,6 +52,32 @@ public:
         startTimerHz (30);
     }
     std::function<void (int)> onSelect;          // Band ausgewählt (für die Leiste unten)
+    std::vector<keq::BandParams> suggest; bool showSuggest = false;      // LEARN: vorgeschlagene Kurve (gestrichelt)
+    String statusText;                                                   // oben links im Feld (Lernen …)
+    // ----- RESONANZEN
+    float rn (int i, const char* k) const { return proc.apvts.getRawParameterValue (pid::eqRn (i, k))->load(); }
+    bool resoOn() const { return proc.apvts.getRawParameterValue (pid::eqResoOn)->load() > 0.5f; }
+    int resoMode() const { return (int) proc.apvts.getRawParameterValue (pid::eqResoMode)->load(); }
+    double resoScale() const { return 0.35 + 0.95 * proc.apvts.getRawParameterValue (pid::eqResoAmt)->load() / 100.0; }
+    double resoDepthShown (int i) const { return resoMode() == 1 ? (double) proc.eqLook().liveFixedDb[(size_t) i].load() : jmax (-15.0, rn (i, "G") * resoScale()); }
+    Point<float> resoPos (int i) const { return { xOf (rn (i, "F")), yOf (jmax (-15.0, rn (i, "G") * resoScale())) }; }
+    int resoAt (Point<float> pt) const
+    {
+        if (! resoOn() || resoMode() == 2) return -1;
+        for (int i = 0; i < 6; ++i) if (rn (i, "G") < -0.05f && resoPos (i).getDistanceFrom (pt) < 10.0f) return i;
+        return -1;
+    }
+    // ----- SOLO-Knopf über jedem benutzten Punkt
+    Rectangle<float> soloRect (int b) const
+    {
+        const auto c = nodePos (b); float y = c.y - 24.0f; if (y - 8 < plot().getY() + 2) y = c.y + 24.0f;
+        return Rectangle<float> (17.0f, 15.0f).withCentre ({ c.x, y });
+    }
+    int soloAt (Point<float> pt) const
+    {
+        for (int b = 0; b < keq::kBands; ++b) { const auto p = bandParams (b); if (p.on && soloRect (b).expanded (2.0f).contains (pt)) return b; }
+        return -1;
+    }
     std::function<void()> onSoloChanged;
     int selected = -1;
     int analyzerMode = 2;                        // 0 aus, 1 vorher, 2 nachher, 3 beides
@@ -53,7 +90,7 @@ public:
     keq::BandParams bandParams (int b) const
     {
         keq::BandParams p; p.on = val (b, "On") > 0.5f; p.type = (int) val (b, "Type"); p.freq = val (b, "Freq"); p.gainDb = val (b, "Gain");
-        p.q = val (b, "Q"); p.slope = (int) val (b, "Slope"); p.dynRange = val (b, "DynR"); p.dynThr = val (b, "DynT"); return p;
+        p.q = val (b, "Q"); p.slope = (int) val (b, "Slope"); p.dynRange = val (b, "DynR"); p.dynThr = val (b, "DynT"); p.mode = (int) val (b, "Mode"); return p;
     }
 
     // ----- Koordinaten -----
@@ -110,7 +147,14 @@ public:
         }
         const bool eqOn = proc.apvts.getRawParameterValue (pid::eqOn)->load() > 0.5f;
         const double outDb = proc.apvts.getRawParameterValue (pid::eqOut)->load();
-        Path total; Path selArea;
+        // RESONANZEN in der Gesamtkurve: feste Kerben (FEST: Tiefe, DYNAMISCH: gerade jetzt), FOLGEN: wo sie gerade sitzen
+        struct Nt { double f, q, g; }; std::vector<Nt> notches;
+        if (resoOn())
+        {
+            if (resoMode() == 2) for (auto& lf : proc.eqLook().liveFollow) { const double f = lf.f.load(), d = lf.d.load(); if (f > 20.0 && d < -0.1) notches.push_back ({ f, 14.0, d }); }
+            else for (int i = 0; i < 6; ++i) if (rn (i, "G") < -0.05f) notches.push_back ({ rn (i, "F"), rn (i, "Q"), resoDepthShown (i) });
+        }
+        Path total; Path selArea; Path sugg;
         for (int i = 0; i <= n; ++i)
         {
             const float x = r.getX() + (float) i;
@@ -124,8 +168,17 @@ public:
                     db += bd;
                     if (b == selected) { const float y = yOf (jlimit (-range * 1.2, range * 1.2, bd)); if (i == 0) selArea.startNewSubPath (x, yOf (0)); selArea.lineTo (x, y); }
                 }
+            for (auto& nt : notches) db += peakDb (f, nt.f, nt.q, nt.g, fsr);
             const float y = yOf (jlimit (-range * 1.15, range * 1.15, db));
             if (i == 0) total.startNewSubPath (x, y); else total.lineTo (x, y);
+            if (showSuggest && (i % 2 == 0 || i == n))
+            {
+                double sd = 0;
+                for (auto& sp : suggest) { std::array<keq::Bq, 8> sc; int nsc = 1; keq::designBand (sp, fsr, sp.gainDb, 1.0, sc, nsc);
+                                           std::complex<double> h = 1.0; for (int k = 0; k < nsc; ++k) h *= sc[(size_t) k].response (w); sd += 20.0 * std::log10 (std::abs (h) + 1e-12); }
+                const float ys = yOf (jlimit (-range * 1.15, range * 1.15, sd));
+                if (sugg.isEmpty()) sugg.startNewSubPath (x, ys); else sugg.lineTo (x, ys);
+            }
         }
         if (selected >= 0 && onB[(size_t) selected] && ! selArea.isEmpty())
         {
@@ -137,6 +190,32 @@ public:
         const float alpha = eqOn ? 1.0f : 0.35f;
         g.setColour (col::orange.withAlpha (0.22f * alpha)); g.strokePath (total, PathStrokeType (6.0f, PathStrokeType::curved, PathStrokeType::rounded));
         g.setGradientFill (brandGradient (r.getX(), 0, r.getRight(), 0, alpha)); g.strokePath (total, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
+        if (showSuggest && ! sugg.isEmpty())
+        {   // LEARN-Vorschlag: gestrichelt
+            Path dashed; const float dl[] = { 7.0f, 5.0f }; PathStrokeType (2.0f).createDashedStroke (dashed, sugg, dl, 2);
+            g.setColour (Colours::white.withAlpha (0.85f)); g.fillPath (dashed);
+        }
+        // RESONANZEN: Punkte
+        if (resoOn())
+        {
+            if (resoMode() == 2)
+                for (auto& lf : proc.eqLook().liveFollow)
+                {
+                    const float f = lf.f.load(), d = lf.d.load(); if (f < 20.0f || d > -0.3f) continue;
+                    const float x = xOf (f), y = yOf (jmax ((double) -range, (double) d));
+                    g.setColour (resoColour.withAlpha (0.35f)); g.fillRect (x - 0.5f, yOf (0), 1.0f, y - yOf (0));
+                    g.setColour (resoColour); g.fillEllipse (x - 4.5f, y - 4.5f, 9.0f, 9.0f);
+                }
+            else
+                for (int i = 0; i < 6; ++i)
+                {
+                    if (rn (i, "G") >= -0.05f) continue;
+                    const auto c = resoPos (i); const float yl = yOf (jmax ((double) -range, resoDepthShown (i)));
+                    Path d; d.addPolygon (c, 4, 6.5f, MathConstants<float>::pi * 0.25f);
+                    g.setColour (resoColour.withAlpha (i == dragReso || i == hoverReso ? 1.0f : 0.85f)); g.fillPath (d);
+                    if (resoMode() == 1) { g.setColour (resoColour); g.fillRect (c.x - 6.0f, yl - 1.0f, 12.0f, 2.0f); }
+                }
+        }
 
         // Punkte
         for (int b = 0; b < keq::kBands; ++b)
@@ -146,11 +225,13 @@ public:
             if (! used) continue;
             const auto c = nodePos (b); const Colour bc = bandColour (b);
             // dynamisch: Bereich als Balken, aktuelle Zusatz-Verstärkung als Strich
-            if (p.on && std::abs (p.dynRange) > 0.05f && keq::Band::hasGain (p.type))
+            if (p.on && p.mode > 0 && std::abs (p.dynRange) > 0.05f && keq::Band::hasGain (p.type))
             {
-                const float y2 = yOf (p.gainDb + p.dynRange);
+                const double rngDb = p.mode == 2 ? -std::abs (p.dynRange) : p.dynRange;
+                const double now = p.mode == 2 ? (double) proc.eqLook().liveSpecDb[(size_t) b].load() : (double) proc.manualEqDynamicDb (b);
+                const float y2 = yOf (p.gainDb * nodeScale (p.type) + rngDb);
                 g.setColour (bc.withAlpha (0.35f)); g.fillRoundedRectangle (c.x - 2.0f, jmin (c.y, y2), 4.0f, std::abs (y2 - c.y), 2.0f);
-                const float yd = yOf (p.gainDb + proc.manualEqDynamicDb (b));
+                const float yd = yOf (p.gainDb * nodeScale (p.type) + now);
                 g.setColour (bc); g.fillRect (c.x - 6.0f, yd - 1.0f, 12.0f, 2.0f);
             }
             const float rad = b == selected ? 9.0f : 7.5f;
@@ -160,6 +241,24 @@ public:
             if (b == selected) { g.setColour (Colours::white); g.drawEllipse (c.x - rad, c.y - rad, rad * 2, rad * 2, 1.5f); }
             g.setColour (p.on ? Colour (0xff120a04) : bc); g.setFont (font (9.5f, true));
             g.drawText (String (b + 1), Rectangle<float> (c.x - rad, c.y - rad, rad * 2, rad * 2), Justification::centred);
+        }
+        // SOLO-Knöpfe über den Punkten
+        for (int b = 0; b < keq::kBands; ++b)
+        {
+            const auto p = bandParams (b); if (! p.on) continue;
+            const auto sr = soloRect (b); const bool on = soloLatched && selected == b;
+            g.setColour (on ? col::gold : Colour (0xe0101217)); g.fillRoundedRectangle (sr, 4.0f);
+            g.setColour (on ? col::gold : bandColour (b).withAlpha (hoverSolo == b ? 1.0f : 0.6f)); g.drawRoundedRectangle (sr, 4.0f, 1.0f);
+            g.setColour (on ? Colour (0xff120a04) : Colours::white.withAlpha (hoverSolo == b ? 1.0f : 0.75f)); g.setFont (font (9.0f, true));
+            g.drawText ("S", sr, Justification::centred);
+        }
+        if (statusText.isNotEmpty())
+        {
+            g.setFont (font (10.5f, true)); const float w = GlyphArrangement::getStringWidth (font (10.5f, true), statusText) + 18.0f;
+            auto box = Rectangle<float> (r.getX() + 8, r.getY() + 8, w, 22.0f);
+            g.setColour (Colour (0xe0101217)); g.fillRoundedRectangle (box, 7.0f);
+            g.setColour (resoColour.withAlpha (0.8f)); g.drawRoundedRectangle (box, 7.0f, 1.0f);
+            g.setColour (col::sText); g.drawText (statusText, box, Justification::centred);
         }
         // Info zum Punkt unter der Maus / beim Ziehen
         const int info = dragBand >= 0 ? dragBand : hoverBand;
@@ -178,6 +277,15 @@ public:
             g.setColour (Colour (0xf0101217)); g.fillRoundedRectangle (box, 6.0f);
             g.setColour (bandColour (info).withAlpha (0.8f)); g.drawRoundedRectangle (box, 6.0f, 1.0f);
             g.setColour (col::sText); g.setFont (font (10.0f, true)); g.drawText (s, box, Justification::centred);
+        }
+        if (const int ri = dragReso >= 0 ? dragReso : hoverReso; ri >= 0)
+        {
+            const auto c = resoPos (ri);
+            const String t = tr ("RESONANCE  ", "RESONANZ  ") + hzText (rn (ri, "F")) + "   " + String (resoDepthShown (ri), 1) + " dB" + tr ("   (double-click = delete)", "   (Doppelklick = löschen)");
+            const float w = GlyphArrangement::getStringWidth (font (10.0f, true), t) + 16.0f;
+            auto box = Rectangle<float> (jlimit (r.getX() + 2, r.getRight() - w - 2, c.x - w * 0.5f), c.y + 14.0f, w, 20.0f);
+            g.setColour (Colour (0xf0101217)); g.fillRoundedRectangle (box, 6.0f); g.setColour (resoColour); g.drawRoundedRectangle (box, 6.0f, 1.0f);
+            g.setColour (col::sText); g.setFont (font (10.0f, true)); g.drawText (t, box, Justification::centred);
         }
         // Hinweis, solange noch kein Band benutzt wird
         bool any = false; for (int b = 0; b < keq::kBands; ++b) any |= onB[(size_t) b];
@@ -205,11 +313,26 @@ public:
     }
     void select (int b) { selected = b; if (onSelect) onSelect (b); repaint(); }
 
-    void mouseMove (const MouseEvent& e) override { const int h = bandAt (e.position); if (h != hoverBand) { hoverBand = h; repaint(); } }
-    void mouseExit (const MouseEvent&) override { hoverBand = -1; repaint(); }
+    void mouseMove (const MouseEvent& e) override
+    {
+        const int h = bandAt (e.position), so = soloAt (e.position), ro = resoAt (e.position);
+        if (h != hoverBand || so != hoverSolo || ro != hoverReso) { hoverBand = h; hoverSolo = so; hoverReso = ro; repaint(); }
+    }
+    void mouseExit (const MouseEvent&) override { hoverBand = hoverSolo = hoverReso = -1; repaint(); }
     void mouseDown (const MouseEvent& e) override
     {
         grabKeyboardFocus();
+        if (const int sb = soloAt (e.position); sb >= 0 && ! e.mods.isPopupMenu())
+        {   // SOLO über dem Punkt: an/aus (folgt dem Band)
+            const bool was = soloLatched && selected == sb;
+            select (sb); setSoloLatched (! was); if (onSoloChanged) onSoloChanged(); return;
+        }
+        if (const int ri = resoAt (e.position); ri >= 0)
+        {
+            dragReso = ri; startF = rn (ri, "F"); startG = rn (ri, "G"); startPos = e.position;
+            for (auto* k : { "F", "G" }) if (auto* p = proc.apvts.getParameter (pid::eqRn (ri, k))) p->beginChangeGesture();
+            return;
+        }
         const int b = bandAt (e.position);
         if (e.mods.isPopupMenu()) { if (b >= 0) { select (b); showMenu (b); } return; }
         if (b < 0) return;
@@ -221,6 +344,15 @@ public:
     }
     void mouseDrag (const MouseEvent& e) override
     {
+        if (dragReso >= 0)
+        {
+            const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
+            const double f = jlimit (20.0, 20000.0, fOf (xOf (startF) + (e.position.x - startPos.x) * fine));
+            const double sc = resoScale(), gShown = jlimit (-15.0, 0.0, dbOf (yOf (startG * sc) + (e.position.y - startPos.y) * fine));
+            if (auto* p = proc.apvts.getParameter (pid::eqRn (dragReso, "F"))) p->setValueNotifyingHost (p->convertTo0to1 ((float) f));
+            if (auto* p = proc.apvts.getParameter (pid::eqRn (dragReso, "G"))) p->setValueNotifyingHost (p->convertTo0to1 ((float) jlimit (-15.0, -0.1, gShown / sc)));
+            repaint(); return;
+        }
         if (dragBand < 0) return;
         const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
         const float dx = (e.position.x - startPos.x) * fine, dy = (e.position.y - startPos.y) * fine;
@@ -238,11 +370,18 @@ public:
     }
     void mouseUp (const MouseEvent&) override
     {
+        if (dragReso >= 0) { for (auto* k : { "F", "G" }) if (auto* p = proc.apvts.getParameter (pid::eqRn (dragReso, k))) p->endChangeGesture(); dragReso = -1; repaint(); return; }
         if (dragBand >= 0) for (auto* k : { "Freq", "Gain" }) if (auto* p = par (dragBand, k)) p->endChangeGesture();
         dragBand = -1; stopSolo(); repaint();
     }
     void mouseDoubleClick (const MouseEvent& e) override
     {
+        if (const int ri = resoAt (e.position); ri >= 0)
+        {   // Resonanz-Kerbe löschen
+            if (auto* p = proc.apvts.getParameter (pid::eqRn (ri, "G"))) { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (0.0f)); p->endChangeGesture(); }
+            hoverReso = -1; repaint(); return;
+        }
+        if (soloAt (e.position) >= 0) return;
         const int b = bandAt (e.position);
         if (b >= 0) { removeBand (b); return; }
         // neues Band im ersten freien Platz
@@ -406,7 +545,7 @@ private:
     std::vector<double> power = std::vector<double> ((size_t) kN / 2 + 2), cum = std::vector<double> ((size_t) kN / 2 + 3);
     std::array<float, kCols> specPre {}, specPost {};
     uint32_t lastPre = 0, lastPost = 0;
-    int hoverBand = -1, dragBand = -1, soloBand = -1;
+    int hoverBand = -1, dragBand = -1, soloBand = -1, hoverSolo = -1, hoverReso = -1, dragReso = -1;
 public:
     bool soloLatched = false;                    // SOLO-Knopf: gewähltes Band dauerhaft vorhören
     void setSoloLatched (bool on) { soloLatched = on; if (! on && soloBand < 0) proc.eqSolo = -1; repaint(); }
@@ -490,12 +629,35 @@ private:
 
 //==============================================================================
 // Das Fenster (liegt über dem ganzen Plugin)
-class EqWindow : public Component
+class EqWindow : public Component, private Timer
 {
 public:
     EqWindow (KMVocalPushProcessor& p) : proc (p), graph (p), history (p), eqPower (p.apvts, pid::eqOn), autoGain (p.apvts, pid::eqAuto, "AUTO GAIN"),
-                                         output (p.apvts, pid::eqOut, tr ("OUTPUT", "AUSGANG"))
+                                         output (p.apvts, pid::eqOut, tr ("OUTPUT", "AUSGANG")),
+                                         resoPower (p.apvts, pid::eqResoOn),
+                                         resoModes (p.apvts, pid::eqResoMode, StringArray { tr ("FIXED", "FEST"), tr ("DYNAMIC", "DYNAMISCH"), tr ("FOLLOW", "FOLGEN") }, 3)
     {
+        // ---- RESONANZEN: an/aus, Art, Stärke, neu lernen
+        for (auto* c : std::initializer_list<Component*> { &resoPower, &resoModes, &resoAmt, &relearnBtn, &learnBtn, &previewBtn, &acceptBtn, &rejectBtn }) addAndMakeVisible (c);
+        resoAmt.setSliderStyle (Slider::LinearHorizontal); resoAmt.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        resoAmtAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, pid::eqResoAmt, resoAmt);
+        resoAmt.setTooltip (tr ("STRENGTH of all resonance notches", "STÄRKE aller Resonanz-Kerben"));
+        resoPower.setTooltip (tr ("RESONANCES on/off", "RESONANZEN an/aus"));
+        relearnBtn.setTooltip (tr ("Listen again and find the fixed resonances (play the vocal, ~15 s)", "Neu zuhören und die festen Resonanzen finden (Gesang abspielen, ~15 s)"));
+        relearnBtn.onClick = [this] { startResoLearn(); };
+        resoModeAtt = std::make_unique<ParameterAttachment> (*p.apvts.getParameter (pid::eqResoMode), [this] (float) { resoChanged(); }, nullptr);
+        resoOnAtt = std::make_unique<ParameterAttachment> (*p.apvts.getParameter (pid::eqResoOn), [this] (float) { resoChanged(); }, nullptr);
+        // ---- LEARN: zuhören, Kurve vorschlagen, vorhören, annehmen / ablehnen
+        learnBtn.setColour (TextButton::buttonOnColourId, resoColour); learnBtn.setColour (TextButton::textColourOnId, Colour (0xff07130f));
+        learnBtn.setTooltip (tr ("LEARN: listens to the vocal (~20 s of singing) and suggests an EQ curve", "LEARN: hört der Stimme zu (~20 s Gesang) und schlägt eine EQ-Kurve vor"));
+        learnBtn.onClick = [this] { if (learnState == 1) stopLearn (false); else startLearn(); };
+        previewBtn.setClickingTogglesState (true);
+        previewBtn.setColour (TextButton::buttonOnColourId, col::gold); previewBtn.setColour (TextButton::textColourOnId, Colour (0xff120a04));
+        previewBtn.setTooltip (tr ("Listen to the suggestion (A/B)", "Vorschlag vorhören (A/B)"));
+        previewBtn.onClick = [this] { setPreview (previewBtn.getToggleState()); };
+        acceptBtn.onClick = [this] { if (! previewing) setPreview (true); finishLearn(); };
+        rejectBtn.onClick = [this] { setPreview (false); finishLearn(); };
+        startTimerHz (20);
         addAndMakeVisible (graph);
         graph.onSelect = [this] (int b) { bindBand (b); };
         for (auto* c : std::initializer_list<Component*> { &eqPower, &autoGain, &output, &closeBtn, &anaSel, &rangeSel }) addAndMakeVisible (c);
@@ -527,11 +689,14 @@ public:
         setWantsKeyboardFocus (true);
         bindBand (-1);
         proc.setEqView (true);
+        updateButtons();
+        resoChanged();                                         // FEST/DYNAMISCH ohne gelernte Kerben: gleich zuhören
     }
-    ~EqWindow() override { proc.setEqView (false); proc.eqSolo = -1; }
+    ~EqWindow() override { stopTimer(); if (previewing) applySnap (before); proc.setEqView (false); proc.eqSolo = -1; }
 
     std::function<void()> onClose;
     void selectForShot (int b) { graph.select (b); }
+    void learnForShot() { startLearn(); }
 
     void paint (Graphics& g) override
     {
@@ -545,6 +710,22 @@ public:
         g.setColour (col::sDim); g.setFont (font (10.0f, false));
         g.drawText (tr ("ANALYZER", "ANALYZER"), anaSel.getBounds().toFloat().translated (-70, 0).withWidth (66), Justification::centredRight);
         g.drawText (tr ("RANGE", "BEREICH"), rangeSel.getBounds().toFloat().translated (-60, 0).withWidth (56), Justification::centredRight);
+        // Leiste RESONANZEN / LEARN
+        {
+            auto tb = toolbar().toFloat();
+            g.setColour (Colours::white.withAlpha (0.035f)); g.fillRoundedRectangle (tb, 10.0f);
+            g.setColour (resoColour); g.setFont (font (10.5f, true));
+            g.drawText (tr ("RESONANCES", "RESONANZEN"), Rectangle<float> ((float) resoPower.getRight() + 6, tb.getY(), 100, tb.getHeight()), Justification::centredLeft);
+            g.setColour (col::sDim); g.setFont (font (10.0f, true));
+            g.drawText (tr ("STRENGTH", "STÄRKE"), Rectangle<float> ((float) resoAmt.getX() - 62, tb.getY(), 58, tb.getHeight()), Justification::centredRight);
+            g.drawText (String (roundToInt (resoAmt.getValue())) + " %", Rectangle<float> ((float) resoAmt.getRight() + 4, tb.getY(), 40, tb.getHeight()), Justification::centredLeft);
+            g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect ((float) learnBtn.getX() - 14.0f, tb.getY() + 6, 1.0f, tb.getHeight() - 12);
+            if (learnState >= 2)
+            {
+                g.setColour (col::sText); g.setFont (font (10.0f, true));
+                g.drawText (tr ("SUGGESTION", "VORSCHLAG"), Rectangle<float> ((float) previewBtn.getX() - 78, tb.getY(), 74, tb.getHeight()), Justification::centredRight);
+            }
+        }
         // Leiste unten
         auto strip = stripArea().toFloat();
         g.setColour (Colours::white.withAlpha (0.06f)); g.fillRect (strip.getX(), strip.getY() - 8, strip.getWidth(), 1.0f);
@@ -563,7 +744,10 @@ public:
             g.setColour (col::sDim);
             g.drawText (tr ("TYPE", "TYP"), Rectangle<float> (strip.getX() + 330, strip.getY() + 18, 60, 14), Justification::centredLeft);
             if (slopeTiles != nullptr && slopeTiles->isVisible()) g.drawText (tr ("SLOPE", "STEILHEIT"), slopeTiles->getBounds().toFloat().translated (0, -16).withHeight (14), Justification::centredLeft);
-            if (dynR != nullptr) g.drawText (tr ("DYNAMIC", "DYNAMISCH"), Rectangle<float> ((float) dynR->getX(), strip.getY(), 200, 14), Justification::centredLeft);
+            if (dynR != nullptr && dynR->isVisible())
+                g.drawText ((int) graph.val (graph.selected, "Mode") == 2 ? tr ("SPECTRAL", "SPEKTRAL") : tr ("DYNAMIC", "DYNAMISCH"), Rectangle<float> ((float) dynR->getX(), strip.getY(), 200, 14), Justification::centredLeft);
+            if (modeTiles != nullptr && modeTiles->isVisible())
+                { g.setColour (col::sDim); g.drawText (tr ("BAND MODE", "BAND-MODUS"), Rectangle<float> (strip.getX() + 2, strip.getY() + 94, 200, 12), Justification::centredLeft); }
         }
         // Band-Chips einfärben
         for (int b = 0; b < keq::kBands; ++b)
@@ -585,7 +769,18 @@ public:
         undoBtn.setBounds (pr.getX() + 196, pr.getY() + 15, 30, 24); redoBtn.setBounds (undoBtn.getRight() + 4, pr.getY() + 15, 30, 24);
         rangeSel.setBounds (autoGain.getX() - 20 - 240, pr.getY() + 15, 240, 24);
         anaSel.setBounds (rangeSel.getX() - 70 - 280, pr.getY() + 15, 280, 24);
-        graph.setBounds (pr.getX() + 16, pr.getY() + 52, pr.getWidth() - 32, pr.getHeight() - 52 - 190);
+        {   // Leiste RESONANZEN (links) und LEARN (rechts)
+            auto tb = toolbar(); const int y = tb.getY() + 4, h = tb.getHeight() - 8;
+            resoPower.setBounds (tb.getX() + 8, tb.getY() + (tb.getHeight() - 22) / 2, 22, 22);
+            resoModes.setBounds (resoPower.getRight() + 104, y - 2, 252, h + 4);
+            resoAmt.setBounds (resoModes.getRight() + 76, y, 120, h);
+            relearnBtn.setBounds (resoAmt.getRight() + 50, y, 110, h);
+            rejectBtn.setBounds (tb.getRight() - 8 - 96, y, 96, h);
+            acceptBtn.setBounds (rejectBtn.getX() - 6 - 96, y, 96, h);
+            previewBtn.setBounds (acceptBtn.getX() - 6 - 96, y, 96, h);
+            learnBtn.setBounds ((learnState >= 2 ? previewBtn.getX() - 90 - 110 : tb.getRight() - 8 - 130), y, learnState >= 2 ? 100 : 130, h);
+        }
+        graph.setBounds (pr.getX() + 16, toolbar().getBottom() + 6, pr.getWidth() - 32, pr.getBottom() - 190 - (toolbar().getBottom() + 6));
         auto s = stripArea();
         output.setBounds (s.getRight() - 84, s.getY() + 8, 84, s.getHeight() - 10);
         layoutBand();
@@ -607,12 +802,13 @@ public:
 
 private:
     Rectangle<int> panel() const { return getLocalBounds().reduced (60, 40); }
+    Rectangle<int> toolbar() const { auto pr = panel(); return { pr.getX() + 16, pr.getY() + 50, pr.getWidth() - 32, 34 }; }
     Rectangle<int> chip (int b) const { auto s = stripArea(); return { s.getX() + (b % 4) * 74, s.getY() + 20 + (b / 4) * 40, 66, 32 }; }
     Rectangle<int> stripArea() const { auto pr = panel(); return { pr.getX() + 20, pr.getBottom() - 176, pr.getWidth() - 40, 160 }; }
 
     void bindBand (int b)
     {
-        typeTiles.reset(); slopeTiles.reset(); freq.reset(); gain.reset(); q.reset(); dynR.reset(); dynT.reset(); onAtt.reset();
+        typeTiles.reset(); slopeTiles.reset(); freq.reset(); gain.reset(); q.reset(); dynR.reset(); dynT.reset(); onAtt.reset(); modeAtt.reset(); modeTiles.reset();
         bandOn.setVisible (b >= 0); delBtn.setVisible (b >= 0); soloBtn.setVisible (b >= 0);
         if (b >= 0)
         {
@@ -629,6 +825,15 @@ private:
             for (auto* c : std::initializer_list<Component*> { typeTiles.get(), slopeTiles.get(), freq.get(), gain.get(), q.get(), dynR.get(), dynT.get() }) addAndMakeVisible (c);
             onAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, pid::eqB (b, "On"), bandOn);
             typeAtt = std::make_unique<ParameterAttachment> (*proc.apvts.getParameter (pid::eqB (b, "Type")), [this] (float) { layoutBand(); repaint(); }, nullptr);
+            modeTiles = std::make_unique<TileSelector> (proc.apvts, pid::eqB (b, "Mode"), StringArray { tr ("STATIC", "STATISCH"), tr ("DYNAMIC", "DYNAMISCH"), tr ("SPECTRAL", "SPEKTRAL") }, 3);
+            addAndMakeVisible (*modeTiles);
+            modeAtt = std::make_unique<ParameterAttachment> (*proc.apvts.getParameter (pid::eqB (b, "Mode")), [this, b] (float v)
+            {
+                // DYNAMISCH / SPEKTRAL ohne Bereich hätte keine Wirkung: dann einen sinnvollen Startwert setzen
+                if (roundToInt (v) > 0 && std::abs (graph.val (b, "DynR")) < 0.05f)
+                    MessageManager::callAsync ([sp = Component::SafePointer<EqWindow> (this), b] { if (sp != nullptr) sp->graph.gesture (b, "DynR", [&] { sp->graph.setVal (b, "DynR", -6.0f); }); });
+                layoutBand(); repaint();
+            }, nullptr);
         }
         else typeAtt.reset();
         layoutBand();
@@ -650,12 +855,131 @@ private:
         gain->setBounds (x, s.getY() + 8, kw, kh); gain->setVisible (hasG); if (hasG) x += kw;
         q->setBounds (x, s.getY() + 8, kw, kh); q->setVisible (hasQ); if (hasQ) x += kw;
         x += 10;
-        dynR->setBounds (x, s.getY() + 18, 80, kh - 10); dynR->setVisible (hasG); dynT->setBounds (x + 80, s.getY() + 18, 80, kh - 10); dynT->setVisible (hasG);
+        const int md = (int) graph.val (b, "Mode");
+        const bool dynOk = hasG || t == keq::Notch;
+        dynR->setBounds (x, s.getY() + 18, 80, kh - 10); dynR->setVisible (dynOk && md > 0); dynT->setBounds (x + 80, s.getY() + 18, 80, kh - 10); dynT->setVisible (dynOk && md > 0);
+        if (modeTiles != nullptr) { modeTiles->setBounds (s.getX(), s.getY() + 106, 290, 30); modeTiles->setVisible (! cut && t != keq::Tilt); }
         const int bx = output.getX() - 8 - 96;
         bandOn.setButtonText (tr ("BAND ON", "BAND AN")); bandOn.setBounds (bx, s.getY() + 24, 96, 26);
         soloBtn.setBounds (bx, s.getY() + 58, 96, 26);
         delBtn.setBounds (bx, s.getY() + 92, 96, 26);
     }
+
+    // ================================================================ RESONANZEN lernen / LEARN
+    void resoChanged()
+    {
+        bool any = false; for (int i = 0; i < 6; ++i) any |= graph.rn (i, "G") < -0.05f;
+        if (graph.resoOn() && graph.resoMode() < 2 && ! any && ! resoListen.isRunning()) startResoLearn();
+        updateButtons(); repaint();
+    }
+    void startResoLearn()
+    {
+        if (! graph.resoOn()) if (auto* pr = proc.apvts.getParameter (pid::eqResoOn)) pr->setValueNotifyingHost (1.0f);
+        resoListen.start (proc.eqRate(), proc.eqPreRing().writeIndex());
+        updateButtons();
+    }
+    void finishResoLearn()
+    {
+        resoListen.stop();
+        const auto res = km::eq::findResonances (resoListen);
+        for (int i = 0; i < 6; ++i)
+        {
+            auto set = [&] (const char* k, float v) { if (auto* pr = proc.apvts.getParameter (pid::eqRn (i, k))) { pr->beginChangeGesture(); pr->setValueNotifyingHost (pr->convertTo0to1 (v)); pr->endChangeGesture(); } };
+            if (i < (int) res.size()) { set ("F", (float) res[(size_t) i].freq); set ("Q", (float) res[(size_t) i].q); set ("G", (float) -jmin (8.0, 1.0 + 1.1 * res[(size_t) i].excessDb)); }
+            else set ("G", 0.0f);
+        }
+        resoMsg = res.empty() ? tr ("No fixed resonances found – try FOLLOW", "Keine festen Resonanzen gefunden – probier FOLGEN")
+                              : String ((int) res.size()) + tr (" resonances found", " Resonanzen gefunden");
+        resoMsgUntil = Time::getMillisecondCounter() + 5000;
+    }
+    std::vector<float> snap() const
+    {
+        std::vector<float> v; const char* k[9] = { "On", "Type", "Freq", "Gain", "Q", "Slope", "DynR", "DynT", "Mode" };
+        for (int b = 0; b < keq::kBands; ++b) for (auto* kk : k) v.push_back (graph.val (b, kk));
+        return v;
+    }
+    void applySnap (const std::vector<float>& v)
+    {
+        const char* k[9] = { "On", "Type", "Freq", "Gain", "Q", "Slope", "DynR", "DynT", "Mode" }; size_t i = 0;
+        for (int b = 0; b < keq::kBands; ++b) for (auto* kk : k) { if (i < v.size() && std::abs (graph.val (b, kk) - v[i]) > 1.0e-6f) graph.gesture (b, kk, [&] { graph.setVal (b, kk, v[i]); }); ++i; }
+    }
+    void startLearn()
+    {
+        if (previewing) setPreview (false);
+        learnListen.start (proc.eqRate(), proc.eqPreRing().writeIndex());
+        learnState = 1; graph.showSuggest = false; updateButtons();
+    }
+    void stopLearn (bool) { learnListen.stop(); learnState = 0; graph.showSuggest = false; updateButtons(); }
+    void computeSuggestion()
+    {
+        learnListen.stop();
+        suggestion = km::eq::suggestEq (learnListen.ltas(), learnListen.binHz(), learnListen.f0Percentile (0.1), learnListen.f0Percentile (0.5));
+        graph.suggest = suggestion; graph.showSuggest = true; learnState = 2;
+        before = snap();
+        setPreview (true);                                   // gleich hören, was er vorschlägt
+        updateButtons();
+    }
+    void setPreview (bool on)
+    {
+        if (learnState < 2) return;
+        if (on == previewing) { previewBtn.setToggleState (on, dontSendNotification); return; }
+        previewing = on;
+        if (on)
+        {
+            std::vector<float> v = before; const size_t per = 9;
+            for (int b = 0; b < keq::kBands; ++b)
+            {
+                float* x = v.data() + b * per;
+                if (b < (int) suggestion.size())
+                {
+                    const auto& sp = suggestion[(size_t) b];
+                    x[0] = 1.0f; x[1] = (float) sp.type; x[2] = (float) sp.freq; x[3] = (float) sp.gainDb; x[4] = (float) sp.q; x[5] = (float) sp.slope; x[6] = 0.0f; x[8] = 0.0f;
+                }
+                else { x[0] = 0.0f; x[3] = 0.0f; x[6] = 0.0f; x[8] = 0.0f; }
+            }
+            applySnap (v);
+        }
+        else applySnap (before);
+        previewBtn.setToggleState (on, dontSendNotification);
+        bindBand (graph.selected); graph.repaint();
+    }
+    void finishLearn()
+    {
+        learnState = 0; previewing = false; graph.showSuggest = false; suggestion.clear();
+        updateButtons(); bindBand (graph.selected); graph.repaint();
+    }
+    void updateButtons()
+    {
+        const bool fixedModes = graph.resoOn() && graph.resoMode() < 2;
+        relearnBtn.setVisible (fixedModes); relearnBtn.setEnabled (! resoListen.isRunning());
+        previewBtn.setVisible (learnState == 2); acceptBtn.setVisible (learnState == 2); rejectBtn.setVisible (learnState == 2);
+        learnBtn.setButtonText (learnState == 1 ? tr ("STOP", "STOPP") : (learnState == 2 ? tr ("AGAIN", "NOCHMAL") : "LEARN"));
+        learnBtn.setToggleState (learnState == 1, dontSendNotification);
+        resized(); repaint();
+    }
+    void timerCallback() override
+    {
+        String st;
+        if (resoListen.isRunning())
+        {
+            resoListen.feed (proc.eqPreRing());
+            const int pc = jmin (99, roundToInt (100.0 * resoListen.seconds() / kResoSec));
+            st = tr ("RESONANCES: listening … ", "RESONANZEN: höre zu … ") + String (pc) + " %" + (resoListen.seconds() < 0.1 ? tr ("  (play the vocal)", "  (Gesang abspielen)") : String());
+            if (resoListen.seconds() >= kResoSec) { finishResoLearn(); updateButtons(); }
+        }
+        else if (Time::getMillisecondCounter() < resoMsgUntil) st = resoMsg;
+        if (learnState == 1)
+        {
+            learnListen.feed (proc.eqPreRing());
+            const int pc = jmin (99, roundToInt (100.0 * learnListen.seconds() / kLearnSec));
+            st = "LEARN: " + tr ("listening to the vocal … ", "höre der Stimme zu … ") + String (pc) + " %" + (learnListen.seconds() < 0.1 ? tr ("  (play the vocal)", "  (Gesang abspielen)") : String());
+            if (learnListen.seconds() >= kLearnSec) computeSuggestion();
+        }
+        else if (learnState == 2) st = previewing ? tr ("LEARN: you hear the suggestion (dashed) – ACCEPT or REJECT", "LEARN: du hörst den Vorschlag (gestrichelt) – ANNEHMEN oder ABLEHNEN")
+                                                  : tr ("LEARN: you hear your EQ – LISTEN for the suggestion", "LEARN: du hörst deinen EQ – VORHÖREN für den Vorschlag");
+        if (st != graph.statusText) { graph.statusText = st; graph.repaint(); }
+    }
+    String resoMsg; uint32 resoMsgUntil = 0;
 
     // kleine Segment-Auswahl ohne Parameter
     struct Seg : public Component
@@ -695,6 +1019,18 @@ private:
     CloseButton closeBtn;
     Seg anaSel, rangeSel;
     TextButton bandOn { "BAND ON" }, delBtn { tr ("DELETE", "LÖSCHEN") }, soloBtn { "SOLO" };
+    PowerButton resoPower; TileSelector resoModes; Slider resoAmt;
+    std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> resoAmtAtt;
+    std::unique_ptr<ParameterAttachment> resoModeAtt, resoOnAtt, modeAtt;
+    std::unique_ptr<TileSelector> modeTiles;
+    TextButton relearnBtn { tr ("LEARN AGAIN", "NEU LERNEN") }, learnBtn { "LEARN" }, previewBtn { tr ("LISTEN", "VORHÖREN") }, acceptBtn { tr ("ACCEPT", "ANNEHMEN") }, rejectBtn { tr ("REJECT", "ABLEHNEN") };
+    // Zuhören (Nachrichten-Thread)
+    km::eq::VoiceListener resoListen, learnListen;
+    int learnState = 0;               // 0 nichts, 1 hört zu, 2 Vorschlag da
+    bool previewing = false;
+    std::vector<float> before;        // EQ vor dem Vorschlag (für Ablehnen / A-B)
+    std::vector<keq::BandParams> suggestion;
+    static constexpr double kResoSec = 15.0, kLearnSec = 20.0;
     ArrowButton undoBtn { true }, redoBtn { false };
     std::unique_ptr<TileSelector> typeTiles, slopeTiles;
     std::unique_ptr<Knob> freq, gain, q, dynR, dynT;

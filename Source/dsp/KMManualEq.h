@@ -12,6 +12,7 @@
 // Echtzeit: keine Speicheranforderung, keine Sperren im Audio-Thread.
 #pragma once
 #include "KMDsp.h"
+#include "KMEqLook.h"
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -31,6 +32,7 @@ struct BandParams
 {
     bool on = false; int type = Bell; double freq = 1000, gainDb = 0, q = 0.71; int slope = 3;   // slope-Index (24 dB)
     double dynRange = 0, dynThr = -30;                 // dynamisch: 0 = aus; Bereich in dB (+/-), Schwelle dBFS
+    int mode = 0;                                      // 0 statisch, 1 dynamisch, 2 spektral
 };
 
 // Biquad in transponierter Direktform II (double), Koeffizienten frei setzbar
@@ -252,14 +254,30 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
+        look.prepare (fs); lookOn = false;
         for (auto& b : bands) b.prepare (fs);
         glide = std::exp (-32.0 / (0.03 * fs));       // ~30 ms Gleiten
         agC = std::exp (-32.0 / (0.40 * fs));
         cnt = 0; agGain = 1.0;
     }
-    void reset() { for (auto& b : bands) b.reset(); }
+    void reset() { for (auto& b : bands) b.reset(); look.reset(); }
 
-    void setBand (int i, const BandParams& p) { bands[(size_t) i].setTarget (p); }
+    void setBand (int i, const BandParams& p)
+    {
+        BandParams q = p; if (q.mode != 1) q.dynRange = 0.0;          // dynamisch nur im Modus DYNAMISCH
+        bands[(size_t) i].setTarget (q);
+        LookStage::SpecBand sb; sb.on = p.on && p.mode == 2 && (p.type == Bell || p.type == LowShelf || p.type == HighShelf || p.type == Notch);
+        sb.type = p.type; sb.freq = p.freq; sb.q = p.q; sb.thrDb = p.dynThr; sb.rangeDb = p.dynRange;
+        look.setSpectral (i, sb);
+    }
+    // RESONANZEN: mode 0 FEST, 1 DYNAMISCH, 2 FOLGEN; Stärke 0..1
+    void setReso (bool onR, int mode, double strength) { look.setReso (onR, mode, strength); }
+    void setFixed (int i, bool onF, double freq, double depthDb, double q) { LookStage::Fixed f; f.on = onF; f.freq = freq; f.depthDb = depthDb; f.q = q; look.setFixed (i, f); }
+    // nach allen set...-Aufrufen eines Blocks: braucht der EQ gerade Vorschau (Latenz)?
+    void endParams() { lookOn = on && look.needLook(); }
+    int latency() const { return lookOn ? look.latencyIfNeeded() : 0; }
+    int maxLatency() const { return look.latencyIfNeeded(); }
+    LookStage look;
     void setGlobal (bool enabled, bool autoGainOn, double outDb) { on = enabled; autoGain = autoGainOn; outGain = std::pow (10.0, outDb / 20.0); }
     void setSolo (int band) { solo = band; }     // -1 = aus; sonst nur dieses Band hören (Bandpass)
 
@@ -282,6 +300,8 @@ public:
             const double sl = soloF.process (dl, 0), sr = numCh > 1 ? soloF.process (dr, 1) : sl;
             yl = sl; yr = sr;
         }
+        // Spektral-Bänder und Resonanzen (mit Vorschau, wenn nötig)
+        look.process (yl, yr, numCh, lookOn);
         // Lautheit messen (für Auto-Gain), vorher/nachher
         pIn  += 0.0005 * (dl * dl - pIn);
         pOut += 0.0005 * (yl * yl - pOut);
@@ -321,7 +341,7 @@ public:
     std::atomic<double> soloFreq { 1000.0 }, soloQ { 1.0 };
 private:
     double fs = 48000, glide = 0, agC = 0, agGain = 1, outGain = 1, onMix = 0, pIn = 0, pOut = 0;
-    bool on = false, autoGain = false;
+    bool on = false, autoGain = false, lookOn = false;
     int cnt = 0, solo = -1, soloApplied = -2;
     BandParams soloP;
     Bq soloF;

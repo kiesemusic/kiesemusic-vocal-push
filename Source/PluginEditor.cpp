@@ -40,7 +40,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.5", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.6", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -2061,15 +2061,15 @@ KMVocalPushEditor::KMVocalPushEditor (KMVocalPushProcessor& p)
                 for (int i = 0; i < 5; ++i)
                 {
                     set (pid::eqB (i, "Type"), (float) bs[i].t); set (pid::eqB (i, "Freq"), bs[i].f); set (pid::eqB (i, "Gain"), bs[i].g);
-                    set (pid::eqB (i, "Q"), bs[i].q); set (pid::eqB (i, "Slope"), (float) bs[i].sl); set (pid::eqB (i, "DynR"), bs[i].dr); set (pid::eqB (i, "On"), 1.0f);
+                    set (pid::eqB (i, "Q"), bs[i].q); set (pid::eqB (i, "Slope"), (float) bs[i].sl); set (pid::eqB (i, "DynR"), bs[i].dr); set (pid::eqB (i, "Mode"), bs[i].dr != 0 ? 2.0f : 0.0f); set (pid::eqB (i, "On"), 1.0f);
                 }
                 sp->content->showPage (0);
                 sp->content->chain.openEq();
                 Timer::callAfterDelay (3000, [sp, dir]
                 {
                     if (sp == nullptr) return;
-                    if (auto* w = dynamic_cast<kmeq::EqWindow*> (sp->content->chain.eqWindow.get())) w->selectForShot (3);
-                    Timer::callAfterDelay (300, [sp, dir]
+                    if (auto* w = dynamic_cast<kmeq::EqWindow*> (sp->content->chain.eqWindow.get())) { w->selectForShot (3); if (std::getenv ("KM_EQLEARN")) w->learnForShot(); }
+                    Timer::callAfterDelay (std::getenv ("KM_EQLEARN") ? 40000 : 300, [sp, dir]
                     {
                         if (sp == nullptr) return;
                         auto img = sp->createComponentSnapshot (sp->getLocalBounds(), true, 1.0f);
