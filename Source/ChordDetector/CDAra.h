@@ -23,8 +23,6 @@ namespace kmcd
         bool gridUsed = false;                          // Tempo-Raster der DAW wurde benutzt
         std::vector<double> gridUsedBeats;              // mit welchem Raster gerechnet wurde
         std::vector<km::songparts::Part> parts;         // Songteile (Bilder der Quelle)
-        std::shared_ptr<const km::chords::full::Result> fullRes;   // Merkmale behalten: Songteile mit dem Songtext neu bestimmen
-        bool fullMix = false; bool partsWithText = false;
         std::atomic<int> phase { 0 };                   // Anzeige: 0 = Audio lesen, 1 = Akkorde, 2 = Songteile
         std::atomic<int> state { 0 };                   // 0 wartet, 1 liest, 2 analysiert, 3 fertig, 4 Fehler
         std::atomic<float> progress { 0 };
@@ -116,7 +114,6 @@ namespace kmcd
     private:
         struct TextThread : juce::Thread { explicit TextThread (Document& d) : juce::Thread ("KM CD Songtext"), doc (d) {} void run() override { doc.runText(); } Document& doc; } textThread { *this };
         void runText();
-        void partsFromText (SourceData& sd);            // Songteile mit Songtext neu (Text-Thread)
         std::vector<std::shared_ptr<SourceData>> textTodo (const juce::String& want);
         std::atomic<int> textMode { 1 };
         std::atomic<bool> wantModel { false }, downloading { false };
