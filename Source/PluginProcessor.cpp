@@ -324,7 +324,7 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
         // RESONANZEN: FEST / DYNAMISCH / FOLGEN (Standard FOLGEN) + gelernte feste Kerben
         bl (pid::eqResoOn, "Resonances On", false);
         ch (pid::eqResoMode, "Resonances Mode", StringArray { "Fixed", "Dynamic", "Follow" }, 2);
-        fl (pid::eqResoAmt, "Resonances Strength", 0, 100, 70, pct);
+        fl (pid::eqResoAmt, "Resonances Strength", 0, 300, 70, pct);   // Zwischenversion: bis 300 % zum Ausprobieren
         for (int i = 0; i < 6; ++i)
         {
             const String n = "Resonance " + String (i + 1) + " ";

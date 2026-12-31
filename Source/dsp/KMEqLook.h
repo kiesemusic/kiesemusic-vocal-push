@@ -153,7 +153,7 @@ public:
 
     // ---- Einstellungen (Audio-Thread, je Block)
     void setSpectral (int i, const SpecBand& b) { spBands[(size_t) i] = b; }
-    void setReso (bool on, int mode, double strength) { resoOn = on; resoMode = mode; amt = std::clamp (strength, 0.0, 1.0); }
+    void setReso (bool on, int mode, double strength) { resoOn = on; resoMode = mode; amt = std::clamp (strength, 0.0, 3.0); }
     void setFixed (int i, const Fixed& f) { fixed[(size_t) i] = f; }
 
     bool anySpectral() const { for (auto& b : spBands) if (b.on) return true; return false; }
@@ -297,7 +297,7 @@ private:
         std::array<double, kKmax + 1> exNow {}; exNow.fill (0.0);
         std::array<double, kKmax + 1> fk {}; fk.fill (0.0);
         std::array<double, kKmax + 1> share {}; share.fill (0.0);      // Anteil des Obertons an der Gesamtenergie
-        const double T = 7.0 - 5.0 * amt, ratio = 0.45 + 1.4 * amt, maxCut = 4.0 + 10.0 * amt;
+        const double T = std::max (0.5, 7.0 - 5.0 * amt), ratio = 0.45 + 1.4 * amt, maxCut = std::min (30.0, 4.0 + 10.0 * amt);
         const double capOne = 0.12 + 0.48 * amt, capAll = 0.10 + 0.40 * amt;   // Energie-Grenzen (einzeln / zusammen), wachsen mit der Stärke
         if (f0 > 60.0 && conf > 0.85)
         {
