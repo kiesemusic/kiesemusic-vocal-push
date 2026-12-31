@@ -827,11 +827,12 @@ private:
             typeAtt = std::make_unique<ParameterAttachment> (*proc.apvts.getParameter (pid::eqB (b, "Type")), [this] (float) { layoutBand(); repaint(); }, nullptr);
             modeTiles = std::make_unique<TileSelector> (proc.apvts, pid::eqB (b, "Mode"), StringArray { tr ("STATIC", "STATISCH"), tr ("DYNAMIC", "DYNAMISCH"), tr ("SPECTRAL", "SPEKTRAL") }, 3);
             addAndMakeVisible (*modeTiles);
-            modeAtt = std::make_unique<ParameterAttachment> (*proc.apvts.getParameter (pid::eqB (b, "Mode")), [this, b] (float v)
+            Component::SafePointer<EqWindow> self (this);
+            modeAtt = std::make_unique<ParameterAttachment> (*proc.apvts.getParameter (pid::eqB (b, "Mode")), [this, self, b] (float v)
             {
                 // DYNAMISCH / SPEKTRAL ohne Bereich hätte keine Wirkung: dann einen sinnvollen Startwert setzen
                 if (roundToInt (v) > 0 && std::abs (graph.val (b, "DynR")) < 0.05f)
-                    MessageManager::callAsync ([sp = Component::SafePointer<EqWindow> (this), b] { if (sp != nullptr) sp->graph.gesture (b, "DynR", [&] { sp->graph.setVal (b, "DynR", -6.0f); }); });
+                    MessageManager::callAsync ([self, b] { if (auto* w = self.getComponent()) w->graph.gesture (b, "DynR", [w, b] { w->graph.setVal (b, "DynR", -6.0f); }); });
                 layoutBand(); repaint();
             }, nullptr);
         }
