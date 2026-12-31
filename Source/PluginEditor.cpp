@@ -40,7 +40,7 @@ static void drawHeader (Graphics& g, const Image& logo, int width, int height)
     if (! kmbrand::introActive()) kmbrand::drawLogo (g, headerLogo());   // während der Start-Animation fliegt es erst hinein
     g.setColour (t.dim.withAlpha (0.8f)); g.setFont (font (9.5f, false));
     g.drawText ("kiesemusic.de", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredRight);
-    g.drawText ("KieseMusic Vocal Mix Designer v21.8", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
+    g.drawText ("KieseMusic Vocal Mix Designer v21.9", Rectangle<int> (18, height - 24, width - 36, 24), Justification::centredLeft);
 }
 
 static bool changed (float& last, float now, float eps) { if (std::abs (now - last) > eps) { last = now; return true; } return false; }
@@ -526,8 +526,14 @@ ChainPage::ChainPage (KMVocalPushProcessor& p)
         auto* prm = proc.apvts.getParameter (pid::body); return prm->getText (prm->convertTo0to1 ((float) v), 32);
     };
     // MANUAL EQ: Knopf unter dem Kompressor, öffnet ein großes EQ-Fenster
-    eqBtn.setClickingTogglesState (false);
-    eqBtn.setTooltip (tr ("MANUAL EQ: your own fine-tuning EQ with analyzer (8 bands, dynamic option)", "MANUAL EQ: eigener EQ zur Feinabstimmung mit Analyzer (8 Bänder, auf Wunsch dynamisch)"));
+    eqBtn.isActive = [this]
+    {
+        if (param (proc, pid::eqOn) < 0.5f) return false;
+        if (param (proc, pid::eqView) > 0.5f) return true;
+        for (int b = 0; b < km::eq::kBands; ++b) if (param (proc, pid::eqB (b, "On")) > 0.5f) return true;
+        return param (proc, pid::eqResoOn) > 0.5f;
+    };
+    eqBtn.setTooltip (tr ("MANUAL EQ: your own EQ – curve or knobs, dynamic/spectral bands, RESONANCES and LEARN", "MANUAL EQ: eigener EQ – Kurve oder Regler, dynamische/spektrale Bänder, RESONANZEN und LEARN"));
     eqBtn.onClick = [this] { openEq(); };
     addAndMakeVisible (eqBtn);
     push.slider.textFromValueFunction = [this] (double v) { return String (roundToInt (v) + (param (proc, pid::pushX) > 0.5f ? 100 : 0)) + " %"; };
@@ -930,9 +936,6 @@ void ChainPage::renderStatic (Graphics& g)
     drawSubBox (g, boxLofi.toFloat(), tr ("LOFI", "VERFREMDUNG"));
     drawSubBox (g, boxDbl.toFloat(), tr ("DOUBLER", "VERDOPPLER"));
 
-    g.setColour (th().dim); g.setFont (font (9.0f, false));
-    const int ct = choices::compEngine[jlimit (0, 2, (int) param (proc, pid::compType))];
-    g.drawText (ct == 2 ? tr ("SILKY  ·  PRESENT  ·  NOBLE", "SEIDIG  ·  PRÄSENT  ·  EDEL") : ct == 1 ? tr ("SOFT  ·  SMOOTH  ·  MUSICAL", "WEICH  ·  GLATT  ·  MUSIKALISCH") : tr ("LOUD  ·  DENSE  ·  UPFRONT", "LAUT  ·  DICHT  ·  NACH VORNE"), cardMain.getX(), push.getBottom() + 2, cardMain.getWidth(), 12, Justification::centred);
 }
 
 void ChainPage::paint (Graphics& g)
@@ -959,9 +962,9 @@ void ChainPage::resized()
     { const auto& c = cardMain;
       limiter.setBounds (c.getRight() - 86, c.getY() + 12, 72, 22);
       compSel.setBounds (c.getX() + 14, c.getY() + 42, c.getWidth() - 28, 22);
-      push.setBounds (c.getX() + (c.getWidth() - 220) / 2, c.getY() + 66, 220, 214);
-      pushXBtn.setBounds (push.getX() + 110 - 13, push.getY() + 53 - 13, 26, 26);
-      eqBtn.setBounds (c.getX() + (c.getWidth() - 124) / 2, push.getBottom() + 16, 124, 21);   // unter Kompressor-Regler und Beschreibung
+      push.setBounds (c.getX() + (c.getWidth() - 204) / 2, c.getY() + 68, 204, 198);
+      pushXBtn.setBounds (push.getX() + 102 - 13, push.getY() + 49 - 13, 26, 26);
+      eqBtn.setBounds (c.getX() + 16, push.getBottom() + 6, c.getWidth() - 32, 40);           // groß unter dem Kompressor-Regler
       auto lower = Rectangle<int> (c.getX() + 12, c.getY() + 320, c.getWidth() - 24, c.getHeight() - 332);
       meters.setBounds (lower.removeFromRight (100));
       const int kw = lower.getWidth() / 2, kh = lower.getHeight() / 2;
@@ -1067,6 +1070,7 @@ void ChainPage::tick (float)
     {   // EXTREME: Bogen kräftiger, Anzeige 100 .. 200 %
         pushXShown = x; push.slider.getProperties().set ("extreme", x); push.slider.updateText(); push.repaint();
     }
+    if (const bool ea = eqBtn.isActive && eqBtn.isActive(); ea != eqActShown) { eqActShown = ea; eqBtn.repaint(); }
     if (const bool x = param (proc, pid::bodyX) > 0.5f; x != bodyXShown)
     {   // LOW END+: Bogen rot, Anzeige bis 200 %
         bodyXShown = x; body.slider.getProperties().set ("extreme", x); body.slider.updateText(); body.repaint();
@@ -3679,4 +3683,30 @@ void HarmonyPage::saveHarmonyPresetDialog()
         }
         saveDlg.reset();
     }), false);
+}
+
+//==============================================================================
+// MANUAL EQ: großer Knopf im KieseMusic-Verlauf mit kleiner EQ-Kurve als Symbol
+void ChainPage::EqOpenButton::paintButton (juce::Graphics& g, bool hi, bool down)
+{
+    using namespace juce;
+    auto r = getLocalBounds().toFloat().reduced (2.0f); if (down) r = r.reduced (1.0f);
+    const float rr = r.getHeight() * 0.5f;
+    const bool act = isActive != nullptr && isActive();
+    g.setColour (kmui::col::orange.withAlpha (hi ? 0.38f : 0.24f)); g.fillRoundedRectangle (r.expanded (2.0f), rr + 2.0f);
+    g.setGradientFill (kmui::brandGradient (r.getX(), r.getY(), r.getRight(), r.getBottom())); g.fillRoundedRectangle (r, rr);
+    g.setColour (Colours::white.withAlpha (hi ? 0.55f : 0.32f)); g.drawRoundedRectangle (r.reduced (0.5f), rr, 1.0f);
+    // Symbol: kleine EQ-Kurve mit drei Punkten
+    auto ic = Rectangle<float> (r.getX() + 16.0f, r.getCentreY() - 9.0f, 34.0f, 18.0f);
+    auto yAt = [] (float t) { return 0.42f * std::exp (-std::pow ((t - 0.3f) * 6.0f, 2.0f)) - 0.4f * std::exp (-std::pow ((t - 0.72f) * 8.0f, 2.0f)); };
+    Path p; for (int i = 0; i <= 40; ++i) { const float t = i / 40.0f; const Point<float> q (ic.getX() + t * ic.getWidth(), ic.getCentreY() - yAt (t) * ic.getHeight());
+                                         if (i == 0) p.startNewSubPath (q); else p.lineTo (q); }
+    g.setColour (Colours::white.withAlpha (0.95f)); g.strokePath (p, PathStrokeType (1.8f, PathStrokeType::curved, PathStrokeType::rounded));
+    for (float t : { 0.3f, 0.72f }) g.fillEllipse (ic.getX() + t * ic.getWidth() - 3.0f, ic.getCentreY() - yAt (t) * ic.getHeight() - 3.0f, 6.0f, 6.0f);
+    g.setColour (Colours::white); g.setFont (kmui::font (14.0f, true));
+    g.drawText ("MANUAL EQ", r.withTrimmedLeft (34.0f), Justification::centred);
+    // Zustand rechts: grüner Punkt = EQ wirkt gerade
+    const auto dc = Point<float> (r.getRight() - 20.0f, r.getCentreY());
+    g.setColour (act ? Colour (0xff4fe3c1) : Colours::white.withAlpha (0.35f)); g.fillEllipse (dc.x - 4.5f, dc.y - 4.5f, 9.0f, 9.0f);
+    if (act) { g.setColour (Colour (0xff4fe3c1).withAlpha (0.35f)); g.drawEllipse (dc.x - 7.0f, dc.y - 7.0f, 14.0f, 14.0f, 1.2f); }
 }
