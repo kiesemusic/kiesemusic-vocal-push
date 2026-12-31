@@ -40,6 +40,11 @@ namespace pid
     inline const juce::String eqOn = "eqOn", eqAuto = "eqAuto", eqOut = "eqOut";
     inline juce::String eqB (int i, const char* k) { return "eq" + juce::String (i + 1) + k; }
     inline const juce::String eqResoOn = "eqResoOn", eqResoMode = "eqResoMode", eqResoAmt = "eqResoAmt";
+    // MANUAL EQ als Regler-Ansicht (nur Ohren, keine Kurve): eigener kleiner EQ, gilt, solange diese Ansicht gewählt ist
+    inline const juce::String eqView = "eqView",
+        kLcF = "eqkLcF", kHcF = "eqkHcF", kLoG = "eqkLoG", kLoF = "eqkLoF", kLoBell = "eqkLoBell",
+        kM1G = "eqkM1G", kM1F = "eqkM1F", kM1Nar = "eqkM1Nar", kM2G = "eqkM2G", kM2F = "eqkM2F", kM2Nar = "eqkM2Nar",
+        kHiG = "eqkHiG", kHiF = "eqkHiF", kHiBell = "eqkHiBell";
     inline juce::String eqRn (int i, const char* k) { return "eqRn" + juce::String (i + 1) + k; }      // gelernte Resonanz: F, G (Tiefe), Q
     inline juce::String hLvl (int i) { return "hLvl" + juce::String (i); }
     inline juce::String hPan (int i) { return "hPan" + juce::String (i); }

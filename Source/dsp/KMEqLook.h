@@ -116,6 +116,14 @@ public:
             envHi[(size_t) k] = std::clamp ((int) (f * 1.122 / binHz) + 1, 0, N / 2);
         }
         relC = std::exp (-(double) hop / (0.08 * fs));
+        // Anzeige: Absenkung auf kCurve Punkte (20 Hz .. 20 kHz, logarithmisch), je Punkt die stärkste Absenkung seiner Bins
+        for (int pt = 0; pt < kCurve; ++pt)
+        {
+            const double fa = 20.0 * std::pow (1000.0, (double) pt / kCurve), fb = 20.0 * std::pow (1000.0, (double) (pt + 1) / kCurve);
+            ptLo[(size_t) pt] = std::clamp ((int) std::ceil (fa / binHz), 1, N / 2); ptHi[(size_t) pt] = std::clamp ((int) std::floor (fb / binHz), 0, N / 2);
+            ptFr[(size_t) pt] = std::clamp (std::sqrt (fa * fb) / binHz, 1.0, (double) N / 2 - 1);
+        }
+        for (auto& c : liveCurve) c.store (0.0f);
         // Resonanzen FOLGEN: Analyse auf ~48 kHz
         NF = 2048; fHop = 128;
         dRing.assign (4096, 0.0f); dW = 0; accN = 0; acc = 0;
@@ -159,9 +167,10 @@ public:
         {
             const bool spOn = anySpectral();
             if (resoOn && resoMode == 2) analyseIn (0.5 * (l + (numCh > 1 ? r : l)));
-            if (spOn) stft (l, r, numCh);
+            if (spOn) { stft (l, r, numCh); curveZero = false; }
             else
-            {   // nur Verzögerung (Vorschau für FOLGEN)
+            {
+                if (! curveZero) { for (auto& c : liveCurve) c.store (0.0f); curveZero = true; }   // nur Verzögerung (Vorschau für FOLGEN)
                 const double a = dly[0][(size_t) dlyPos], b = dly[1][(size_t) dlyPos];
                 dly[0][(size_t) dlyPos] = l; dly[1][(size_t) dlyPos] = r; dlyPos = (dlyPos + 1) % N; l = a; r = b;
             }
@@ -175,6 +184,14 @@ public:
     std::array<Live, kFollow> liveFollow;                    // FOLGEN: wo die Kerben gerade sitzen
     std::array<std::atomic<float>, kFixed> liveFixedDb {};    // FEST/DYNAMISCH: aktuelle Tiefe
     std::array<std::atomic<float>, kSpecBands> liveSpecDb {}; // SPEKTRAL: stärkste Absenkung im Band gerade
+    static constexpr int kCurve = 1024;
+    std::array<std::atomic<float>, kCurve> liveCurve {};      // SPEKTRAL: Absenkung über der Frequenz (20 Hz .. 20 kHz, log), für die Kurve
+    float curveAt (double f) const                            // Nachrichten-Thread
+    {
+        const double x = std::clamp (std::log (f / 20.0) / std::log (1000.0) * kCurve - 0.5, 0.0, (double) kCurve - 1.001);
+        const int i = (int) x; const double fr = x - i;
+        return (float) (liveCurve[(size_t) i].load() * (1.0 - fr) + liveCurve[(size_t) i + 1].load() * fr);
+    }
 
 private:
     // ================================================================= SPEKTRAL
@@ -229,6 +246,13 @@ private:
             const double t = std::max (-24.0, gTgt[(size_t) k]); double& g = gCur[(size_t) k];
             g = t < g ? g + 0.6 * (t - g) : t + relC * (g - t);
             gLin[(size_t) k] = std::pow (10.0, g / 20.0);
+        }
+        for (int pt = 0; pt < kCurve; ++pt)
+        {
+            double v;
+            if (ptHi[(size_t) pt] >= ptLo[(size_t) pt]) { v = 0.0; for (int k = ptLo[(size_t) pt]; k <= ptHi[(size_t) pt]; ++k) v = std::min (v, gCur[(size_t) k]); }
+            else { const double x = ptFr[(size_t) pt]; const int k = (int) x; const double fr = x - k; v = gCur[(size_t) k] + fr * (gCur[(size_t) k + 1] - gCur[(size_t) k]); }
+            liveCurve[(size_t) pt].store ((float) v);
         }
         for (int b = 0; b < kSpecBands; ++b)
         {
@@ -423,6 +447,7 @@ private:
     std::array<std::vector<std::complex<double>>, 2> spec;
     std::vector<double> binDb, envDb, prefix, gTgt, gCur, gLin; std::vector<int> envLo, envHi;
     std::array<SpecBand, kSpecBands> spBands {};
+    std::array<int, kCurve> ptLo {}, ptHi {}; std::array<double, kCurve> ptFr {}; bool curveZero = true;
     // Resonanzen
     bool resoOn = false; int resoMode = 2; double amt = 0.7;
     int NF = 2048, fHop = 128, fHopCnt = 0, dW = 0, accN = 0; double acc = 0;

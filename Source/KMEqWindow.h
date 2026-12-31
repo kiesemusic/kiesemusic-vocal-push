@@ -54,6 +54,7 @@ public:
     std::function<void (int)> onSelect;          // Band ausgewählt (für die Leiste unten)
     std::vector<keq::BandParams> suggest; bool showSuggest = false;      // LEARN: vorgeschlagene Kurve (gestrichelt)
     String statusText;                                                   // oben links im Feld (Lernen …)
+    Rectangle<float> suggestBox;                                         // Hintergrund der LEARN-Leiste (oben rechts im Feld)
     // ----- RESONANZEN
     float rn (int i, const char* k) const { return proc.apvts.getRawParameterValue (pid::eqRn (i, k))->load(); }
     bool resoOn() const { return proc.apvts.getRawParameterValue (pid::eqResoOn)->load() > 0.5f; }
@@ -140,11 +141,16 @@ public:
         const double fsr = proc.eqRate();
         const int n = (int) r.getWidth();
         std::array<std::array<keq::Bq, 8>, keq::kBands> secs; std::array<int, keq::kBands> ns {}; std::array<bool, keq::kBands> onB {};
+        std::array<keq::BandParams, keq::kBands> bp {}; bool anySpec = false;
         for (int b = 0; b < keq::kBands; ++b)
         {
-            const auto p = bandParams (b); onB[(size_t) b] = p.on;
-            if (p.on) keq::designBand (p, fsr, p.gainDb, 1.0, secs[(size_t) b], ns[(size_t) b]);
+            const auto p = bandParams (b); onB[(size_t) b] = p.on; bp[(size_t) b] = p;
+            // DYNAMISCH: die Kurve zeigt das Band so, wie es gerade wirkt (bewegt sich in Echtzeit)
+            const double gNow = p.gainDb + (p.mode == 1 && keq::Band::hasGain (p.type) ? (double) proc.manualEqDynamicDb (b) : 0.0);
+            if (p.on) keq::designBand (p, fsr, gNow, 1.0, secs[(size_t) b], ns[(size_t) b]);
+            anySpec |= p.on && p.mode == 2;
         }
+        const auto& look = proc.eqLook();
         const bool eqOn = proc.apvts.getRawParameterValue (pid::eqOn)->load() > 0.5f;
         const double outDb = proc.apvts.getRawParameterValue (pid::eqOut)->load();
         // RESONANZEN in der Gesamtkurve: feste Kerben (FEST: Tiefe, DYNAMISCH: gerade jetzt), FOLGEN: wo sie gerade sitzen
@@ -164,11 +170,13 @@ public:
                 if (onB[(size_t) b])
                 {
                     std::complex<double> h = 1.0; for (int s = 0; s < ns[(size_t) b]; ++s) h *= secs[(size_t) b][(size_t) s].response (w);
-                    const double bd = 20.0 * std::log10 (std::abs (h) + 1e-12);
+                    double bd = 20.0 * std::log10 (std::abs (h) + 1e-12);
                     db += bd;
+                    if (b == selected && bp[(size_t) b].mode == 2) bd += look.curveAt (f) * km::eq::spectralWeight (bp[(size_t) b].type, bp[(size_t) b].freq, bp[(size_t) b].q, f);
                     if (b == selected) { const float y = yOf (jlimit (-range * 1.2, range * 1.2, bd)); if (i == 0) selArea.startNewSubPath (x, yOf (0)); selArea.lineTo (x, y); }
                 }
             for (auto& nt : notches) db += peakDb (f, nt.f, nt.q, nt.g, fsr);
+            if (anySpec) db += look.curveAt (f);                // SPEKTRAL: jede einzelne Absenkung, so fein wie berechnet
             const float y = yOf (jlimit (-range * 1.15, range * 1.15, db));
             if (i == 0) total.startNewSubPath (x, y); else total.lineTo (x, y);
             if (showSuggest && (i % 2 == 0 || i == n))
@@ -225,15 +233,6 @@ public:
             if (! used) continue;
             const auto c = nodePos (b); const Colour bc = bandColour (b);
             // dynamisch: Bereich als Balken, aktuelle Zusatz-Verstärkung als Strich
-            if (p.on && p.mode > 0 && std::abs (p.dynRange) > 0.05f && keq::Band::hasGain (p.type))
-            {
-                const double rngDb = p.mode == 2 ? -std::abs (p.dynRange) : p.dynRange;
-                const double now = p.mode == 2 ? (double) proc.eqLook().liveSpecDb[(size_t) b].load() : (double) proc.manualEqDynamicDb (b);
-                const float y2 = yOf (p.gainDb * nodeScale (p.type) + rngDb);
-                g.setColour (bc.withAlpha (0.35f)); g.fillRoundedRectangle (c.x - 2.0f, jmin (c.y, y2), 4.0f, std::abs (y2 - c.y), 2.0f);
-                const float yd = yOf (p.gainDb * nodeScale (p.type) + now);
-                g.setColour (bc); g.fillRect (c.x - 6.0f, yd - 1.0f, 12.0f, 2.0f);
-            }
             const float rad = b == selected ? 9.0f : 7.5f;
             if (b == selected) { g.setColour (bc.withAlpha (0.25f)); g.fillEllipse (c.x - rad - 5, c.y - rad - 5, (rad + 5) * 2, (rad + 5) * 2); }
             if (p.on) { g.setColour (bc); g.fillEllipse (c.x - rad, c.y - rad, rad * 2, rad * 2); }
@@ -251,6 +250,13 @@ public:
             g.setColour (on ? col::gold : bandColour (b).withAlpha (hoverSolo == b ? 1.0f : 0.6f)); g.drawRoundedRectangle (sr, 4.0f, 1.0f);
             g.setColour (on ? Colour (0xff120a04) : Colours::white.withAlpha (hoverSolo == b ? 1.0f : 0.75f)); g.setFont (font (9.0f, true));
             g.drawText ("S", sr, Justification::centred);
+        }
+        if (! suggestBox.isEmpty())
+        {
+            g.setColour (Colour (0xf0101217)); g.fillRoundedRectangle (suggestBox, 9.0f);
+            g.setColour (resoColour.withAlpha (0.7f)); g.drawRoundedRectangle (suggestBox, 9.0f, 1.0f);
+            g.setColour (col::sDim); g.setFont (font (10.0f, true));
+            g.drawText (tr ("SUGGESTION", "VORSCHLAG"), suggestBox.withWidth (92.0f).reduced (10.0f, 0.0f), Justification::centredLeft);
         }
         if (statusText.isNotEmpty())
         {
@@ -628,13 +634,80 @@ private:
 };
 
 //==============================================================================
+// Regler-Ansicht: nur Knöpfe, keine Kurve – entscheiden mit den Ohren
+class KnobEqPanel : public Component
+{
+public:
+    explicit KnobEqPanel (AudioProcessorValueTreeState& s)
+        : lc (s, pid::kLcF, tr ("FREQ", "FREQUENZ")), hc (s, pid::kHcF, tr ("FREQ", "FREQUENZ"))
+    {
+        struct D { const String* g; const String* f; const String* sw; StringArray names; };
+        const D d[4] = { { &pid::kLoG, &pid::kLoF, &pid::kLoBell, { "SHELF", tr ("BELL", "GLOCKE") } },
+                         { &pid::kM1G, &pid::kM1F, &pid::kM1Nar, { tr ("WIDE", "BREIT"), tr ("NARROW", "SCHMAL") } },
+                         { &pid::kM2G, &pid::kM2F, &pid::kM2Nar, { tr ("WIDE", "BREIT"), tr ("NARROW", "SCHMAL") } },
+                         { &pid::kHiG, &pid::kHiF, &pid::kHiBell, { "SHELF", tr ("BELL", "GLOCKE") } } };
+        for (int i = 0; i < 4; ++i)
+        {
+            gainK[(size_t) i] = std::make_unique<Knob> (s, *d[i].g, "GAIN", 11.5f);
+            freqK[(size_t) i] = std::make_unique<Knob> (s, *d[i].f, tr ("FREQ", "FREQUENZ"));
+            shape[(size_t) i] = std::make_unique<TileSelector> (s, *d[i].sw, d[i].names, 2);
+            addAndMakeVisible (*gainK[(size_t) i]); addAndMakeVisible (*freqK[(size_t) i]); addAndMakeVisible (*shape[(size_t) i]);
+        }
+        addAndMakeVisible (lc); addAndMakeVisible (hc);
+    }
+    void paint (Graphics& g) override
+    {
+        const String names[6] = { "LOW CUT", "LOW", "MID 1", "MID 2", "HIGH", "HIGH CUT" };
+        for (int c = 0; c < 6; ++c)
+        {
+            auto r = col (c).toFloat().reduced (5.0f, 0.0f);
+            const bool band = c >= 1 && c <= 4;
+            g.setColour (Colours::white.withAlpha (band ? 0.035f : 0.02f)); g.fillRoundedRectangle (r, 14.0f);
+            g.setColour (Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (r, 14.0f, 1.0f);
+            g.setColour (band ? th().text : col::sDim); g.setFont (font (14.0f, true));
+            g.drawText (names[c], r.withHeight (40.0f).translated (0, 10), Justification::centred);
+        }
+        g.setColour (col::sDim); g.setFont (font (10.0f, false));
+        g.drawText (tr ("Knob view: no curve on purpose – decide with your ears.", "Regler-Ansicht: absichtlich ohne Kurve – entscheide mit den Ohren."),
+                    getLocalBounds().removeFromBottom (18).toFloat(), Justification::centred);
+    }
+    void resized() override
+    {
+        for (int c = 0; c < 6; ++c)
+        {
+            auto r = col (c).reduced (14, 0); r.removeFromTop (52); r.removeFromBottom (28);
+            if (c == 0 || c == 5) { auto& k = c == 0 ? lc : hc; k.setBounds (r.withSizeKeepingCentre (jmin (r.getWidth(), 130), 150)); continue; }
+            const int i = c - 1;
+            const int gk = jmin (r.getWidth(), 170);
+            gainK[(size_t) i]->setBounds (r.removeFromTop (gk).withSizeKeepingCentre (gk, gk));
+            r.removeFromTop (10);
+            shape[(size_t) i]->setBounds (r.removeFromTop (30).withSizeKeepingCentre (jmin (r.getWidth(), 170), 30));
+            r.removeFromTop (12);
+            freqK[(size_t) i]->setBounds (r.withSizeKeepingCentre (jmin (r.getWidth(), 120), jmin (r.getHeight(), 120)));
+        }
+    }
+private:
+    Rectangle<int> col (int c) const
+    {
+        // Schnitt-Spalten schmaler, die vier Bänder breiter
+        const float W = (float) getWidth(), u = W / (4 * 1.0f + 2 * 0.62f);
+        float x = 0; for (int i = 0; i < c; ++i) x += (i == 0 || i == 5) ? 0.62f * u : u;
+        const float w = (c == 0 || c == 5) ? 0.62f * u : u;
+        return Rectangle<float> (x, 0.0f, w, (float) getHeight() - 20.0f).toNearestInt();
+    }
+    std::array<std::unique_ptr<Knob>, 4> gainK, freqK; std::array<std::unique_ptr<TileSelector>, 4> shape;
+    Knob lc, hc;
+};
+
+//==============================================================================
 // Das Fenster (liegt über dem ganzen Plugin)
 class EqWindow : public Component, private Timer
 {
 public:
     EqWindow (KMVocalPushProcessor& p) : proc (p), graph (p), history (p), eqPower (p.apvts, pid::eqOn), autoGain (p.apvts, pid::eqAuto, "AUTO GAIN"),
                                          output (p.apvts, pid::eqOut, tr ("OUTPUT", "AUSGANG")),
-                                         resoPower (p.apvts, pid::eqResoOn),
+                                         resoPower (p.apvts, pid::eqResoOn), knobPanel (p.apvts),
+                                         viewSel (p.apvts, pid::eqView, StringArray { tr ("GRAPH", "KURVE"), tr ("KNOBS", "REGLER") }, 2),
                                          resoModes (p.apvts, pid::eqResoMode, StringArray { tr ("FIXED", "FEST"), tr ("DYNAMIC", "DYNAMISCH"), tr ("FOLLOW", "FOLGEN") }, 3)
     {
         // ---- RESONANZEN: an/aus, Art, Stärke, neu lernen
@@ -655,8 +728,15 @@ public:
         previewBtn.setColour (TextButton::buttonOnColourId, col::gold); previewBtn.setColour (TextButton::textColourOnId, Colour (0xff120a04));
         previewBtn.setTooltip (tr ("Listen to the suggestion (A/B)", "Vorschlag vorhören (A/B)"));
         previewBtn.onClick = [this] { setPreview (previewBtn.getToggleState()); };
+        addAndMakeVisible (learnAmt);
+        learnAmt.setSliderStyle (Slider::LinearHorizontal); learnAmt.setRange (0.0, 100.0, 1.0); learnAmt.setValue (100.0, dontSendNotification);
+        learnAmt.setTextBoxStyle (Slider::TextBoxRight, false, 46, 18); learnAmt.setTextValueSuffix (" %");
+        learnAmt.setTooltip (tr ("STRENGTH of the suggestion: 100 % = exactly the suggestion, 0 % = no change", "STÄRKE des Vorschlags: 100 % = genau der Vorschlag, 0 % = keine Veränderung"));
+        learnAmt.onValueChange = [this] { if (previewing) { previewing = false; setPreview (true); } };
         acceptBtn.onClick = [this] { if (! previewing) setPreview (true); finishLearn(); };
         rejectBtn.onClick = [this] { setPreview (false); finishLearn(); };
+        addChildComponent (knobPanel); addAndMakeVisible (viewSel);
+        viewAtt = std::make_unique<ParameterAttachment> (*p.apvts.getParameter (pid::eqView), [this] (float) { viewChanged(); }, nullptr);
         startTimerHz (20);
         addAndMakeVisible (graph);
         graph.onSelect = [this] (int b) { bindBand (b); };
@@ -708,8 +788,11 @@ public:
         g.setColour (th().text); g.setFont (font (17.0f, true));
         g.drawText ("MANUAL EQ", Rectangle<float> (pr.getX() + 52, pr.getY() + 14, 200, 26), Justification::centredLeft);
         g.setColour (col::sDim); g.setFont (font (10.0f, false));
-        g.drawText (tr ("ANALYZER", "ANALYZER"), anaSel.getBounds().toFloat().translated (-70, 0).withWidth (66), Justification::centredRight);
-        g.drawText (tr ("RANGE", "BEREICH"), rangeSel.getBounds().toFloat().translated (-60, 0).withWidth (56), Justification::centredRight);
+        if (! knobView())
+        {
+            g.drawText (tr ("ANALYZER", "ANALYZER"), anaSel.getBounds().toFloat().translated (-70, 0).withWidth (66), Justification::centredRight);
+            g.drawText (tr ("RANGE", "BEREICH"), rangeSel.getBounds().toFloat().translated (-60, 0).withWidth (56), Justification::centredRight);
+        }
         // Leiste RESONANZEN / LEARN
         {
             auto tb = toolbar().toFloat();
@@ -720,12 +803,9 @@ public:
             g.drawText (tr ("STRENGTH", "STÄRKE"), Rectangle<float> ((float) resoAmt.getX() - 62, tb.getY(), 58, tb.getHeight()), Justification::centredRight);
             g.drawText (String (roundToInt (resoAmt.getValue())) + " %", Rectangle<float> ((float) resoAmt.getRight() + 4, tb.getY(), 40, tb.getHeight()), Justification::centredLeft);
             g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect ((float) learnBtn.getX() - 14.0f, tb.getY() + 6, 1.0f, tb.getHeight() - 12);
-            if (learnState >= 2)
-            {
-                g.setColour (col::sText); g.setFont (font (10.0f, true));
-                g.drawText (tr ("SUGGESTION", "VORSCHLAG"), Rectangle<float> ((float) previewBtn.getX() - 78, tb.getY(), 74, tb.getHeight()), Justification::centredRight);
-            }
+
         }
+        if (knobView()) return;                                // Regler-Ansicht: keine Band-Leiste
         // Leiste unten
         auto strip = stripArea().toFloat();
         g.setColour (Colours::white.withAlpha (0.06f)); g.fillRect (strip.getX(), strip.getY() - 8, strip.getWidth(), 1.0f);
@@ -767,6 +847,7 @@ public:
         closeBtn.setBounds (pr.getRight() - 46, pr.getY() + 13, 28, 28);
         autoGain.setBounds (closeBtn.getX() - 130, pr.getY() + 15, 110, 24);
         undoBtn.setBounds (pr.getX() + 196, pr.getY() + 15, 30, 24); redoBtn.setBounds (undoBtn.getRight() + 4, pr.getY() + 15, 30, 24);
+        viewSel.setBounds (redoBtn.getRight() + 16, pr.getY() + 13, 156, 28);
         rangeSel.setBounds (autoGain.getX() - 20 - 240, pr.getY() + 15, 240, 24);
         anaSel.setBounds (rangeSel.getX() - 70 - 280, pr.getY() + 15, 280, 24);
         {   // Leiste RESONANZEN (links) und LEARN (rechts)
@@ -775,14 +856,21 @@ public:
             resoModes.setBounds (resoPower.getRight() + 104, y - 2, 252, h + 4);
             resoAmt.setBounds (resoModes.getRight() + 76, y, 120, h);
             relearnBtn.setBounds (resoAmt.getRight() + 50, y, 110, h);
-            rejectBtn.setBounds (tb.getRight() - 8 - 96, y, 96, h);
-            acceptBtn.setBounds (rejectBtn.getX() - 6 - 96, y, 96, h);
-            previewBtn.setBounds (acceptBtn.getX() - 6 - 96, y, 96, h);
-            learnBtn.setBounds ((learnState >= 2 ? previewBtn.getX() - 90 - 110 : tb.getRight() - 8 - 130), y, learnState >= 2 ? 100 : 130, h);
+            learnBtn.setBounds (tb.getRight() - 8 - 130, y, 130, h);
         }
         graph.setBounds (pr.getX() + 16, toolbar().getBottom() + 6, pr.getWidth() - 32, pr.getBottom() - 190 - (toolbar().getBottom() + 6));
+        {   // LEARN-Leiste oben rechts im Feld: STÄRKE, VORHÖREN, ANNEHMEN, ABLEHNEN
+            const int bw = 92, bh = 26, y = graph.getY() + 10;
+            rejectBtn.setBounds (graph.getRight() - 46 - bw, y, bw, bh);
+            acceptBtn.setBounds (rejectBtn.getX() - 6 - bw, y, bw, bh);
+            previewBtn.setBounds (acceptBtn.getX() - 6 - bw, y, bw, bh);
+            learnAmt.setBounds (previewBtn.getX() - 14 - 200, y, 200, bh);
+            graph.suggestBox = learnState == 2 && ! knobView() ? Rectangle<int> (learnAmt.getX() - 96, y - 6, rejectBtn.getRight() + 8 - (learnAmt.getX() - 96), bh + 12).translated (-graph.getX(), -graph.getY()).toFloat() : Rectangle<float>();
+        }
         auto s = stripArea();
         output.setBounds (s.getRight() - 84, s.getY() + 8, 84, s.getHeight() - 10);
+        knobPanel.setBounds (graph.getX(), graph.getY(), graph.getWidth() - 100, s.getBottom() - graph.getY());
+        if (knobView()) output.setBounds (graph.getRight() - 90, s.getY() + 8, 84, s.getHeight() - 10);
         layoutBand();
     }
     bool keyPressed (const KeyPress& k) override
@@ -797,7 +885,7 @@ public:
     void mouseDown (const MouseEvent& e) override
     {
         if (! panel().contains (e.getPosition())) { if (onClose) onClose(); return; }
-        for (int b = 0; b < keq::kBands; ++b) if (chip (b).contains (e.getPosition())) { graph.select (b); return; }
+        if (! knobView()) for (int b = 0; b < keq::kBands; ++b) if (chip (b).contains (e.getPosition())) { graph.select (b); return; }
     }
 
 private:
@@ -808,6 +896,7 @@ private:
 
     void bindBand (int b)
     {
+        if (knobView()) b = -1;                                 // Regler-Ansicht: keine Band-Leiste
         typeTiles.reset(); slopeTiles.reset(); freq.reset(); gain.reset(); q.reset(); dynR.reset(); dynT.reset(); onAtt.reset(); modeAtt.reset(); modeTiles.reset();
         bandOn.setVisible (b >= 0); delBtn.setVisible (b >= 0); soloBtn.setVisible (b >= 0);
         if (b >= 0)
@@ -882,7 +971,8 @@ private:
     void finishResoLearn()
     {
         resoListen.stop();
-        const auto res = km::eq::findResonances (resoListen);
+        auto res = km::eq::findResonances (resoListen);
+        if (res.empty()) res = km::eq::findResonances (resoListen, 4, 0.45);      // nichts Eindeutiges: etwas großzügiger, höchstens 4
         for (int i = 0; i < 6; ++i)
         {
             auto set = [&] (const char* k, float v) { if (auto* pr = proc.apvts.getParameter (pid::eqRn (i, k))) { pr->beginChangeGesture(); pr->setValueNotifyingHost (pr->convertTo0to1 (v)); pr->endChangeGesture(); } };
@@ -915,6 +1005,7 @@ private:
     {
         learnListen.stop();
         suggestion = km::eq::suggestEq (learnListen.ltas(), learnListen.binHz(), learnListen.f0Percentile (0.1), learnListen.f0Percentile (0.5));
+        learnAmt.setValue (100.0, dontSendNotification);
         graph.suggest = suggestion; graph.showSuggest = true; learnState = 2;
         before = snap();
         setPreview (true);                                   // gleich hören, was er vorschlägt
@@ -933,8 +1024,12 @@ private:
                 float* x = v.data() + b * per;
                 if (b < (int) suggestion.size())
                 {
-                    const auto& sp = suggestion[(size_t) b];
-                    x[0] = 1.0f; x[1] = (float) sp.type; x[2] = (float) sp.freq; x[3] = (float) sp.gainDb; x[4] = (float) sp.q; x[5] = (float) sp.slope; x[6] = 0.0f; x[8] = 0.0f;
+                    // Stärke: Gain anteilig, Low Cut / High Cut wandern von ganz außen auf ihre Stelle
+                    const auto& sp = suggestion[(size_t) b]; const double a = learnAmt.getValue() / 100.0;
+                    double f = sp.freq, gn = sp.gainDb * a;
+                    if (sp.type == keq::LowCut) f = 20.0 * std::pow (sp.freq / 20.0, a);
+                    if (sp.type == keq::HighCut) f = 20000.0 * std::pow (sp.freq / 20000.0, a);
+                    x[0] = 1.0f; x[1] = (float) sp.type; x[2] = (float) f; x[3] = (float) gn; x[4] = (float) sp.q; x[5] = (float) sp.slope; x[6] = 0.0f; x[8] = 0.0f;
                 }
                 else { x[0] = 0.0f; x[3] = 0.0f; x[6] = 0.0f; x[8] = 0.0f; }
             }
@@ -949,11 +1044,20 @@ private:
         learnState = 0; previewing = false; graph.showSuggest = false; suggestion.clear();
         updateButtons(); bindBand (graph.selected); graph.repaint();
     }
+    bool knobView() const { return proc.apvts.getRawParameterValue (pid::eqView)->load() > 0.5f; }
+    void viewChanged()
+    {
+        if (knobView()) { if (learnState != 0) { setPreview (false); finishLearn(); } graph.setSoloLatched (false); proc.eqSolo = -1; soloBtn.setToggleState (false, dontSendNotification); }
+        bindBand (knobView() ? -1 : graph.selected);
+        updateButtons();
+    }
     void updateButtons()
     {
         const bool fixedModes = graph.resoOn() && graph.resoMode() < 2;
         relearnBtn.setVisible (fixedModes); relearnBtn.setEnabled (! resoListen.isRunning());
-        previewBtn.setVisible (learnState == 2); acceptBtn.setVisible (learnState == 2); rejectBtn.setVisible (learnState == 2);
+        for (auto* c : std::initializer_list<Component*> { &previewBtn, &acceptBtn, &rejectBtn, &learnAmt }) { c->setVisible (learnState == 2 && ! knobView()); c->toFront (false); }
+        const bool kv = knobView();
+        graph.setVisible (! kv); knobPanel.setVisible (kv); learnBtn.setVisible (! kv); anaSel.setVisible (! kv); rangeSel.setVisible (! kv);
         learnBtn.setButtonText (learnState == 1 ? tr ("STOP", "STOPP") : (learnState == 2 ? tr ("AGAIN", "NOCHMAL") : "LEARN"));
         learnBtn.setToggleState (learnState == 1, dontSendNotification);
         resized(); repaint();
@@ -969,6 +1073,11 @@ private:
             if (resoListen.seconds() >= kResoSec) { finishResoLearn(); updateButtons(); }
         }
         else if (Time::getMillisecondCounter() < resoMsgUntil) st = resoMsg;
+        else if (graph.resoOn() && graph.resoMode() < 2)
+        {
+            bool any = false; for (int i = 0; i < 6; ++i) any |= graph.rn (i, "G") < -0.05f;
+            if (! any) st = tr ("RESONANCES: nothing learned yet – click LEARN AGAIN and play the vocal", "RESONANZEN: noch nichts gelernt – NEU LERNEN klicken und Gesang abspielen");
+        }
         if (learnState == 1)
         {
             learnListen.feed (proc.eqPreRing());
@@ -1020,10 +1129,12 @@ private:
     CloseButton closeBtn;
     Seg anaSel, rangeSel;
     TextButton bandOn { "BAND ON" }, delBtn { tr ("DELETE", "LÖSCHEN") }, soloBtn { "SOLO" };
-    PowerButton resoPower; TileSelector resoModes; Slider resoAmt;
+    PowerButton resoPower; KnobEqPanel knobPanel; TileSelector viewSel; std::unique_ptr<ParameterAttachment> viewAtt;
+    TileSelector resoModes; Slider resoAmt;
     std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> resoAmtAtt;
     std::unique_ptr<ParameterAttachment> resoModeAtt, resoOnAtt, modeAtt;
     std::unique_ptr<TileSelector> modeTiles;
+    Slider learnAmt;                  // LEARN: Stärke des Vorschlags 0..100 %
     TextButton relearnBtn { tr ("LEARN AGAIN", "NEU LERNEN") }, learnBtn { "LEARN" }, previewBtn { tr ("LISTEN", "VORHÖREN") }, acceptBtn { tr ("ACCEPT", "ANNEHMEN") }, rejectBtn { tr ("REJECT", "ABLEHNEN") };
     // Zuhören (Nachrichten-Thread)
     km::eq::VoiceListener resoListen, learnListen;

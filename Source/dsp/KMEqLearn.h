@@ -99,12 +99,12 @@ private:
 
 // ------------------------------------------------------------------ feste Resonanzen finden
 struct Resonance { double freq = 1000, excessDb = 0, q = 10; };
-inline std::vector<Resonance> findResonances (const VoiceListener& vl, int maxN = 6)
+inline std::vector<Resonance> findResonances (const VoiceListener& vl, int maxN = 6, double minShare = 0.6)
 {
     const auto L = vl.ltas(); const double binHz = vl.binHz();
     std::vector<Resonance> out; if (L.empty()) return out;
     const auto nts = vl.notes();
-    if (nts.size() < 4) return out;                     // zu wenig verschiedene Töne: Obertöne und Resonanzen nicht zu trennen
+    if (nts.size() < 3) return out;                     // zu wenig verschiedene Töne: Obertöne und Resonanzen nicht zu trennen
     const int K = (int) L.size();
     std::vector<double> E ((size_t) K, -200.0), v;
     for (int i = 1; i < K; ++i)
@@ -129,7 +129,7 @@ inline std::vector<Resonance> findResonances (const VoiceListener& vl, int maxN 
                 double side = 0; int sc = 0; for (int d = 4; d <= 12; d += 2) { side += vl.noteDb (nn, std::max (1, i - d)) + vl.noteDb (nn, std::min (K - 1, i + d)); sc += 2; }
                 if (c0 - side / sc > 2.0) ++hit;
             }
-            if (q >= 3.0 && hit >= (int) std::ceil (0.6 * (double) nts.size())) pk.push_back ({ fc, e, std::clamp (q, 3.0, 30.0) });
+            if (q >= 3.0 && hit >= (int) std::ceil (minShare * (double) nts.size())) pk.push_back ({ fc, e, std::clamp (q, 3.0, 30.0) });
         }
     }
     std::sort (pk.begin(), pk.end(), [] (const Resonance& a, const Resonance& b) { return a.excessDb > b.excessDb; });

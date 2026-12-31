@@ -302,6 +302,25 @@ AudioProcessorValueTreeState::ParameterLayout KMVocalPushProcessor::createLayout
                                                           AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
             ch (pid::eqB (i, "Mode"), n + "Mode", StringArray { "Static", "Dynamic", "Spectral" }, 0);
         }
+        // Regler-Ansicht: LOW CUT, LOW, MID 1, MID 2, HIGH, HIGH CUT
+        {
+            auto lr = [] (float a, float b, float c) { NormalisableRange<float> r (a, b, 0.0f); r.setSkewForCentre (c); return r; };
+            auto gdb = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return (v > 0 ? "+" : "") + String (v, 1) + " dB"; });
+            auto hzOff = [hz] (float lim, bool low) { return AudioParameterFloatAttributes().withStringFromValueFunction ([hz, lim, low] (float v, int n) { return (low ? v <= lim : v >= lim) ? String ("OFF") : hz (v, n); }); };
+            bl (pid::eqView, "EQ Knob View", false);
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::kLcF, 1 }, "EQ Knob Low Cut", lr (20.0f, 500.0f, 90.0f), 20.0f, hzOff (20.5f, true)));
+            L.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::kHcF, 1 }, "EQ Knob High Cut", lr (1500.0f, 20000.0f, 8000.0f), 20000.0f, hzOff (19900.0f, false)));
+            auto band = [&] (const String& g, const String& f, const String& sw, const String& name, float lo, float hi, float ctr, float def, const char* swName)
+            {
+                L.add (std::make_unique<AudioParameterFloat> (ParameterID { g, 1 }, "EQ Knob " + name + " Gain", NormalisableRange<float> (-15.0f, 15.0f, 0.01f), 0.0f, gdb));
+                L.add (std::make_unique<AudioParameterFloat> (ParameterID { f, 1 }, "EQ Knob " + name + " Freq", lr (lo, hi, ctr), def, AudioParameterFloatAttributes().withStringFromValueFunction (hz)));
+                bl (sw, "EQ Knob " + name + " " + swName, false);
+            };
+            band (pid::kLoG, pid::kLoF, pid::kLoBell, "Low", 30.0f, 600.0f, 130.0f, 100.0f, "Bell");
+            band (pid::kM1G, pid::kM1F, pid::kM1Nar, "Mid 1", 120.0f, 3000.0f, 600.0f, 400.0f, "Narrow");
+            band (pid::kM2G, pid::kM2F, pid::kM2Nar, "Mid 2", 500.0f, 10000.0f, 2500.0f, 2500.0f, "Narrow");
+            band (pid::kHiG, pid::kHiF, pid::kHiBell, "High", 1500.0f, 20000.0f, 7000.0f, 10000.0f, "Bell");
+        }
         // RESONANZEN: FEST / DYNAMISCH / FOLGEN (Standard FOLGEN) + gelernte feste Kerben
         bl (pid::eqResoOn, "Resonances On", false);
         ch (pid::eqResoMode, "Resonances Mode", StringArray { "Fixed", "Dynamic", "Follow" }, 2);
@@ -524,6 +543,18 @@ void KMVocalPushProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuf
             auto& b = p.eqBands[(size_t) i]; const auto& e = eqPtrs[(size_t) i];
             b.on = e[0]->load() > 0.5f; b.type = (int) e[1]->load(); b.freq = e[2]->load(); b.gainDb = e[3]->load(); b.q = e[4]->load();
             b.slope = (int) e[5]->load(); b.dynRange = e[6]->load(); b.dynThr = e[7]->load(); b.mode = (int) e[8]->load();
+        }
+        if (get (pid::eqView) > 0.5f)
+        {   // Regler-Ansicht: ihre sechs Bänder ersetzen die Kurven-Bänder
+            for (auto& b : p.eqBands) { b = {}; b.on = false; }
+            auto& lc = p.eqBands[0]; lc.on = get (pid::kLcF) > 20.5f; lc.type = km::eq::LowCut; lc.freq = get (pid::kLcF); lc.q = 0.71; lc.slope = 2;
+            auto mk = [&] (int i, int type, float f, float g, double q) { auto& b = p.eqBands[(size_t) i]; b.on = std::abs (g) > 0.01f; b.type = type; b.freq = f; b.gainDb = g; b.q = q; };
+            const bool loBell = get (pid::kLoBell) > 0.5f, hiBell = get (pid::kHiBell) > 0.5f;
+            mk (1, loBell ? km::eq::Bell : km::eq::LowShelf, get (pid::kLoF), get (pid::kLoG), loBell ? 0.9 : 0.71);
+            mk (2, km::eq::Bell, get (pid::kM1F), get (pid::kM1G), get (pid::kM1Nar) > 0.5f ? 2.2 : 0.7);
+            mk (3, km::eq::Bell, get (pid::kM2F), get (pid::kM2G), get (pid::kM2Nar) > 0.5f ? 2.2 : 0.7);
+            mk (4, hiBell ? km::eq::Bell : km::eq::HighShelf, get (pid::kHiF), get (pid::kHiG), hiBell ? 0.9 : 0.71);
+            auto& hc = p.eqBands[5]; hc.on = get (pid::kHcF) < 19900.0f; hc.type = km::eq::HighCut; hc.freq = get (pid::kHcF); hc.q = 0.71; hc.slope = 1;
         }
         p.eqResoOn = get (pid::eqResoOn) > 0.5f; p.eqResoMode = (int) get (pid::eqResoMode); p.eqResoAmt = get (pid::eqResoAmt) / 100.0f;
         for (int i = 0; i < 6 && i < (int) rnPtrs.size(); ++i) { p.eqRnF[(size_t) i] = rnPtrs[(size_t) i][0]->load(); p.eqRnG[(size_t) i] = rnPtrs[(size_t) i][1]->load(); p.eqRnQ[(size_t) i] = rnPtrs[(size_t) i][2]->load(); }
