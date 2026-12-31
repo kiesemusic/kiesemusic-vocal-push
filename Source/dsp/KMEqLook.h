@@ -133,8 +133,8 @@ public:
         D2 = std::max (1, (int) std::lround (dfs / 12000.0)); yfs = dfs / D2;
         yRing.assign (2048, 0.0f); yW = 0; yAcc = 0; yCnt = 0; yTmp.assign (1024, 0.0f); yScratch.assign (512, 0.0);
         yLp1.lowPass (dfs, std::min (2500.0, 0.2 * dfs)); yLp2.lowPass (dfs, std::min (2500.0, 0.2 * dfs));
-        exA = std::exp (-(double) fHop / (0.006 * dfs)); exR = std::exp (-(double) fHop / (0.08 * dfs)); profC = std::exp (-(double) fHop / (8.0 * dfs));
-        sAtk = std::exp (-1.0 / (0.004 * fs)); sRel = std::exp (-1.0 / (0.045 * fs)); fGl = std::exp (-1.0 / (0.002 * fs));
+        exA = std::exp (-(double) fHop / (0.02 * dfs)); exR = std::exp (-(double) fHop / (0.08 * dfs)); profC = std::exp (-(double) fHop / (8.0 * dfs));
+        sAtk = std::exp (-1.0 / (0.012 * fs)); sRel = std::exp (-1.0 / (0.06 * fs)); fGl = std::exp (-1.0 / (0.002 * fs));
         dEnv = std::exp (-1.0 / (0.01 * fs)); dTyp = std::exp (-1.0 / (3.0 * fs)); dAtk = std::exp (-1.0 / (0.004 * fs)); dRel = std::exp (-1.0 / (0.06 * fs));
         // Verzögerung, wenn nur FOLGEN läuft (ohne Spektral-Bänder)
         for (auto& d : dly) d.assign ((size_t) N, 0.0);
@@ -296,6 +296,7 @@ private:
         double conf = 0; const double f0 = yinDetect (yTmp.data(), W, tmin, tmax, yfs, yScratch.data(), conf);
         std::array<double, kKmax + 1> exNow {}; exNow.fill (0.0);
         std::array<double, kKmax + 1> fk {}; fk.fill (0.0);
+        std::array<double, kKmax + 1> share {}; share.fill (0.0);      // Anteil des Obertons an der Gesamtenergie
         const double T = 6.5 - 3.0 * amt, ratio = 0.55 + 0.6 * amt, maxCut = 6.0 + 4.0 * amt;
         if (f0 > 60.0 && conf > 0.85)
         {
@@ -315,6 +316,7 @@ private:
                 const double a = dbp (P[(size_t) m - 1]), b = dbp (P[(size_t) m]), c = dbp (P[(size_t) m + 1]), den = a - 2 * b + c;
                 const double sh = std::abs (den) > 1e-9 ? std::clamp (0.5 * (a - c) / den, -0.5, 0.5) : 0.0;
                 Hd[(size_t) k] = b - 0.25 * (a - c) * sh; fk[(size_t) k] = (m + sh) * binHz;
+                { double e = 0; for (int i = lo; i <= hi; ++i) e += P[(size_t) i]; share[(size_t) k] = tot > 0 ? e / tot : 0.0; }
             }
             auto band = [] (double f) { return std::clamp ((int) std::floor (6.0 * std::log2 (std::max (100.0, f) / 100.0)), 0, kProf - 1); };
             for (int k = 2; k <= kKmax && fk[(size_t) k] > 0.0; ++k)
@@ -348,25 +350,59 @@ private:
             std::sort (cand, cand + nc, [&] (int a, int b) { return ex[(size_t) a] > ex[(size_t) b]; });
             nw = std::min (nc, kFollow); for (int i = 0; i < nw; ++i) want[i] = cand[i];
         }
-        auto isWanted = [&] (int k) { for (int i = 0; i < nw; ++i) if (want[i] == k) return true; return false; };
-        for (auto& s : slots) if (! (s.k > 0 && isWanted (s.k))) s.dT = 0.0;
+        // Fächer folgen einer FREQUENZ, nicht einer Obertonnummer: so springt eine tiefe Kerbe nie quer über das
+        // Spektrum (z. B. wenn die Tonhöhe kurz eine Oktave falsch erkannt wird) und kein Oberton bekommt zwei Kerben
+        const bool voiced = f0 > 60.0 && conf > 0.85;
+        std::array<bool, kFollow> owned {}; owned.fill (false);
         for (int i = 0; i < nw; ++i)
         {
-            const int k = want[i]; bool has = false;
-            for (auto& s : slots) if (s.k == k && s.dT != 0.0) has = true;
-            if (! has) for (auto& s : slots) if (s.dT == 0.0 && std::abs (s.d) < 0.3) { s.k = k; s.f = fk[(size_t) k]; has = true; break; }
-        }
-        for (auto& s : slots)
-            if (s.k > 0)
+            const int k = want[i]; const double fw = fk[(size_t) k];
+            int best = -1; double bd = 0.06;
+            for (int j = 0; j < kFollow; ++j)
             {
-                if (isWanted (s.k) && fk[(size_t) s.k] > 0.0)
-                {
-                    s.fT = fk[(size_t) s.k];
-                    s.dT = -std::min (maxCut, ratio * (ex[(size_t) s.k] - T + 1.5));
-                    s.q = std::clamp (s.fT / (0.28 * std::max (80.0, f0)), 4.0, 40.0);
-                }
-                else if (f0 > 0.0 && s.k <= kKmax && fk[(size_t) s.k] > 0.0) s.fT = fk[(size_t) s.k];
+                auto& sl = slots[(size_t) j];
+                if (owned[(size_t) j] || sl.k <= 0 || (sl.dT >= 0.0 && std::abs (sl.d) < 0.3)) continue;
+                const double d = std::abs (std::log (fw / std::max (20.0, sl.fT)));
+                if (d < bd) { bd = d; best = j; }
             }
+            if (best < 0)
+                for (int j = 0; j < kFollow; ++j) { auto& sl = slots[(size_t) j]; if (! owned[(size_t) j] && sl.dT >= 0.0 && std::abs (sl.d) < 0.3) { best = j; sl.f = fw; break; } }
+            if (best < 0) continue;
+            auto& sl = slots[(size_t) best]; owned[(size_t) best] = true;
+            sl.k = k; sl.fT = fw;
+            double cut = std::min (maxCut, ratio * (ex[(size_t) k] - T + 1.5));
+            // Trägt der Oberton viel von der Stimme (hohe Töne: oft der 2. Oberton), nur so tief schneiden,
+            // dass höchstens ~25 % Energie fehlt – sonst klingt es wie ein Aussetzer
+            const double F = share[(size_t) k];
+            if (F > 0.25) cut = std::min (cut, -10.0 * std::log10 (std::max (1.0e-3, 1.0 - 0.25 / F)));
+            sl.dT = -cut;
+            sl.q = std::clamp (sl.fT / (0.28 * std::max (80.0, f0)), 4.0, 40.0);
+        }
+        for (int j = 0; j < kFollow; ++j)
+        {
+            auto& sl = slots[(size_t) j]; if (owned[(size_t) j]) continue;
+            sl.dT = 0.0;                                               // ausblenden, an Ort und Stelle
+            if (voiced && sl.k > 0)
+            {   // beim Ausblenden dem nächsten Oberton folgen, aber nur kleine Schritte
+                const int kk = std::clamp ((int) std::lround (sl.fT / f0), 1, kKmax);
+                if (fk[(size_t) kk] > 0.0 && std::abs (std::log (fk[(size_t) kk] / sl.fT)) < 0.06) { sl.fT = fk[(size_t) kk]; sl.k = kk; } else sl.k = -1;
+            }
+            else if (! voiced) sl.k = sl.k > 0 ? sl.k : -1;
+        }
+        // alle Kerben zusammen: höchstens ~20 % der Energie wegnehmen (nie wie ein Aussetzer klingen)
+        {
+            double rem = 0; for (auto& s : slots) if (s.k > 0 && s.k <= kKmax && s.dT < 0) rem += share[(size_t) s.k] * (1.0 - std::pow (10.0, s.dT / 10.0));   // nur Fächer mit Kerbe
+            if (rem > 0.2)
+                for (auto& s : slots) if (s.k > 0 && s.k <= kKmax && s.dT < 0)
+                {
+                    const double F = share[(size_t) s.k]; if (F <= 0) continue;
+                    const double want = F * (1.0 - std::pow (10.0, s.dT / 10.0)) * (0.2 / rem);      // anteilig kürzen
+                    s.dT = 10.0 * std::log10 (std::max (1.0e-3, 1.0 - want / F));
+                }
+        }
+       #ifdef KM_FOLLOW_DEBUG
+        { static long hopN = 0; ++hopN; std::fprintf (stderr, "%.3f f0 %.0f c %.2f |", hopN * fHop / dfs, f0, conf); for (auto& s : slots) std::fprintf (stderr, " k%d %.0fHz T%.1f d%.1f F%.2f", s.k, s.fT, s.dT, s.d, s.k > 0 && s.k <= kKmax ? share[(size_t) s.k] : 0.0); std::fprintf (stderr, "\n"); }
+       #endif
         for (int i = 0; i < kFollow; ++i) { liveFollow[(size_t) i].f.store ((float) (slots[(size_t) i].k > 0 ? slots[(size_t) i].f : 0.0)); liveFollow[(size_t) i].d.store ((float) slots[(size_t) i].d); }
     }
     void follow (double& l, double& r, int numCh)
