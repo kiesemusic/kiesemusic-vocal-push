@@ -50,6 +50,24 @@ std::vector<float> to16k (const std::vector<std::vector<float>>& audio, long lon
     return o;
 }
 
+std::vector<uint8_t> singCurve (const std::vector<std::vector<float>>& audio, long long n, double sr)
+{
+    if (audio.empty() || n < 2 || sr < 4000) return {};
+    const int hop = juce::jmax (1, (int) std::lround (sr * 0.05)); const float pi2 = 2.0f * juce::MathConstants<float>::pi;
+    const float ah = std::exp (-pi2 * 250.0f / (float) sr), al = 1.0f - std::exp (-pi2 * 3400.0f / (float) sr);
+    struct Band { float h1 = 0, h2 = 0, x1 = 0, y1 = 0, l1 = 0, l2 = 0; float operator() (float x, float a, float b) { h1 = a * (h1 + x - x1); x1 = x; h2 = a * (h2 + h1 - y1); y1 = h1; l1 += b * (h2 - l1); l2 += b * (l1 - l2); return l2; } } mid, side;
+    std::vector<float> lv; lv.reserve ((size_t) (n / hop) + 1); double em = 0, es = 0; int k = 0; const auto& L = audio[0]; const auto& R = audio[audio.size() > 1 ? 1 : 0];
+    for (long long i = 0; i < n && i < (long long) L.size() && i < (long long) R.size(); ++i)
+    {
+        const float m = mid (0.5f * (L[(size_t) i] + R[(size_t) i]), ah, al), s = side (0.5f * (L[(size_t) i] - R[(size_t) i]), ah, al); em += (double) m * m; es += (double) s * s;
+        if (++k == hop) { lv.push_back ((float) std::sqrt (juce::jmax (0.0, em - es) / hop)); em = es = 0; k = 0; }
+    }
+    if (lv.empty()) return {};
+    auto srt = lv; std::sort (srt.begin(), srt.end()); const float top = juce::jmax (1.0e-5f, srt[(size_t) ((srt.size() - 1) * 0.97)]);
+    std::vector<uint8_t> o; o.reserve (lv.size()); for (float v : lv) o.push_back ((uint8_t) juce::jlimit (0, 255, juce::roundToInt (255.0f * v / top)));
+    return o;
+}
+
 // Pegel im Bereich der Stimme, ein Wert je 50 ms
 static std::vector<float> voiceLevel (const std::vector<float>& x)
 {

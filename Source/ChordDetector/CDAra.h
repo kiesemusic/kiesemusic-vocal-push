@@ -35,6 +35,7 @@ namespace kmcd
         std::atomic<float> textLeft { -1 };             // geschätzte Restzeit in Sekunden, < 0 = noch unbekannt
         juce::CriticalSection textLock;
         std::vector<LyricWord> words;                   // Quellzeit, unter textLock
+        std::vector<uint8_t> voice;                     // Lautstärke der Stimme je 50 ms (Quellzeit), unter textLock – nur für die Figur im Session Director
         juce::String language, textFor;                 // erkannte Sprache; womit gerechnet wurde (Sprache + Modell), unter textLock
         juce::uint64 fingerprint = 0;                   // nur Text-Thread
     };

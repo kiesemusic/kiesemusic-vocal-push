@@ -19,6 +19,8 @@ namespace kmcd
         int bestModel();                                                // vorhandenes Modell, -1 = keins da
 
         std::vector<float> to16k (const std::vector<std::vector<float>>& audio, long long n, double sr);     // Mitte, 16 kHz
+        // Lautstärke der Stimme: 250 bis 3400 Hz, Mitte minus Seiten, ein Wert je 50 ms, 255 = laut. Nur für die Mundbewegung im Session Director, die Texterkennung benutzt es nicht
+        std::vector<uint8_t> singCurve (const std::vector<std::vector<float>>& audio, long long n, double sr);
         struct Span { int a = 0, b = 0; float level = -120; };          // Abtastwerte bei 16 kHz
         std::vector<Span> windows (const std::vector<float>& x);        // Stücke bis 28 s, geschnitten an ruhigen Stellen, Stille fehlt
         juce::uint64 fingerprint (const std::vector<std::vector<float>>& audio, long long n, double sr);

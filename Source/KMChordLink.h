@@ -27,6 +27,8 @@ namespace kmchord
         int textState = 0;                  // 0 = aus / nichts da, 1 = hört gerade zu, 2 = fertig, 3 = Sprachmodell fehlt, 4 = Fehler
         float textProgress = 0;
         juce::String language;              // "de", "en" …
+        // Lautstärke der Stimme ab voiceStart, ein Wert je voiceStep Sekunden, 0 bis 255. Nur damit die Figur im Session Director mitsingt
+        double voiceStart = 0, voiceStep = 0.05; std::vector<uint8_t> voice;
 
         int at (double t) const
         {
@@ -71,6 +73,8 @@ namespace kmchord
         mo.writeInt (0x4B4D5431);           // "KMT1": Songtext
         mo.writeInt (tl.textState); mo.writeFloat (tl.textProgress); mo.writeString (tl.language); mo.writeInt ((int) tl.words.size());
         for (auto& w : tl.words) { mo.writeDouble (w.start); mo.writeDouble (w.end); mo.writeString (w.text); }
+        mo.writeInt (0x4B4D5631);           // "KMV1": Lautstärke der Stimme (ältere Leser ignorieren den Rest der Datei)
+        mo.writeDouble (tl.voiceStart); mo.writeDouble (tl.voiceStep); mo.writeInt ((int) tl.voice.size()); if (! tl.voice.empty()) mo.write (tl.voice.data(), tl.voice.size());
         // Erst vollständig daneben schreiben, dann in einem Zug tauschen: kein Leser sieht je eine halbe oder fehlende Datei.
         // Liest gerade jemand, sperrt Windows den Tausch kurz. Dann gleich noch einmal.
         auto tmp = f.getSiblingFile (f.getFileName() + "." + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()) + ".tmp");
@@ -106,6 +110,11 @@ namespace kmchord
                         t.textState = in.readInt(); t.textProgress = in.readFloat(); t.language = in.readString();
                         const int nw = in.readInt();
                         if (nw >= 0 && nw < 100000) for (int i = 0; i < nw && in.getNumBytesRemaining() >= 17; ++i) { Word w; w.start = in.readDouble(); w.end = in.readDouble(); w.text = in.readString(); t.words.push_back (w); }
+                        if (in.getNumBytesRemaining() >= 24 && in.readInt() == 0x4B4D5631)
+                        {
+                            t.voiceStart = in.readDouble(); t.voiceStep = in.readDouble(); const int nv = in.readInt();
+                            if (nv > 0 && nv <= in.getNumBytesRemaining() && nv < 2000000) { t.voice.resize ((size_t) nv); in.read (t.voice.data(), nv); }
+                        }
                     }
                 }
             }

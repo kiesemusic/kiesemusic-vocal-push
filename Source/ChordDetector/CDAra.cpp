@@ -336,6 +336,13 @@ void Document::rebuildTimeline()
                                 tl.words.push_back (q);
                             }
                             if (tl.language.isEmpty()) tl.language = sd->language;
+                            if (! sd->voice.empty() && ! sd->words.empty() && pe1 > ps1)
+                            {   // Lautstärke der Stimme in Projektzeit
+                                if (tl.voice.empty()) tl.voiceStart = ps1;
+                                if (ps1 < tl.voiceStart) { const auto add = (size_t) std::ceil ((tl.voiceStart - ps1) / tl.voiceStep); tl.voice.insert (tl.voice.begin(), add, (uint8_t) 0); tl.voiceStart -= (double) add * tl.voiceStep; }
+                                const auto i0 = (size_t) ((ps1 - tl.voiceStart) / tl.voiceStep), i1 = juce::jmin ((size_t) 1000000, (size_t) std::ceil ((pe1 - tl.voiceStart) / tl.voiceStep)); if (tl.voice.size() < i1) tl.voice.resize (i1, 0);
+                                for (size_t i = i0; i < i1; ++i) { const double q = (ms1 + (tl.voiceStart + ((double) i + 0.5) * tl.voiceStep - ps1) * rate1) / 0.05; if (q >= 0 && q < (double) sd->voice.size()) tl.voice[i] = juce::jmax (tl.voice[i], sd->voice[(size_t) q]); }
+                            }
                         }
                     }
                     if (st != 3) continue;
@@ -441,7 +448,7 @@ void Document::rebuildTimeline()
     }
     uint64_t th = 0;
     {   // Songtext: ändert den Stempel nicht, die Akkorde bleiben ja dieselben
-        juce::String k; k << tl.textState << "|" << juce::roundToInt (tl.textProgress * 100.0f) << "|" << tl.language << "|" << (int) tl.words.size();
+        juce::String k; k << tl.textState << "|" << juce::roundToInt (tl.textProgress * 100.0f) << "|" << tl.language << "|" << (int) tl.words.size() << "|" << (int) tl.voice.size();
         for (auto& w : tl.words) k << w.text << juce::roundToInt (w.start * 100.0);
         th = (uint64_t) k.hashCode64();
     }
@@ -633,6 +640,8 @@ void Document::runText()
             {
                 if (th.threadShouldExit() || textMode.load() != mode) break;
                 if (sd->fingerprint == 0) sd->fingerprint = lyrics::fingerprint (sd->audio, sd->n, sd->sr);
+                bool noVoice; { const juce::ScopedLock sl (sd->textLock); noVoice = sd->voice.empty(); }
+                if (noVoice) { auto v = lyrics::singCurve (sd->audio, sd->n, sd->sr); const juce::ScopedLock sl (sd->textLock); sd->voice = std::move (v); }      // für die Figur im Session Director
                 // schon einmal gehört (anderes Projekt, neu geöffnet): sofort da, auch ohne Sprachmodell
                 std::vector<LyricWord> w; juce::String lang; bool cached = false;
                 for (int k = 0; k < 2 && ! cached; ++k) if (k == m || m < 0) cached = lyrics::loadCache (lyrics::cacheFile (sd->fingerprint, langs[mode], k), w, lang);
